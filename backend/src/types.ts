@@ -12,6 +12,16 @@ export type ScoreType = 'P3' | 'P93' | 'P94' | 'P1' | 'P48' | 'EKPSS' | 'KPSS_SI
 export type GenderOption = 'belirtilmedi' | 'kadin' | 'erkek';
 export type MilitaryStatus = 'ilgisiz' | 'yapildi' | 'muaf' | 'tecilli';
 
+export interface NotificationPrefs {
+  instantMatch: boolean;
+  reserveAndProcess: boolean;
+  deadline48h: boolean;
+  dailyDigest: boolean;
+  quietHoursEnabled: boolean;
+  quietStart: string;
+  quietEnd: string;
+}
+
 export interface UserProfile {
   fullName: string;
   educationLevel: EducationLevel;

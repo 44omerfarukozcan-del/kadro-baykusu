@@ -327,7 +327,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 />
               </View>
               <Text style={[styles.liveSubText, { color: theme.textMuted }]} numberOfLines={1}>
-                Son tarama {lastSyncedAt} · SBB, 81 Valilik, Belediye, Adalet, İŞKUR
+                Otomatik güncel ({lastSyncedAt}) · Her 10 dk taranır · 81 İl
               </Text>
               {!isDesktop && (
                 <View style={styles.topUtilityBtns}>

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Announcement, InstitutionNotice, UserProfile } from './types.ts';
+import type { Announcement, InstitutionNotice, NotificationPrefs, UserProfile } from './types.ts';
 import { ANNOUNCEMENTS_DATA, INITIAL_INSTITUTION_NOTICES } from './announcementsData.ts';
 import { PostgresCloudMirror } from './pgSync.ts';
 
@@ -19,6 +19,7 @@ export interface PushSubscriptionRecord {
   token: string;
   platform: string;
   profile: UserProfile;
+  prefs?: NotificationPrefs;
   updatedAt: string;
 }
 
@@ -119,10 +120,17 @@ export class KadroDatabase {
     }
 
     const putPush = this.db.prepare(
-      'INSERT OR REPLACE INTO push_subscriptions (token, platform, profile_json, updated_at) VALUES (?, ?, ?, ?)'
+      'INSERT OR REPLACE INTO push_subscriptions (token, platform, profile_json, prefs_json, updated_at) VALUES (?, ?, ?, ?, ?)'
     );
     for (const r of hydrated.pushSubscriptions) {
-      putPush.run(r.token, r.platform, r.profile_json, r.updated_at);
+      putPush.run(r.token, r.platform, r.profile_json, r.prefs_json ?? null, r.updated_at);
+    }
+
+    const putSentPush = this.db.prepare(
+      'INSERT OR IGNORE INTO sent_push_notifications (token, announcement_id, sent_at) VALUES (?, ?, ?)'
+    );
+    for (const r of hydrated.sentPushNotifications || []) {
+      putSentPush.run(r.token, r.announcement_id, r.sent_at);
     }
 
     const putAi = this.db.prepare(
@@ -180,7 +188,13 @@ export class KadroDatabase {
   async syncRealOfficialAnnouncements(
     liveAnnouncements: Announcement[],
     todayIso: string
-  ): Promise<{ addedOrUpdated: number; removedCount: number; totalActive: number }> {
+  ): Promise<{
+    addedOrUpdated: number;
+    removedCount: number;
+    totalActive: number;
+    addedAnnouncements: Announcement[];
+    wasColdStart: boolean;
+  }> {
     let removedCount = 0;
     const freshIds = new Set(liveAnnouncements.map((a) => a.id));
     // Hangi otomatik kaynaklar bu turda taze veri döndürdüyse, o kaynağın artık geçersiz/çift eski kayıtlarını temizle
@@ -190,6 +204,12 @@ export class KadroDatabase {
     );
 
     const current = this.listAnnouncements();
+    const existingRealIds = new Set(
+      current.filter((a) => !DEMO_ANNOUNCEMENT_IDS.has(a.id)).map((a) => a.id)
+    );
+    const wasColdStart = existingRealIds.size === 0;
+    const addedAnnouncements: Announcement[] = [];
+
     for (const ann of current) {
       const isDemo = DEMO_ANNOUNCEMENT_IDS.has(ann.id);
       const isExpired = Boolean(ann.deadlineDate && ann.deadlineDate < todayIso);
@@ -206,6 +226,9 @@ export class KadroDatabase {
     }
 
     for (const liveAnn of liveAnnouncements) {
+      if (!existingRealIds.has(liveAnn.id)) {
+        addedAnnouncements.push(liveAnn);
+      }
       this.upsertAnnouncement(liveAnn);
     }
 
@@ -222,6 +245,8 @@ export class KadroDatabase {
       addedOrUpdated: liveAnnouncements.length,
       removedCount,
       totalActive: this.listAnnouncements().length,
+      addedAnnouncements,
+      wasColdStart,
     };
   }
 
@@ -258,7 +283,15 @@ export class KadroDatabase {
         token TEXT PRIMARY KEY,
         platform TEXT NOT NULL,
         profile_json TEXT NOT NULL,
+        prefs_json TEXT,
         updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS sent_push_notifications (
+        token TEXT NOT NULL,
+        announcement_id TEXT NOT NULL,
+        sent_at TEXT NOT NULL,
+        PRIMARY KEY (token, announcement_id)
       );
 
       CREATE TABLE IF NOT EXISTS ai_usage_logs (
@@ -306,6 +339,14 @@ export class KadroDatabase {
         order_ref TEXT
       );
     `);
+
+    // Mevcut SQLite tablolarında eksikse prefs_json sütununu güvenle ekle
+    const cols = this.db.prepare('PRAGMA table_info(push_subscriptions)').all() as Array<{
+      name: string;
+    }>;
+    if (!cols.some((c) => c.name === 'prefs_json')) {
+      this.db.exec('ALTER TABLE push_subscriptions ADD COLUMN prefs_json TEXT');
+    }
   }
 
   private seedIfEmpty() {
@@ -512,36 +553,76 @@ export class KadroDatabase {
   // --- PUSH SUBSCRIPTIONS ---
   upsertPushSubscription(sub: PushSubscriptionRecord): void {
     const profileJson = JSON.stringify(sub.profile);
+    const prefsJson = sub.prefs ? JSON.stringify(sub.prefs) : null;
     this.db
       .prepare(
-        `INSERT INTO push_subscriptions (token, platform, profile_json, updated_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(token) DO UPDATE SET platform = excluded.platform, profile_json = excluded.profile_json, updated_at = excluded.updated_at`
+        `INSERT INTO push_subscriptions (token, platform, profile_json, prefs_json, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(token) DO UPDATE SET
+           platform = excluded.platform,
+           profile_json = excluded.profile_json,
+           prefs_json = COALESCE(excluded.prefs_json, push_subscriptions.prefs_json),
+           updated_at = excluded.updated_at`
       )
-      .run(sub.token, sub.platform, profileJson, sub.updatedAt);
+      .run(sub.token, sub.platform, profileJson, prefsJson, sub.updatedAt);
     this.pgMirror.enqueue(
-      `INSERT INTO push_subscriptions (token, platform, profile_json, updated_at)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (token) DO UPDATE SET platform = EXCLUDED.platform, profile_json = EXCLUDED.profile_json, updated_at = EXCLUDED.updated_at`,
-      [sub.token, sub.platform, profileJson, sub.updatedAt]
+      `INSERT INTO push_subscriptions (token, platform, profile_json, prefs_json, updated_at)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (token) DO UPDATE SET
+         platform = EXCLUDED.platform,
+         profile_json = EXCLUDED.profile_json,
+         prefs_json = COALESCE(EXCLUDED.prefs_json, push_subscriptions.prefs_json),
+         updated_at = EXCLUDED.updated_at`,
+      [sub.token, sub.platform, profileJson, prefsJson, sub.updatedAt]
     );
+  }
+
+  deletePushSubscription(token: string): boolean {
+    const res = this.db.prepare('DELETE FROM push_subscriptions WHERE token = ?').run(token);
+    if (Number(res.changes) > 0) {
+      this.pgMirror.enqueue('DELETE FROM push_subscriptions WHERE token = $1', [token]);
+      return true;
+    }
+    return false;
   }
 
   listPushSubscriptions(): PushSubscriptionRecord[] {
     const rows = this.db
-      .prepare('SELECT token, platform, profile_json, updated_at FROM push_subscriptions')
+      .prepare('SELECT token, platform, profile_json, prefs_json, updated_at FROM push_subscriptions')
       .all() as Array<{
       token: string;
       platform: string;
       profile_json: string;
+      prefs_json: string | null;
       updated_at: string;
     }>;
     return rows.map((r) => ({
       token: r.token,
       platform: r.platform,
       profile: JSON.parse(r.profile_json) as UserProfile,
+      prefs: r.prefs_json ? (JSON.parse(r.prefs_json) as NotificationPrefs) : undefined,
       updatedAt: r.updated_at,
     }));
+  }
+
+  hasPushBeenSent(token: string, announcementId: string): boolean {
+    const row = this.db
+      .prepare('SELECT 1 FROM sent_push_notifications WHERE token = ? AND announcement_id = ? LIMIT 1')
+      .get(token, announcementId);
+    return Boolean(row);
+  }
+
+  markPushSent(token: string, announcementId: string): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        'INSERT OR IGNORE INTO sent_push_notifications (token, announcement_id, sent_at) VALUES (?, ?, ?)'
+      )
+      .run(token, announcementId, now);
+    this.pgMirror.enqueue(
+      'INSERT INTO sent_push_notifications (token, announcement_id, sent_at) VALUES ($1, $2, $3) ON CONFLICT (token, announcement_id) DO NOTHING',
+      [token, announcementId, now]
+    );
   }
 
   // --- AI DAILY RATE LIMITING ---

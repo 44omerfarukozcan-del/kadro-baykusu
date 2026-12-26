@@ -466,4 +466,72 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.ok(scoreCheck?.label.includes('P94'));
     assert.ok(scoreCheck?.detail.includes('P94'));
   });
+
+  it('otomatik ilan taraması yalnızca yeni ilanları tespit eder, aynı cihaza çift bildirim atmaz ve bildirim tercihine uyar', async () => {
+    const db = new KadroDatabase(':memory:');
+    const firstJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'sbb-auto-1',
+      deadlineDate: '2027-06-30',
+    };
+    const secondJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'sbb-auto-2',
+      title: 'Yeni Açılan Destek Personeli',
+      deadlineDate: '2027-06-30',
+    };
+
+    // 1) İlk kurulum (cold start): wasColdStart = true olmalı ki eski ilanlar için spam atılmasın
+    const firstSync = await db.syncRealOfficialAnnouncements([firstJob], '2026-12-26');
+    assert.equal(firstSync.wasColdStart, true);
+    assert.equal(firstSync.addedAnnouncements.length, 1);
+
+    // 2) Sonraki otomatik tarama: yalnızca sbb-auto-2 yeni ilan olarak yakalanır
+    const secondSync = await db.syncRealOfficialAnnouncements([firstJob, secondJob], '2026-12-26');
+    assert.equal(secondSync.wasColdStart, false);
+    assert.equal(secondSync.addedAnnouncements.length, 1);
+    assert.equal(secondSync.addedAnnouncements[0].id, 'sbb-auto-2');
+
+    // 3) Cihazlar: biri bildirim açık, biri instantMatch kapalı
+    db.upsertPushSubscription({
+      token: 'device-active-1',
+      platform: 'ios',
+      profile: baseProfile,
+      prefs: {
+        instantMatch: true,
+        reserveAndProcess: true,
+        deadline48h: true,
+        dailyDigest: true,
+        quietHoursEnabled: false,
+        quietStart: '23:00',
+        quietEnd: '08:00',
+      },
+      updatedAt: new Date().toISOString(),
+    });
+    db.upsertPushSubscription({
+      token: 'device-muted-2',
+      platform: 'android',
+      profile: baseProfile,
+      prefs: {
+        instantMatch: false,
+        reserveAndProcess: true,
+        deadline48h: true,
+        dailyDigest: true,
+        quietHoursEnabled: false,
+        quietStart: '23:00',
+        quietEnd: '08:00',
+      },
+      updatedAt: new Date().toISOString(),
+    });
+
+    const firstPush = await dispatchMatchingPushNotifications(db, secondJob);
+    assert.equal(firstPush.matchedSubscribers, 1);
+    assert.equal(firstPush.skippedByPrefs, 1);
+    assert.equal(firstPush.skippedAlreadySent, 0);
+
+    // 4) Aynı ilan tekrar taranırsa aynı cihaza ikinci kez bildirim atılmaz!
+    const repeatPush = await dispatchMatchingPushNotifications(db, secondJob);
+    assert.equal(repeatPush.matchedSubscribers, 0);
+    assert.equal(repeatPush.skippedAlreadySent, 1);
+  });
 });

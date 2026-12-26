@@ -24,7 +24,7 @@ import {
 } from './officialCrawler.ts';
 import { KadroDatabase } from './db.ts';
 import { createAiRateLimiter } from './rateLimiter.ts';
-import { dispatchMatchingPushNotifications } from './pushDispatcher.ts';
+import { dispatchMatchingPushNotifications, sendTestPushToDevice } from './pushDispatcher.ts';
 import { runLiveHtmlScraperToQueue } from './liveScraper.ts';
 import {
   fetchAllLiveOfficialAnnouncements,
@@ -46,6 +46,7 @@ import {
 import type {
   InstitutionCategory,
   MatchEvaluation,
+  NotificationPrefs,
   PreferenceScope,
   PreferenceStrategy,
   UserProfile,
@@ -177,6 +178,8 @@ if (fs.existsSync(webDistDir)) {
 const aiLimiter = createAiRateLimiter(db, Number(process.env.AI_DAILY_LIMIT) || 80);
 
 // Canlı resmi kaynak durumu (SBB Kamu İlan + 81 Valilik + ÇŞİDB Yerel Yönetimler + Adalet PGM/CTE + Resmî Gazete)
+const AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000; // 10 dakikada bir otomatik sürekli tarama
+
 let realFeedStatus = {
   sbbCount: 0,
   valilikCount: 0,
@@ -185,9 +188,12 @@ let realFeedStatus = {
   rgCount: 0,
   iskurCount: 0,
   lastSyncedAt: null as string | null,
+  autoSyncIntervalMinutes: 10,
+  lastNewAnnouncementsCount: 0,
+  lastPushDeliveredCount: 0,
 };
 
-async function syncRealGovernmentAnnouncements(): Promise<{
+interface SyncResult {
   sbbCount: number;
   valilikCount: number;
   csbCount: number;
@@ -195,43 +201,89 @@ async function syncRealGovernmentAnnouncements(): Promise<{
   rgCount: number;
   iskurCount: number;
   totalActive: number;
-}> {
-  const todayIso = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const cachedById = new Map(db.listAnnouncements().map((a) => [a.id, a]));
-  const fetched = await fetchAllLiveOfficialAnnouncements(cachedById);
-  if (fetched.announcements.length > 0) {
-    const summary = await db.syncRealOfficialAnnouncements(fetched.announcements, todayIso);
-    realFeedStatus = {
-      sbbCount: fetched.sbbCount,
-      valilikCount: fetched.valilikCount,
-      csbCount: fetched.csbCount,
-      adaletCount: fetched.adaletCount,
-      rgCount: fetched.rgCount,
-      iskurCount: fetched.iskurCount,
-      lastSyncedAt: new Date().toISOString(),
-    };
-    console.log(
-      `[Canlı Resmî İlanlar] SBB: ${fetched.sbbCount} • 81 Valilik/SYDV: ${fetched.valilikCount} • Yerel Yönetimler (Belediye): ${fetched.csbCount} • Adalet PGM/CTE: ${fetched.adaletCount} • Resmî Gazete: ${fetched.rgCount} • İŞKUR/İşçi: ${fetched.iskurCount} • Temizlenen eski/çift: ${summary.removedCount} • Toplam aktif gerçek ilan: ${summary.totalActive}`
-    );
-    return {
-      sbbCount: fetched.sbbCount,
-      valilikCount: fetched.valilikCount,
-      csbCount: fetched.csbCount,
-      adaletCount: fetched.adaletCount,
-      rgCount: fetched.rgCount,
-      iskurCount: fetched.iskurCount,
-      totalActive: summary.totalActive,
-    };
+  newlyAddedCount: number;
+  pushDeliveredCount: number;
+  skippedRecent?: boolean;
+}
+
+let syncInFlightPromise: Promise<SyncResult> | null = null;
+
+async function syncRealGovernmentAnnouncements(): Promise<SyncResult> {
+  if (syncInFlightPromise) {
+    return syncInFlightPromise;
   }
-  return {
-    sbbCount: realFeedStatus.sbbCount,
-    valilikCount: realFeedStatus.valilikCount,
-    csbCount: realFeedStatus.csbCount,
-    adaletCount: realFeedStatus.adaletCount,
-    rgCount: realFeedStatus.rgCount,
-    iskurCount: realFeedStatus.iskurCount,
-    totalActive: db.listAnnouncements().length,
-  };
+  syncInFlightPromise = (async () => {
+    const todayIso = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const cachedById = new Map(db.listAnnouncements().map((a) => [a.id, a]));
+    const fetched = await fetchAllLiveOfficialAnnouncements(cachedById);
+    if (fetched.announcements.length > 0) {
+      const summary = await db.syncRealOfficialAnnouncements(fetched.announcements, todayIso);
+
+      // Yalnızca yeni keşfedilen gerçek ilanlarda %100 uyumlu mobil cihazlara anında push gönder!
+      let pushDeliveredCount = 0;
+      let totalMatchedDevices = 0;
+      if (!summary.wasColdStart && summary.addedAnnouncements.length > 0) {
+        for (const newAnn of summary.addedAnnouncements) {
+          const pushRes = await dispatchMatchingPushNotifications(db, newAnn);
+          pushDeliveredCount += pushRes.expoDelivered;
+          totalMatchedDevices += pushRes.matchedSubscribers;
+        }
+        await db.flushCloudWrites();
+        console.log(
+          `[Anlık Push Bildirimi] ${summary.addedAnnouncements.length} yeni ilan tarandı • ${totalMatchedDevices} uyumlu cihaz bulundu • ${pushDeliveredCount} mobil bildirim gönderildi`
+        );
+      }
+
+      realFeedStatus = {
+        sbbCount: fetched.sbbCount,
+        valilikCount: fetched.valilikCount,
+        csbCount: fetched.csbCount,
+        adaletCount: fetched.adaletCount,
+        rgCount: fetched.rgCount,
+        iskurCount: fetched.iskurCount,
+        lastSyncedAt: new Date().toISOString(),
+        autoSyncIntervalMinutes: 10,
+        lastNewAnnouncementsCount: summary.addedAnnouncements.length,
+        lastPushDeliveredCount: pushDeliveredCount,
+      };
+      console.log(
+        `[Canlı Resmî İlanlar] SBB: ${fetched.sbbCount} • 81 Valilik/SYDV: ${fetched.valilikCount} • Yerel Yönetimler (Belediye): ${fetched.csbCount} • Adalet PGM/CTE: ${fetched.adaletCount} • Resmî Gazete: ${fetched.rgCount} • İŞKUR/İşçi: ${fetched.iskurCount} • Yeni: ${summary.addedAnnouncements.length} • Temizlenen eski/çift: ${summary.removedCount} • Toplam aktif gerçek ilan: ${summary.totalActive}`
+      );
+      return {
+        sbbCount: fetched.sbbCount,
+        valilikCount: fetched.valilikCount,
+        csbCount: fetched.csbCount,
+        adaletCount: fetched.adaletCount,
+        rgCount: fetched.rgCount,
+        iskurCount: fetched.iskurCount,
+        totalActive: summary.totalActive,
+        newlyAddedCount: summary.addedAnnouncements.length,
+        pushDeliveredCount,
+      };
+    }
+    return {
+      sbbCount: realFeedStatus.sbbCount,
+      valilikCount: realFeedStatus.valilikCount,
+      csbCount: realFeedStatus.csbCount,
+      adaletCount: realFeedStatus.adaletCount,
+      rgCount: realFeedStatus.rgCount,
+      iskurCount: realFeedStatus.iskurCount,
+      totalActive: db.listAnnouncements().length,
+      newlyAddedCount: 0,
+      pushDeliveredCount: 0,
+    };
+  })().finally(() => {
+    syncInFlightPromise = null;
+  });
+
+  return syncInFlightPromise;
+}
+
+function triggerBackgroundSyncIfStale(): void {
+  const lastMs = realFeedStatus.lastSyncedAt ? Date.parse(realFeedStatus.lastSyncedAt) : 0;
+  if (!lastMs || Date.now() - lastMs >= AUTO_SYNC_INTERVAL_MS) {
+    syncRealGovernmentAnnouncements().catch(() => {});
+  }
 }
 
 // SBB Resmî İlan PDF Aktarıcı (ASP.NET oturum çerezini otomatik alıp orijinal resmi PDF'i açar)
@@ -540,12 +592,54 @@ app.post('/api/billing/webhook', async (req, res) => {
 });
 
 app.get('/api/announcements', (_req, res) => {
+  // 10 dakikadan eski veri varsa kullanıcıyı bekletmeden arka planda otomatik tazele
+  triggerBackgroundSyncIfStale();
   res.json({
     announcements: db.listAnnouncements(),
-    syncedAt: new Date().toISOString(),
+    syncedAt: realFeedStatus.lastSyncedAt || new Date().toISOString(),
+    autoSyncIntervalMinutes: realFeedStatus.autoSyncIntervalMinutes,
     officialSources: OFFICIAL_PORTALS,
   });
 });
+
+// 7/24 Kesintisiz Otomatik Tarama & Anlık Push Ucu (Cron / UptimeRobot / Render Cron için)
+const handleCronSync: express.RequestHandler = async (req, res) => {
+  const secret = process.env.CRON_SECRET?.trim();
+  if (secret) {
+    const provided =
+      (req.headers['x-cron-key'] as string | undefined)?.trim() ||
+      (req.query.key as string | undefined)?.trim();
+    if (provided !== secret) {
+      res.status(401).json({ error: 'Yetkisiz cron isteği.' });
+      return;
+    }
+  }
+  const force = req.query.force === '1' || req.query.force === 'true';
+  const lastMs = realFeedStatus.lastSyncedAt ? Date.parse(realFeedStatus.lastSyncedAt) : 0;
+  if (!force && lastMs > 0 && Date.now() - lastMs < 4 * 60 * 1000) {
+    res.json({
+      ok: true,
+      skippedRecent: true,
+      lastSyncedAt: realFeedStatus.lastSyncedAt,
+      totalActive: db.listAnnouncements().length,
+      pushSubscribersCount: db.getStats().pushSubscribersCount,
+    });
+    return;
+  }
+  try {
+    const result = await syncRealGovernmentAnnouncements();
+    res.json({
+      ok: true,
+      ...result,
+      lastSyncedAt: realFeedStatus.lastSyncedAt,
+      pushSubscribersCount: db.getStats().pushSubscribersCount,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: (err as Error).message });
+  }
+};
+app.get('/api/cron/sync', handleCronSync);
+app.post('/api/cron/sync', handleCronSync);
 
 app.get('/api/notices', (_req, res) => {
   res.json({
@@ -587,12 +681,13 @@ app.post('/api/pool/:id/submit', (req, res) => {
   res.json({ announcementId: req.params.id, poolScores: updatedPool });
 });
 
-// --- PUSH TOKEN KAYIT (UYGULAMA KAPALIYKEN BİLDİRİM) ---
-app.post('/api/push/register', (req, res) => {
-  const { token, platform, profile } = req.body as {
+// --- PUSH TOKEN KAYIT & TEST (UYGULAMA KAPALIYKEN TELEFONA ANLIK BİLDİRİM) ---
+app.post('/api/push/register', async (req, res) => {
+  const { token, platform, profile, prefs } = req.body as {
     token?: string;
     platform?: string;
     profile?: UserProfile;
+    prefs?: NotificationPrefs;
   };
   if (!token?.trim() || !profile) {
     res.status(400).json({ error: 'token ve profile zorunludur.' });
@@ -602,9 +697,29 @@ app.post('/api/push/register', (req, res) => {
     token: token.trim(),
     platform: platform || 'unknown',
     profile,
+    prefs,
     updatedAt: new Date().toISOString(),
   });
-  res.json({ ok: true, subscribersCount: db.getStats().pushSubscribersCount });
+  await db.flushCloudWrites();
+  res.json({
+    ok: true,
+    isRealExpoPush:
+      token.trim().startsWith('ExponentPushToken[') || token.trim().startsWith('ExpoPushToken['),
+    subscribersCount: db.getStats().pushSubscribersCount,
+  });
+});
+
+app.post('/api/push/test', async (req, res) => {
+  const { token, profile } = (req.body || {}) as {
+    token?: string;
+    profile?: UserProfile;
+  };
+  if (!token?.trim() || !profile) {
+    res.status(400).json({ error: 'token ve profile zorunludur.' });
+    return;
+  }
+  const result = await sendTestPushToDevice(db, token.trim(), profile, db.listAnnouncements());
+  res.json(result);
 });
 
 // --- KADRO AI UÇLARI (Günlük Kota Korumalı) ---
@@ -916,12 +1031,12 @@ app.use((req, res, next) => {
   next();
 });
 
-// 30 dakikada bir T.C. SBB Kamu İlan + Resmî Gazete canlı tarama ve süresi dolanları temizleme
+// 10 dakikada bir T.C. SBB Kamu İlan + 81 Valilik + Belediye + Adalet + Resmî Gazete otomatik tarama & anlık push gönderimi
 const bgScanner = setInterval(() => {
   syncRealGovernmentAnnouncements().catch(() => {});
   runLiveOfficialChannelScan(db.listAnnouncements()).catch(() => {});
   runLiveHtmlScraperToQueue(db).catch(() => {});
-}, 30 * 60 * 1000);
+}, AUTO_SYNC_INTERVAL_MS);
 bgScanner.unref?.();
 
 const PORT = Number(process.env.PORT) || 4000;

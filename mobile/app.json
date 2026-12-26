@@ -34,7 +34,13 @@
     },
     "plugins": [
       "expo-web-browser",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#0B2545"
+        }
+      ],
       "expo-document-picker",
       "expo-apple-authentication"
     ],

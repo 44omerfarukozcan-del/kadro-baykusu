@@ -18,7 +18,13 @@ export interface HydratedCloudData {
     token: string;
     platform: string;
     profile_json: string;
+    prefs_json: string | null;
     updated_at: string;
+  }>;
+  sentPushNotifications: Array<{
+    token: string;
+    announcement_id: string;
+    sent_at: string;
   }>;
   aiUsage: Array<{ client_key: string; day_key: string; request_count: number }>;
   users: Array<{
@@ -70,7 +76,17 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   token TEXT PRIMARY KEY,
   platform TEXT NOT NULL,
   profile_json TEXT NOT NULL,
+  prefs_json TEXT,
   updated_at TEXT NOT NULL
+);
+
+ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS prefs_json TEXT;
+
+CREATE TABLE IF NOT EXISTS sent_push_notifications (
+  token TEXT NOT NULL,
+  announcement_id TEXT NOT NULL,
+  sent_at TEXT NOT NULL,
+  PRIMARY KEY (token, announcement_id)
 );
 
 CREATE TABLE IF NOT EXISTS ai_usage_logs (
@@ -140,13 +156,14 @@ export class PostgresCloudMirror {
 
       await pool.query(PG_SCHEMA_SQL);
 
-      const [ann, pending, notices, push, aiUsage, users, sessions, subs] = await Promise.all([
+      const [ann, pending, notices, push, sentPush, aiUsage, users, sessions, subs] = await Promise.all([
         pool.query('SELECT id, payload_json, created_at, updated_at FROM announcements'),
         pool.query(
           'SELECT id, source_channel, official_url, raw_text, draft_json, status, created_at FROM pending_announcements'
         ),
         pool.query('SELECT id, payload_json, published_at FROM institution_notices'),
-        pool.query('SELECT token, platform, profile_json, updated_at FROM push_subscriptions'),
+        pool.query('SELECT token, platform, profile_json, prefs_json, updated_at FROM push_subscriptions'),
+        pool.query('SELECT token, announcement_id, sent_at FROM sent_push_notifications'),
         pool.query('SELECT client_key, day_key, request_count FROM ai_usage_logs'),
         pool.query(
           'SELECT id, email, full_name, provider, provider_sub, profile_json, created_at, last_login_at FROM users'
@@ -166,6 +183,7 @@ export class PostgresCloudMirror {
         pendingAnnouncements: pending.rows,
         notices: notices.rows,
         pushSubscriptions: push.rows,
+        sentPushNotifications: sentPush.rows,
         aiUsage: aiUsage.rows,
         users: users.rows,
         sessions: sessions.rows,

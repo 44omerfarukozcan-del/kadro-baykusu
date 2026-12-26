@@ -1,4 +1,10 @@
-import { Announcement, InstitutionCategory, InstitutionNotice, UserProfile } from '../types';
+import {
+  Announcement,
+  InstitutionCategory,
+  InstitutionNotice,
+  NotificationPrefs,
+  UserProfile,
+} from '../types';
 import { API_BASE_URL } from '../config';
 
 const BACKEND_BASE_URL = API_BASE_URL;
@@ -245,20 +251,47 @@ export async function submitScoreToBackendPool(
 export async function registerPushTokenWithBackend(
   token: string,
   platform: string,
-  profile: UserProfile
-): Promise<boolean> {
+  profile: UserProfile,
+  prefs?: NotificationPrefs
+): Promise<{ ok: boolean; isRealExpoPush?: boolean }> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 3500);
     const res = await fetch(`${BACKEND_BASE_URL}/api/push/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, platform, profile }),
+      body: JSON.stringify({ token, platform, profile, prefs }),
       signal: controller.signal,
     });
     clearTimeout(timer);
-    return res.ok;
+    if (!res.ok) return { ok: false };
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      isRealExpoPush?: boolean;
+    };
+    return { ok: Boolean(data.ok ?? true), isRealExpoPush: Boolean(data.isRealExpoPush) };
   } catch {
-    return false;
+    return { ok: false };
+  }
+}
+
+export async function sendTestPushNotificationToDevice(
+  token: string,
+  profile: UserProfile
+): Promise<{ ok: boolean; expoDelivered: boolean; reason?: string }> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`${BACKEND_BASE_URL}/api/push/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, profile }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return { ok: false, expoDelivered: false, reason: 'Sunucu yanıt vermedi.' };
+    return (await res.json()) as { ok: boolean; expoDelivered: boolean; reason?: string };
+  } catch {
+    return { ok: false, expoDelivered: false, reason: 'Bağlantı zaman aşımına uğradı.' };
   }
 }

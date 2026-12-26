@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   Image,
   Linking,
   Platform,
@@ -56,12 +57,15 @@ import {
   syncProfileToAccount,
 } from './src/services/authClient';
 import {
+  registerForRealPushToken,
   requestNotificationPermission,
   sendLocalPushNotification,
+  subscribeToNotificationTap,
 } from './src/services/notificationService';
 import {
   LiveCrawlerSnapshot,
   registerPushTokenWithBackend,
+  sendTestPushNotificationToDevice,
   submitScoreToBackendPool,
   syncWithBackend,
 } from './src/services/apiClient';
@@ -86,7 +90,7 @@ import { KadroAiScreen } from './src/screens/KadroAiScreen';
 import { TrackScreen } from './src/screens/TrackScreen';
 import { ToolsScreen, ToolTab } from './src/screens/ToolsScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
-import { NotificationsModal } from './src/screens/NotificationsScreen';
+import { NotificationsModal, PushStatusInfo } from './src/screens/NotificationsScreen';
 import { CompareModal } from './src/components/CompareModal';
 import { OnboardingModal } from './src/components/OnboardingModal';
 import { AuthModal } from './src/components/AuthModal';
@@ -201,6 +205,19 @@ function KadroBaykusuApp() {
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIF_PREFS);
   const [notifModalVisible, setNotifModalVisible] = useState(false);
+  const [pushStatus, setPushStatus] = useState<PushStatusInfo>({
+    registered: false,
+    isRealDevicePush: false,
+    permissionGranted: false,
+  });
+
+  const pushTokenRef = useRef<string | null>(null);
+  const knownAnnouncementIdsRef = useRef<Set<string>>(new Set());
+  const lastSyncMsRef = useRef<number>(0);
+  const profileRef = useRef<UserProfile>(profile);
+  const notifPrefsRef = useRef<NotificationPrefs>(notifPrefs);
+  profileRef.current = profile;
+  notifPrefsRef.current = notifPrefs;
 
   const [backendConnected, setBackendConnected] = useState(false);
   const [aiModeLabel, setAiModeLabel] = useState<'gemini' | 'baykus-ai-local'>('baykus-ai-local');
@@ -367,10 +384,102 @@ function KadroBaykusuApp() {
       const wCfg = await loadWidgetConfig();
       setWidgetConfig(wCfg);
 
-      await requestNotificationPermission();
+      const effectivePrefs = saved.notifPrefs || DEFAULT_NOTIF_PREFS;
+      const pushReg = await registerForRealPushToken();
+      if (pushReg.token) {
+        pushTokenRef.current = pushReg.token;
+      }
+      const regToken = pushReg.token || (Platform.OS !== 'web' ? `local-device-${Platform.OS}` : null);
+      let serverRegistered = false;
+      if (regToken) {
+        const regRes = await registerPushTokenWithBackend(
+          regToken,
+          Platform.OS,
+          loadedProfile,
+          effectivePrefs
+        );
+        serverRegistered = regRes.ok;
+      }
+      setPushStatus({
+        registered: serverRegistered,
+        isRealDevicePush: pushReg.isRealDevicePush,
+        permissionGranted: pushReg.granted,
+        statusNote: pushReg.reason,
+      });
+
       handleSyncBackend(false);
     })();
   }, []);
+
+  // Bildirime dokunulduğunda ilgili ilanı aç + 5 dakikada bir ve uygulamaya dönüldüğünde otomatik yenile
+  useEffect(() => {
+    const unsubscribeTap = subscribeToNotificationTap((announcementId) => {
+      setSelectedJobId(announcementId);
+    });
+
+    const autoRefreshTimer = setInterval(() => {
+      handleSyncBackend(false);
+    }, 5 * 60 * 1000);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && Date.now() - lastSyncMsRef.current > 60 * 1000) {
+        handleSyncBackend(false);
+      }
+    });
+
+    const onWebVisibility = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        Date.now() - lastSyncMsRef.current > 60 * 1000
+      ) {
+        handleSyncBackend(false);
+      }
+    };
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onWebVisibility);
+    }
+
+    return () => {
+      unsubscribeTap();
+      clearInterval(autoRefreshTimer);
+      appStateSub.remove();
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onWebVisibility);
+      }
+    };
+  }, []);
+
+  const syncDevicePushSubscription = async (
+    nextProfile: UserProfile,
+    nextPrefs: NotificationPrefs
+  ) => {
+    let token = pushTokenRef.current;
+    let isReal = Boolean(
+      token && (token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken['))
+    );
+    if (!token && Platform.OS !== 'web') {
+      const reg = await registerForRealPushToken();
+      if (reg.token) {
+        token = reg.token;
+        pushTokenRef.current = reg.token;
+        isReal = reg.isRealDevicePush;
+      }
+      setPushStatus((prev) => ({
+        ...prev,
+        permissionGranted: reg.granted,
+        isRealDevicePush: reg.isRealDevicePush,
+        statusNote: reg.reason,
+      }));
+    }
+    if (!token) return;
+    const res = await registerPushTokenWithBackend(token, Platform.OS, nextProfile, nextPrefs);
+    setPushStatus((prev) => ({
+      ...prev,
+      registered: res.ok,
+      isRealDevicePush: isReal || Boolean(res.isRealExpoPush),
+    }));
+  };
 
   const showInAppBanner = (
     title: string,
@@ -379,7 +488,7 @@ function KadroBaykusuApp() {
     announcementId?: string
   ) => {
     setToast({ title, body, tone, announcementId });
-    sendLocalPushNotification(title, body);
+    sendLocalPushNotification(title, body, announcementId);
   };
 
   useEffect(() => {
@@ -426,12 +535,53 @@ function KadroBaykusuApp() {
 
   // --- EYLEMLER ---
   const handleSyncBackend = async (announceUser = true) => {
+    lastSyncMsRef.current = Date.now();
     const res = await syncWithBackend();
     setBackendConnected(res.connected);
     setLastSyncedAt(res.lastSyncedAt);
     if (res.aiMode) setAiModeLabel(res.aiMode);
     const liveList = res.announcements && res.announcements.length > 0 ? res.announcements : announcements;
     if (res.announcements && res.announcements.length > 0) {
+      const activeProfile = profileRef.current;
+      const activePrefs = notifPrefsRef.current;
+      const prevIds = knownAnnouncementIdsRef.current;
+
+      // Arka plan otomatik taramada yepyeni uygun ilan yakalandıysa anında bildir!
+      if (prevIds.size > 0) {
+        const brandNewMatching = res.announcements.filter(
+          (a) =>
+            !prevIds.has(a.id) &&
+            evaluateAnnouncementMatch(a, activeProfile).tier === 'perfect'
+        );
+        if (brandNewMatching.length > 0 && activePrefs.instantMatch) {
+          const freshNotifs: AppNotification[] = brandNewMatching.slice(0, 5).map((ann) => ({
+            id: `n-live-${ann.id}`,
+            tier: 'match',
+            title: `⚡ Yeni %100 Uygun İlan: ${ann.institutionShort}`,
+            body: `${ann.title} (${ann.quota} kontenjan) · Son başvuru: ${ann.deadlineDate}`,
+            createdAt: 'Az önce',
+            announcementId: ann.id,
+            unread: true,
+          }));
+          setNotifications((prev) => {
+            const existingIds = new Set(prev.map((n) => n.id));
+            const uniqueNew = freshNotifs.filter((n) => !existingIds.has(n.id));
+            if (uniqueNew.length === 0) return prev;
+            const merged = [...uniqueNew, ...prev].slice(0, 40);
+            saveNotifications(merged);
+            return merged;
+          });
+          const top = brandNewMatching[0];
+          showInAppBanner(
+            `⚡ Sana Uygun Yeni İlan: ${top.institutionShort}`,
+            `${top.title} (${top.quota} kontenjan) · Detaylar için dokun!`,
+            'success',
+            top.id
+          );
+        }
+      }
+      knownAnnouncementIdsRef.current = new Set(res.announcements.map((a) => a.id));
+
       setAnnouncements(res.announcements);
       // Eski demo ilan kimliklerini kayıtlı/takip/tercih/bildirim listelerinden temizle
       const validIds = new Set(res.announcements.map((a) => a.id));
@@ -470,7 +620,7 @@ function KadroBaykusuApp() {
     }
     if (announceUser) {
       const matchingCount = liveList.filter(
-        (a) => evaluateAnnouncementMatch(a, profile).tier === 'perfect'
+        (a) => evaluateAnnouncementMatch(a, profileRef.current).tier === 'perfect'
       ).length;
       showInAppBanner(
         res.connected ? 'Resmî ilanlar güncellendi' : 'Bağlantı kontrol edildi',
@@ -484,6 +634,7 @@ function KadroBaykusuApp() {
 
   const handleUpdateProfile = (next: UserProfile) => {
     setProfile(next);
+    profileRef.current = next;
     saveProfile(next);
     if (authSession) {
       saveProfileForEmail(authSession.user.email, next);
@@ -495,7 +646,7 @@ function KadroBaykusuApp() {
         syncProfileToAccount(activeSession, next);
       }, 350);
     }
-    registerPushTokenWithBackend(`local-device-${Platform.OS}`, Platform.OS, next).catch(() => {});
+    syncDevicePushSubscription(next, notifPrefsRef.current).catch(() => {});
   };
 
   const handleAuthSuccess = async (session: AuthSession, isNewUser: boolean) => {
@@ -513,8 +664,10 @@ function KadroBaykusuApp() {
     const emailBackup = await loadProfileForEmail(session.user.email);
     const syncedProfile = mergeProfileWithAuthUser(profile, session.user, emailBackup);
     setProfile(syncedProfile);
+    profileRef.current = syncedProfile;
     saveProfile(syncedProfile);
     saveProfileForEmail(session.user.email, syncedProfile);
+    syncDevicePushSubscription(syncedProfile, notifPrefsRef.current).catch(() => {});
     if (
       !session.user.profile ||
       !isRealUserName(session.user.profile.fullName) ||
@@ -825,24 +978,96 @@ function KadroBaykusuApp() {
     );
   };
 
-  const handleTriggerSmartScan = () => {
-    const perfectJobs = announcements.filter((a) => evaluations[a.id]?.tier === 'perfect');
-    const pick = perfectJobs[0] || announcements[0];
-    const ev = evaluations[pick.id];
+  const handleRequestPushEnable = async () => {
+    if (Platform.OS === 'web') {
+      const granted = await requestNotificationPermission();
+      setPushStatus((prev) => ({
+        ...prev,
+        permissionGranted: granted,
+        statusNote: granted
+          ? 'Tarayıcı bildirimleri açıldı.'
+          : 'Tarayıcı bildirim izni reddedildi.',
+      }));
+      showInAppBanner(
+        granted ? 'Tarayıcı Bildirimleri Açıldı' : 'Bildirim İzni Verilmedi',
+        granted
+          ? 'Yeni uygun ilan geldiğinde tarayıcında da bildirim göreceksin.'
+          : 'Tarayıcı adres çubuğundaki kilit simgesinden bildirim izni verebilirsin.',
+        granted ? 'success' : 'primary'
+      );
+      return;
+    }
 
-    const newNotif: AppNotification = {
-      id: `n-match-${Date.now()}`,
-      tier: 'match',
-      title: `Yeni Uygun İlan (%${ev.matchPercentage}): ${pick.institutionShort}`,
-      body: `${pick.title} • ${ev.chance.label} • Son ${ev.daysLeft} gün! Resmi sayfada hemen başvur.`,
-      createdAt: 'Az önce',
-      announcementId: pick.id,
-      unread: true,
-    };
-    const next = [newNotif, ...notifications];
-    setNotifications(next);
-    saveNotifications(next);
-    showInAppBanner(newNotif.title, newNotif.body, 'success', pick.id);
+    const reg = await registerForRealPushToken();
+    if (reg.token) {
+      pushTokenRef.current = reg.token;
+      const res = await registerPushTokenWithBackend(
+        reg.token,
+        Platform.OS,
+        profileRef.current,
+        notifPrefsRef.current
+      );
+      setPushStatus({
+        registered: res.ok,
+        isRealDevicePush: reg.isRealDevicePush || Boolean(res.isRealExpoPush),
+        permissionGranted: reg.granted,
+        statusNote: reg.reason,
+      });
+      if (reg.isRealDevicePush && res.ok) {
+        showInAppBanner(
+          'Telefon Bildirimleri Aktif',
+          'Profiline uyan yeni ilan açıldığı an telefonuna bildirim gelecek!',
+          'success'
+        );
+        return;
+      }
+    } else {
+      setPushStatus({
+        registered: false,
+        isRealDevicePush: false,
+        permissionGranted: reg.granted,
+        statusNote: reg.reason,
+      });
+    }
+    showInAppBanner(
+      'Bildirim Durumu',
+      reg.reason || 'Telefon ayarlarından Kadro Baykuşu bildirimlerine izin verin.',
+      'primary'
+    );
+  };
+
+  const handleSendTestPush = async () => {
+    const token = pushTokenRef.current;
+    if (
+      Platform.OS !== 'web' &&
+      token &&
+      (token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken['))
+    ) {
+      const res = await sendTestPushNotificationToDevice(token, profileRef.current);
+      if (res.ok) {
+        showInAppBanner(
+          'Test Bildirimi Gönderildi',
+          'Birkaç saniye içinde telefonunun üst çubuğuna bildirim düşecek.',
+          'success'
+        );
+        return;
+      }
+    }
+    // Web veya yerel cihaz testi: anlık yerel / tarayıcı bildirimi tetikle
+    const perfectJobs = announcements.filter((a) => evaluations[a.id]?.tier === 'perfect');
+    const pick = perfectJobs[0];
+    showInAppBanner(
+      '🦉 Kadro Baykuşu Test Bildirimi',
+      pick
+        ? `Profiline %100 uyan örnek ilan: ${pick.institutionShort} — ${pick.title}`
+        : 'Otomatik 10 dakikalık tarama aktif. Profiline uyan ilan açıldığı an bildirim gelecek!',
+      'success',
+      pick?.id
+    );
+  };
+
+  const handleTriggerSmartScan = () => {
+    handleSyncBackend(true);
   };
 
   const handleContributePoolScore = async (announcementId: string, score: number) => {
@@ -1438,6 +1663,7 @@ function KadroBaykusuApp() {
         visible={notifModalVisible}
         notifications={notifications}
         prefs={notifPrefs}
+        pushStatus={pushStatus}
         theme={theme}
         onClose={() => setNotifModalVisible(false)}
         onMarkAllRead={() => {
@@ -1454,9 +1680,13 @@ function KadroBaykusuApp() {
         }}
         onUpdatePrefs={(p) => {
           setNotifPrefs(p);
+          notifPrefsRef.current = p;
           saveNotifPrefs(p);
+          syncDevicePushSubscription(profileRef.current, p).catch(() => {});
         }}
         onTriggerSmartScan={handleTriggerSmartScan}
+        onRequestPushEnable={handleRequestPushEnable}
+        onSendTestPush={handleSendTestPush}
       />
 
       <CompareModal
