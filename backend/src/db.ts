@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Announcement, InstitutionNotice, UserProfile } from './types.ts';
 import { ANNOUNCEMENTS_DATA, INITIAL_INSTITUTION_NOTICES } from './announcementsData.ts';
+import { PostgresCloudMirror } from './pgSync.ts';
 
 export interface PendingAnnouncementRecord {
   id: string;
@@ -54,6 +55,7 @@ export interface UserSubscriptionRecord {
 
 export class KadroDatabase {
   private db: DatabaseSync;
+  private pgMirror = new PostgresCloudMirror();
 
   constructor(dbPath?: string) {
     const resolved =
@@ -64,6 +66,130 @@ export class KadroDatabase {
     this.db = new DatabaseSync(resolved);
     this.initSchema();
     this.seedIfEmpty();
+  }
+
+  getDbMode(): 'postgres-cloud' | 'sqlite-local' {
+    return this.pgMirror.isConnected() ? 'postgres-cloud' : 'sqlite-local';
+  }
+
+  async initCloudPersistence(databaseUrl?: string): Promise<boolean> {
+    const conn = (databaseUrl ?? process.env.DATABASE_URL)?.trim();
+    if (!conn) return false;
+
+    const hydrated = await this.pgMirror.connectAndHydrate(conn);
+    if (!hydrated) return false;
+
+    // 1) Buluttaki kalıcı PostgreSQL verilerini hızlı yerel SQLite önbelleğine yükle
+    const putAnn = this.db.prepare(
+      'INSERT OR REPLACE INTO announcements (id, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?)'
+    );
+    for (const r of hydrated.announcements) {
+      putAnn.run(r.id, r.payload_json, r.created_at, r.updated_at);
+    }
+
+    const putPending = this.db.prepare(
+      `INSERT OR REPLACE INTO pending_announcements
+       (id, source_channel, official_url, raw_text, draft_json, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const r of hydrated.pendingAnnouncements) {
+      putPending.run(
+        r.id,
+        r.source_channel,
+        r.official_url,
+        r.raw_text,
+        r.draft_json,
+        r.status,
+        r.created_at
+      );
+    }
+
+    const putNotice = this.db.prepare(
+      'INSERT OR REPLACE INTO institution_notices (id, payload_json, published_at) VALUES (?, ?, ?)'
+    );
+    for (const r of hydrated.notices) {
+      putNotice.run(r.id, r.payload_json, r.published_at);
+    }
+
+    const putPush = this.db.prepare(
+      'INSERT OR REPLACE INTO push_subscriptions (token, platform, profile_json, updated_at) VALUES (?, ?, ?, ?)'
+    );
+    for (const r of hydrated.pushSubscriptions) {
+      putPush.run(r.token, r.platform, r.profile_json, r.updated_at);
+    }
+
+    const putAi = this.db.prepare(
+      'INSERT OR REPLACE INTO ai_usage_logs (client_key, day_key, request_count) VALUES (?, ?, ?)'
+    );
+    for (const r of hydrated.aiUsage) {
+      putAi.run(r.client_key, r.day_key, r.request_count);
+    }
+
+    const putUser = this.db.prepare(
+      `INSERT OR REPLACE INTO users
+       (id, email, full_name, provider, provider_sub, profile_json, created_at, last_login_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const r of hydrated.users) {
+      putUser.run(
+        r.id,
+        r.email,
+        r.full_name,
+        r.provider,
+        r.provider_sub,
+        r.profile_json,
+        r.created_at,
+        r.last_login_at
+      );
+    }
+
+    const putSession = this.db.prepare(
+      'INSERT OR REPLACE INTO auth_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
+    );
+    for (const r of hydrated.sessions) {
+      putSession.run(r.token, r.user_id, r.created_at, r.expires_at);
+    }
+
+    const putSub = this.db.prepare(
+      `INSERT OR REPLACE INTO user_subscriptions
+       (user_id, plan_id, provider, activated_at, expires_at, order_ref)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    );
+    for (const r of hydrated.subscriptions) {
+      putSub.run(r.user_id, r.plan_id, r.provider, r.activated_at, r.expires_at, r.order_ref);
+    }
+
+    // 2) Yerleşik resmi ilanları ilk açılışta buluta da kaydet (mevcutları ezmeden)
+    const now = new Date().toISOString();
+    const existingAnnIds = new Set(hydrated.announcements.map((a) => a.id));
+    for (const ann of ANNOUNCEMENTS_DATA) {
+      if (!existingAnnIds.has(ann.id)) {
+        this.pgMirror.enqueue(
+          `INSERT INTO announcements (id, payload_json, created_at, updated_at)
+           VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
+          [ann.id, JSON.stringify(ann), now, now]
+        );
+      }
+    }
+    const existingNoticeIds = new Set(hydrated.notices.map((n) => n.id));
+    for (const notice of INITIAL_INSTITUTION_NOTICES) {
+      if (!existingNoticeIds.has(notice.id)) {
+        this.pgMirror.enqueue(
+          `INSERT INTO institution_notices (id, payload_json, published_at)
+           VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
+          [notice.id, JSON.stringify(notice), notice.publishedAt]
+        );
+      }
+    }
+    await this.pgMirror.flush();
+    console.log(
+      `[PostgreSQL Bulut Aktif] ${hydrated.users.length} kullanıcı, ${hydrated.subscriptions.length} Pro üyelik, ${hydrated.sessions.length} aktif oturum ve ${Math.max(hydrated.announcements.length, ANNOUNCEMENTS_DATA.length)} ilan yüklendi.`
+    );
+    return true;
+  }
+
+  async flushCloudWrites(): Promise<void> {
+    await this.pgMirror.flush();
   }
 
   private initSchema() {
@@ -195,18 +321,29 @@ export class KadroDatabase {
 
   upsertAnnouncement(ann: Announcement): void {
     const now = new Date().toISOString();
+    const payload = JSON.stringify(ann);
     this.db
       .prepare(
         `INSERT INTO announcements (id, payload_json, created_at, updated_at)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`
       )
-      .run(ann.id, JSON.stringify(ann), now, now);
+      .run(ann.id, payload, now, now);
+    this.pgMirror.enqueue(
+      `INSERT INTO announcements (id, payload_json, created_at, updated_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (id) DO UPDATE SET payload_json = EXCLUDED.payload_json, updated_at = EXCLUDED.updated_at`,
+      [ann.id, payload, now, now]
+    );
   }
 
   deleteAnnouncement(id: string): boolean {
     const res = this.db.prepare('DELETE FROM announcements WHERE id = ?').run(id);
-    return Number(res.changes) > 0;
+    if (Number(res.changes) > 0) {
+      this.pgMirror.enqueue('DELETE FROM announcements WHERE id = $1', [id]);
+      return true;
+    }
+    return false;
   }
 
   addScoreToPool(announcementId: string, score: number): number[] | null {
@@ -251,6 +388,7 @@ export class KadroDatabase {
   }
 
   insertPending(record: PendingAnnouncementRecord): void {
+    const draftJson = JSON.stringify(record.draftAnnouncement);
     this.db
       .prepare(
         `INSERT OR IGNORE INTO pending_announcements
@@ -262,10 +400,24 @@ export class KadroDatabase {
         record.sourceChannel,
         record.officialUrl,
         record.rawText,
-        JSON.stringify(record.draftAnnouncement),
+        draftJson,
         record.status,
         record.createdAt
       );
+    this.pgMirror.enqueue(
+      `INSERT INTO pending_announcements
+       (id, source_channel, official_url, raw_text, draft_json, status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
+      [
+        record.id,
+        record.sourceChannel,
+        record.officialUrl,
+        record.rawText,
+        draftJson,
+        record.status,
+        record.createdAt,
+      ]
+    );
   }
 
   approvePending(pendingId: string): Announcement | null {
@@ -278,6 +430,9 @@ export class KadroDatabase {
     this.db
       .prepare("UPDATE pending_announcements SET status = 'approved' WHERE id = ?")
       .run(pendingId);
+    this.pgMirror.enqueue("UPDATE pending_announcements SET status = 'approved' WHERE id = $1", [
+      pendingId,
+    ]);
     return ann;
   }
 
@@ -285,7 +440,13 @@ export class KadroDatabase {
     const res = this.db
       .prepare("UPDATE pending_announcements SET status = 'rejected' WHERE id = ?")
       .run(pendingId);
-    return Number(res.changes) > 0;
+    if (Number(res.changes) > 0) {
+      this.pgMirror.enqueue("UPDATE pending_announcements SET status = 'rejected' WHERE id = $1", [
+        pendingId,
+      ]);
+      return true;
+    }
+    return false;
   }
 
   // --- INSTITUTION NOTICES ---
@@ -297,22 +458,36 @@ export class KadroDatabase {
   }
 
   insertNotice(notice: InstitutionNotice): void {
+    const payload = JSON.stringify(notice);
     this.db
       .prepare(
         'INSERT OR REPLACE INTO institution_notices (id, payload_json, published_at) VALUES (?, ?, ?)'
       )
-      .run(notice.id, JSON.stringify(notice), notice.publishedAt);
+      .run(notice.id, payload, notice.publishedAt);
+    this.pgMirror.enqueue(
+      `INSERT INTO institution_notices (id, payload_json, published_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (id) DO UPDATE SET payload_json = EXCLUDED.payload_json, published_at = EXCLUDED.published_at`,
+      [notice.id, payload, notice.publishedAt]
+    );
   }
 
   // --- PUSH SUBSCRIPTIONS ---
   upsertPushSubscription(sub: PushSubscriptionRecord): void {
+    const profileJson = JSON.stringify(sub.profile);
     this.db
       .prepare(
         `INSERT INTO push_subscriptions (token, platform, profile_json, updated_at)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(token) DO UPDATE SET platform = excluded.platform, profile_json = excluded.profile_json, updated_at = excluded.updated_at`
       )
-      .run(sub.token, sub.platform, JSON.stringify(sub.profile), sub.updatedAt);
+      .run(sub.token, sub.platform, profileJson, sub.updatedAt);
+    this.pgMirror.enqueue(
+      `INSERT INTO push_subscriptions (token, platform, profile_json, updated_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (token) DO UPDATE SET platform = EXCLUDED.platform, profile_json = EXCLUDED.profile_json, updated_at = EXCLUDED.updated_at`,
+      [sub.token, sub.platform, profileJson, sub.updatedAt]
+    );
   }
 
   listPushSubscriptions(): PushSubscriptionRecord[] {
@@ -341,6 +516,12 @@ export class KadroDatabase {
          ON CONFLICT(client_key, day_key) DO UPDATE SET request_count = request_count + 1`
       )
       .run(clientKey, dayKey);
+    this.pgMirror.enqueue(
+      `INSERT INTO ai_usage_logs (client_key, day_key, request_count)
+       VALUES ($1, $2, 1)
+       ON CONFLICT (client_key, day_key) DO UPDATE SET request_count = ai_usage_logs.request_count + 1`,
+      [clientKey, dayKey]
+    );
     const row = this.db
       .prepare('SELECT request_count FROM ai_usage_logs WHERE client_key = ? AND day_key = ?')
       .get(clientKey, dayKey) as { request_count: number };
@@ -438,7 +619,10 @@ export class KadroDatabase {
     const now = new Date().toISOString();
     const cleanEmail = input.email.trim().toLowerCase();
     const existing = this.findUserByEmail(cleanEmail) || this.findUserById(input.id);
+    const profileJson = input.profile ? JSON.stringify(input.profile) : null;
     if (existing) {
+      const nextName = input.fullName || existing.fullName;
+      const nextProvider = input.provider || existing.provider;
       this.db
         .prepare(
           `UPDATE users
@@ -446,14 +630,14 @@ export class KadroDatabase {
                profile_json = COALESCE(?, profile_json), last_login_at = ?
            WHERE id = ?`
         )
-        .run(
-          input.fullName || existing.fullName,
-          input.provider || existing.provider,
-          input.providerSub,
-          input.profile ? JSON.stringify(input.profile) : null,
-          now,
-          existing.id
-        );
+        .run(nextName, nextProvider, input.providerSub, profileJson, now, existing.id);
+      this.pgMirror.enqueue(
+        `UPDATE users
+         SET full_name = $1, provider = $2, provider_sub = COALESCE($3, provider_sub),
+             profile_json = COALESCE($4, profile_json), last_login_at = $5
+         WHERE id = $6`,
+        [nextName, nextProvider, input.providerSub, profileJson, now, existing.id]
+      );
       return this.findUserById(existing.id)!;
     }
 
@@ -468,10 +652,30 @@ export class KadroDatabase {
         input.fullName,
         input.provider,
         input.providerSub,
-        input.profile ? JSON.stringify(input.profile) : null,
+        profileJson,
         now,
         now
       );
+    this.pgMirror.enqueue(
+      `INSERT INTO users (id, email, full_name, provider, provider_sub, profile_json, created_at, last_login_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (email) DO UPDATE SET
+         full_name = EXCLUDED.full_name,
+         provider = EXCLUDED.provider,
+         provider_sub = COALESCE(EXCLUDED.provider_sub, users.provider_sub),
+         profile_json = COALESCE(EXCLUDED.profile_json, users.profile_json),
+         last_login_at = EXCLUDED.last_login_at`,
+      [
+        input.id,
+        cleanEmail,
+        input.fullName,
+        input.provider,
+        input.providerSub,
+        profileJson,
+        now,
+        now,
+      ]
+    );
     return this.findUserById(input.id)!;
   }
 
@@ -485,9 +689,14 @@ export class KadroDatabase {
       cleanName !== 'Google Kullanıcısı'
         ? cleanName
         : '';
+    const profileJson = JSON.stringify(profile);
     this.db
       .prepare("UPDATE users SET profile_json = ?, full_name = COALESCE(NULLIF(?, ''), full_name) WHERE id = ?")
-      .run(JSON.stringify(profile), usableName, userId);
+      .run(profileJson, usableName, userId);
+    this.pgMirror.enqueue(
+      "UPDATE users SET profile_json = $1, full_name = COALESCE(NULLIF($2, ''), full_name) WHERE id = $3",
+      [profileJson, usableName, userId]
+    );
     return this.findUserById(userId);
   }
 
@@ -498,6 +707,9 @@ export class KadroDatabase {
     this.db.prepare('DELETE FROM user_subscriptions WHERE user_id = ?').run(userId);
     this.db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(user.email);
     const res = this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    this.pgMirror.enqueue('DELETE FROM auth_sessions WHERE user_id = $1', [userId]);
+    this.pgMirror.enqueue('DELETE FROM user_subscriptions WHERE user_id = $1', [userId]);
+    this.pgMirror.enqueue('DELETE FROM users WHERE id = $1', [userId]);
     return Number(res.changes) > 0;
   }
 
@@ -557,6 +769,17 @@ export class KadroDatabase {
            order_ref = excluded.order_ref`
       )
       .run(userId, planId, provider, activatedAt, expiresAt, orderRef || null);
+    this.pgMirror.enqueue(
+      `INSERT INTO user_subscriptions (user_id, plan_id, provider, activated_at, expires_at, order_ref)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (user_id) DO UPDATE SET
+         plan_id = EXCLUDED.plan_id,
+         provider = EXCLUDED.provider,
+         activated_at = EXCLUDED.activated_at,
+         expires_at = EXCLUDED.expires_at,
+         order_ref = EXCLUDED.order_ref`,
+      [userId, planId, provider, activatedAt, expiresAt, orderRef || null]
+    );
 
     return this.getUserSubscription(userId);
   }
@@ -616,11 +839,17 @@ export class KadroDatabase {
   }
 
   createSession(token: string, userId: string, expiresAt: string): void {
+    const now = new Date().toISOString();
     this.db
       .prepare(
         'INSERT INTO auth_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
       )
-      .run(token, userId, new Date().toISOString(), expiresAt);
+      .run(token, userId, now, expiresAt);
+    this.pgMirror.enqueue(
+      `INSERT INTO auth_sessions (token, user_id, created_at, expires_at)
+       VALUES ($1, $2, $3, $4) ON CONFLICT (token) DO NOTHING`,
+      [token, userId, now, expiresAt]
+    );
   }
 
   getSessionWithUser(token: string): { token: string; user: UserRecord } | null {
@@ -639,7 +868,11 @@ export class KadroDatabase {
 
   deleteSession(token: string): boolean {
     const res = this.db.prepare('DELETE FROM auth_sessions WHERE token = ?').run(token);
-    return Number(res.changes) > 0;
+    if (Number(res.changes) > 0) {
+      this.pgMirror.enqueue('DELETE FROM auth_sessions WHERE token = $1', [token]);
+      return true;
+    }
+    return false;
   }
 
   getStats() {

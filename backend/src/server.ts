@@ -171,9 +171,14 @@ const aiLimiter = createAiRateLimiter(db, Number(process.env.AI_DAILY_LIMIT) || 
 
 app.get('/api/health', (_req, res) => {
   const stats = db.getStats();
+  const dbMode = db.getDbMode();
   res.json({
     ok: true,
-    service: 'Kadro Baykuşu API (SQLite Kalıcı)',
+    service:
+      dbMode === 'postgres-cloud'
+        ? 'Kadro Baykuşu API (PostgreSQL Bulut Kalıcı)'
+        : 'Kadro Baykuşu API (SQLite Yerel)',
+    dbMode,
     aiMode: process.env.GEMINI_API_KEY?.trim() ? 'gemini' : 'baykus-ai-local',
     mailMode: process.env.RESEND_API_KEY?.trim()
       ? 'resend'
@@ -205,7 +210,7 @@ app.post('/api/auth/email/send-code', async (req, res) => {
   }
 });
 
-app.post('/api/auth/email/verify-code', (req, res) => {
+app.post('/api/auth/email/verify-code', async (req, res) => {
   const { email, code, fullName } = (req.body || {}) as {
     email?: string;
     code?: string;
@@ -213,6 +218,7 @@ app.post('/api/auth/email/verify-code', (req, res) => {
   };
   try {
     const result = verifyEmailOtp(db, email || '', code || '', fullName);
+    await db.flushCloudWrites();
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: (err as Error).message || 'Kod doğrulanamadı.' });
@@ -237,6 +243,7 @@ app.post('/api/auth/oauth', async (req, res) => {
       fullName: body.fullName,
       providerSub: body.providerSub,
     });
+    await db.flushCloudWrites();
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: (err as Error).message || 'Sosyal giriş başarısız.' });
@@ -279,6 +286,7 @@ app.post(
         email: parsedEmail,
         fullName: parsedName,
       });
+      await db.flushCloudWrites();
       const frag = new URLSearchParams({
         session_token: result.token,
         provider: 'apple',
@@ -301,7 +309,7 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ ok: true, user: auth.user });
 });
 
-app.put('/api/auth/profile', (req, res) => {
+app.put('/api/auth/profile', async (req, res) => {
   const auth = getAuthenticatedUser(db, req.header('authorization'));
   if (!auth) {
     res.status(401).json({ error: 'Oturum geçersiz.' });
@@ -313,24 +321,27 @@ app.put('/api/auth/profile', (req, res) => {
     return;
   }
   const updated = db.updateUserProfile(auth.user.id, profile);
+  await db.flushCloudWrites();
   res.json({ ok: true, user: updated });
 });
 
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', async (req, res) => {
   const token = extractBearerToken(req.header('authorization'));
   if (token) {
     db.deleteSession(token);
+    await db.flushCloudWrites();
   }
   res.json({ ok: true });
 });
 
-app.delete('/api/auth/account', (req, res) => {
+app.delete('/api/auth/account', async (req, res) => {
   const auth = getAuthenticatedUser(db, req.header('authorization'));
   if (!auth) {
     res.status(401).json({ error: 'Oturum geçersiz.' });
     return;
   }
   db.deleteUserAccount(auth.user.id);
+  await db.flushCloudWrites();
   res.json({ ok: true, deleted: true });
 });
 
@@ -358,7 +369,7 @@ app.get('/api/billing/status', (req, res) => {
   res.json({ ok: true, subscription: db.getUserSubscription(auth.user.id) });
 });
 
-app.post('/api/billing/checkout', (req, res) => {
+app.post('/api/billing/checkout', async (req, res) => {
   const auth = getAuthenticatedUser(db, req.header('authorization'));
   if (!auth) {
     res.status(401).json({
@@ -369,6 +380,7 @@ app.post('/api/billing/checkout', (req, res) => {
   const { planId } = (req.body || {}) as { planId?: string };
   try {
     const result = createWebCheckoutOrActivate(db, auth.user, planId || '');
+    await db.flushCloudWrites();
     res.status(result.ok ? 200 : 400).json(result);
   } catch (err) {
     res.status(400).json({ error: (err as Error).message || 'Ödeme başlatılamadı.' });
@@ -376,7 +388,7 @@ app.post('/api/billing/checkout', (req, res) => {
 });
 
 // Mobil IAP (Apple/Google) veya Web kart ödeme onayı sonrası hesaba ortak Pro yazma
-app.post('/api/billing/sync-mobile', (req, res) => {
+app.post('/api/billing/sync-mobile', async (req, res) => {
   const auth = getAuthenticatedUser(db, req.header('authorization'));
   if (!auth) {
     res.status(401).json({ error: 'Oturum gerekli.' });
@@ -399,11 +411,12 @@ app.post('/api/billing/sync-mobile', (req, res) => {
     plan.days,
     orderRef
   );
+  await db.flushCloudWrites();
   res.json({ ok: true, subscription });
 });
 
 // iyzico / PayTR / Shopier Webhook: Ödeme onaylandığında e-posta üzerinden Pro paketi otomatik açar
-app.post('/api/billing/webhook', (req, res) => {
+app.post('/api/billing/webhook', async (req, res) => {
   const expectedSecret =
     process.env.BILLING_WEBHOOK_SECRET?.trim() || process.env.ADMIN_SECRET?.trim();
   const provided = String(req.header('x-webhook-secret') || req.query.secret || '').trim();
@@ -434,6 +447,7 @@ app.post('/api/billing/webhook', (req, res) => {
     plan.days,
     orderRef
   );
+  await db.flushCloudWrites();
   res.json({ ok: true, email: user.email, subscription });
 });
 
@@ -817,10 +831,16 @@ const bgScanner = setInterval(() => {
 bgScanner.unref?.();
 
 const PORT = Number(process.env.PORT) || 4000;
-app.listen(PORT, () => {
-  console.log(
-    `[Kadro Baykuşu API] http://localhost:${PORT} (SQLite: ${db.getStats().announcementsCount} ilan • Admin: /admin • KVKK: /privacy • AI: ${
-      process.env.GEMINI_API_KEY?.trim() ? 'Gemini Canlı' : 'Baykuş AI Yerel Motor'
-    })`
-  );
-});
+async function startServer() {
+  await db.initCloudPersistence();
+  app.listen(PORT, () => {
+    const modeLabel =
+      db.getDbMode() === 'postgres-cloud' ? 'PostgreSQL Bulut Kalıcı' : 'SQLite Yerel';
+    console.log(
+      `[Kadro Baykuşu API] http://localhost:${PORT} (${modeLabel}: ${db.getStats().announcementsCount} ilan • Admin: /admin • KVKK: /privacy • AI: ${
+        process.env.GEMINI_API_KEY?.trim() ? 'Gemini Canlı' : 'Baykuş AI Yerel Motor'
+      })`
+    );
+  });
+}
+startServer();
