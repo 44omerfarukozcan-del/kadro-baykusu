@@ -53,10 +53,14 @@ interface PrepStats {
   wrongTfIds: string[];
   wrongQuizIds: string[];
   wrongExamIds: string[];
+  solvedTfIds: string[];
+  solvedQuizIds: string[];
   seenExamIds: string[];
   wrongNotes: WrongNoteRecord[];
   masteredCardIds: string[];
   aiGenCount: number;
+  savedAiTf?: TrueFalseQuestion[];
+  savedAiQuiz?: QuizQuestion[];
 }
 
 interface UnifiedExamItem {
@@ -78,6 +82,8 @@ const INITIAL_STATS: PrepStats = {
   wrongTfIds: [],
   wrongQuizIds: [],
   wrongExamIds: [],
+  solvedTfIds: [],
+  solvedQuizIds: [],
   seenExamIds: [],
   wrongNotes: [],
   masteredCardIds: [],
@@ -94,24 +100,29 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
   const [category, setCategory] = useState<InterviewCategory>('all');
   const [shuffleSeed, setShuffleSeed] = useState(1);
 
-  // Canlı Gemini ile üretilip havuza eklenen yeni sorular
+  // Canlı Baykuş AI ile üretilip havuza eklenen yeni sorular
   const [aiTfBank, setAiTfBank] = useState<TrueFalseQuestion[]>([]);
   const [aiQuizBank, setAiQuizBank] = useState<QuizQuestion[]>([]);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
+  const [statsLoaded, setStatsLoaded] = useState(false);
 
   const [stats, setStats] = useState<PrepStats>(INITIAL_STATS);
   const [streak, setStreak] = useState(0);
 
-  // D/Y Sprint state
+  // D/Y Sprint state (yalnızca çözülmemiş soruları sırayla sunar; doğru bilinenler bir daha çıkmaz!)
+  const [tfQueue, setTfQueue] = useState<TrueFalseQuestion[]>(() => shuffleArray(TRUE_FALSE_QUESTIONS));
   const [tfIndex, setTfIndex] = useState(0);
   const [tfSelected, setTfSelected] = useState<boolean | null>(null);
   const [tfSessionScore, setTfSessionScore] = useState({ correct: 0, total: 0 });
+  const [tfRoundDone, setTfRoundDone] = useState(false);
 
-  // 4 Şıklı Quiz state
+  // 4 Şıklı Quiz state (yalnızca çözülmemiş soruları sırayla sunar; doğru bilinenler bir daha çıkmaz!)
+  const [quizQueue, setQuizQueue] = useState<QuizQuestion[]>(() => shuffleArray(QUIZ_QUESTIONS));
   const [quizIndex, setQuizIndex] = useState(0);
   const [quizSelected, setQuizSelected] = useState<number | null>(null);
   const [quizSessionScore, setQuizSessionScore] = useState({ correct: 0, total: 0 });
+  const [quizRoundDone, setQuizRoundDone] = useState(false);
 
   // Flashcard state
   const [cardIndex, setCardIndex] = useState(0);
@@ -129,8 +140,29 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
     (async () => {
       try {
         const raw = await AsyncStorage.getItem(STATS_KEY);
-        if (raw) setStats({ ...INITIAL_STATS, ...(JSON.parse(raw) as Partial<PrepStats>) });
+        if (raw) {
+          const merged: PrepStats = { ...INITIAL_STATS, ...(JSON.parse(raw) as Partial<PrepStats>) };
+          setStats(merged);
+          const loadedAiTf = Array.isArray(merged.savedAiTf) ? merged.savedAiTf : [];
+          const loadedAiQuiz = Array.isArray(merged.savedAiQuiz) ? merged.savedAiQuiz : [];
+          if (loadedAiTf.length > 0) setAiTfBank(loadedAiTf);
+          if (loadedAiQuiz.length > 0) setAiQuizBank(loadedAiQuiz);
+
+          const solvedTfSet = new Set(merged.solvedTfIds || []);
+          const solvedQuizSet = new Set(merged.solvedQuizIds || []);
+          const nextTf = shuffleArray(
+            [...loadedAiTf, ...TRUE_FALSE_QUESTIONS].filter((q) => !solvedTfSet.has(q.id))
+          );
+          const nextQuiz = shuffleArray(
+            [...loadedAiQuiz, ...QUIZ_QUESTIONS].filter((q) => !solvedQuizSet.has(q.id))
+          );
+          setTfQueue(nextTf);
+          setTfRoundDone(nextTf.length === 0);
+          setQuizQueue(nextQuiz);
+          setQuizRoundDone(nextQuiz.length === 0);
+        }
       } catch {}
+      setStatsLoaded(true);
     })();
   }, []);
 
@@ -158,24 +190,39 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
   const allTfQuestions = useMemo(() => [...aiTfBank, ...TRUE_FALSE_QUESTIONS], [aiTfBank]);
   const allQuizQuestions = useMemo(() => [...aiQuizBank, ...QUIZ_QUESTIONS], [aiQuizBank]);
 
-  // Her girişte ve "Karıştır" tuşunda sürekli değişen havuzlar
-  const tfPool = useMemo(() => {
-    const filtered =
-      category === 'all'
-        ? allTfQuestions
-        : allTfQuestions.filter((q) => q.category === category);
-    return shuffleArray(filtered);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, allTfQuestions, shuffleSeed]);
+  const rebuildPracticeQueues = (
+    targetCategory: InterviewCategory,
+    solvedTfList: string[],
+    solvedQuizList: string[],
+    tfBank: TrueFalseQuestion[],
+    quizBank: QuizQuestion[]
+  ) => {
+    const solvedTfSet = new Set(solvedTfList);
+    const solvedQuizSet = new Set(solvedQuizList);
+    const nextTf = shuffleArray(
+      tfBank.filter(
+        (q) =>
+          (targetCategory === 'all' || q.category === targetCategory) && !solvedTfSet.has(q.id)
+      )
+    );
+    const nextQuiz = shuffleArray(
+      quizBank.filter(
+        (q) =>
+          (targetCategory === 'all' || q.category === targetCategory) && !solvedQuizSet.has(q.id)
+      )
+    );
+    setTfQueue(nextTf);
+    setTfIndex(0);
+    setTfSelected(null);
+    setTfSessionScore({ correct: 0, total: 0 });
+    setTfRoundDone(nextTf.length === 0);
 
-  const quizPool = useMemo(() => {
-    const filtered =
-      category === 'all'
-        ? allQuizQuestions
-        : allQuizQuestions.filter((q) => q.category === category);
-    return shuffleArray(filtered);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, allQuizQuestions, shuffleSeed]);
+    setQuizQueue(nextQuiz);
+    setQuizIndex(0);
+    setQuizSelected(null);
+    setQuizSessionScore({ correct: 0, total: 0 });
+    setQuizRoundDone(nextQuiz.length === 0);
+  };
 
   const flashcardPool = useMemo(() => {
     const filtered =
@@ -186,20 +233,116 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, shuffleSeed]);
 
+  // Kategori değiştiğinde veya kullanıcı "Karıştır"a bastığında SADECE çözülmemiş soruları yeniden sırala
   useEffect(() => {
-    setTfIndex(0);
-    setTfSelected(null);
-    setQuizIndex(0);
-    setQuizSelected(null);
+    if (!statsLoaded) return;
+    rebuildPracticeQueues(
+      category,
+      stats.solvedTfIds || [],
+      stats.solvedQuizIds || [],
+      allTfQuestions,
+      allQuizQuestions
+    );
     setCardIndex(0);
     setCardFlipped(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, shuffleSeed]);
 
-  const currentTf = tfPool[tfIndex];
-  const currentQuiz = quizPool[quizIndex];
+  const currentTf = !tfRoundDone ? tfQueue[tfIndex] : undefined;
+  const currentQuiz = !quizRoundDone ? quizQueue[quizIndex] : undefined;
   const currentCard = flashcardPool[cardIndex];
 
-  // Baykuş AI Canlı Yeni Soru Üretici (Sorular sürekli taze kalsın!)
+  const categoryTfTotal = useMemo(
+    () =>
+      category === 'all'
+        ? allTfQuestions.length
+        : allTfQuestions.filter((q) => q.category === category).length,
+    [category, allTfQuestions]
+  );
+  const categoryTfSolvedCount = useMemo(() => {
+    const solvedSet = new Set(stats.solvedTfIds || []);
+    return allTfQuestions.filter(
+      (q) => (category === 'all' || q.category === category) && solvedSet.has(q.id)
+    ).length;
+  }, [category, allTfQuestions, stats.solvedTfIds]);
+
+  const categoryQuizTotal = useMemo(
+    () =>
+      category === 'all'
+        ? allQuizQuestions.length
+        : allQuizQuestions.filter((q) => q.category === category).length,
+    [category, allQuizQuestions]
+  );
+  const categoryQuizSolvedCount = useMemo(() => {
+    const solvedSet = new Set(stats.solvedQuizIds || []);
+    return allQuizQuestions.filter(
+      (q) => (category === 'all' || q.category === category) && solvedSet.has(q.id)
+    ).length;
+  }, [category, allQuizQuestions, stats.solvedQuizIds]);
+
+  const handleStartWrongOnlyRound = (targetMode: 'tf' | 'quiz') => {
+    if (targetMode === 'tf') {
+      const wrongSet = new Set(stats.wrongTfIds || []);
+      const wrongItems = shuffleArray(allTfQuestions.filter((q) => wrongSet.has(q.id)));
+      if (wrongItems.length === 0) return;
+      setTfQueue(wrongItems);
+      setTfIndex(0);
+      setTfSelected(null);
+      setTfSessionScore({ correct: 0, total: 0 });
+      setTfRoundDone(false);
+      setAiStatusMsg(`🔴 Yalnızca yanlış yaptığın ${wrongItems.length} D/Y sorusu yüklendi!`);
+    } else {
+      const wrongSet = new Set(stats.wrongQuizIds || []);
+      const wrongItems = shuffleArray(allQuizQuestions.filter((q) => wrongSet.has(q.id)));
+      if (wrongItems.length === 0) return;
+      setQuizQueue(wrongItems);
+      setQuizIndex(0);
+      setQuizSelected(null);
+      setQuizSessionScore({ correct: 0, total: 0 });
+      setQuizRoundDone(false);
+      setAiStatusMsg(`🔴 Yalnızca yanlış yaptığın ${wrongItems.length} test sorusu yüklendi!`);
+    }
+  };
+
+  const handleResetCategoryProgress = (targetMode: 'tf' | 'quiz') => {
+    if (targetMode === 'tf') {
+      const catIds = new Set(
+        allTfQuestions
+          .filter((q) => category === 'all' || q.category === category)
+          .map((q) => q.id)
+      );
+      const nextSolved = (stats.solvedTfIds || []).filter((id) => !catIds.has(id));
+      persistStats({ ...stats, solvedTfIds: nextSolved });
+      const fresh = shuffleArray(
+        allTfQuestions.filter((q) => category === 'all' || q.category === category)
+      );
+      setTfQueue(fresh);
+      setTfIndex(0);
+      setTfSelected(null);
+      setTfSessionScore({ correct: 0, total: 0 });
+      setTfRoundDone(fresh.length === 0);
+      setAiStatusMsg('🔁 D/Y soru havuzu sıfırlandı, yeni tur başladı!');
+    } else {
+      const catIds = new Set(
+        allQuizQuestions
+          .filter((q) => category === 'all' || q.category === category)
+          .map((q) => q.id)
+      );
+      const nextSolved = (stats.solvedQuizIds || []).filter((id) => !catIds.has(id));
+      persistStats({ ...stats, solvedQuizIds: nextSolved });
+      const fresh = shuffleArray(
+        allQuizQuestions.filter((q) => category === 'all' || q.category === category)
+      );
+      setQuizQueue(fresh);
+      setQuizIndex(0);
+      setQuizSelected(null);
+      setQuizSessionScore({ correct: 0, total: 0 });
+      setQuizRoundDone(fresh.length === 0);
+      setAiStatusMsg('🔁 4 Şıklı Test havuzu sıfırlandı, yeni tur başladı!');
+    }
+  };
+
+  // Baykuş AI Canlı Yeni Soru Üretici (Eski doğru bilinen soruları ASLA geri karıştırmaz, sadece yeni 5 soruyu öne ekler!)
   const handleGenerateFreshAiQuestions = async (targetMode: 'tf' | 'quiz') => {
     if (!isPro && stats.aiGenCount >= 1) {
       onOpenPaywall('Baykuş AI Sınırsız Yeni Soru Üretici');
@@ -208,10 +351,23 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
     setAiLoading(true);
     setAiStatusMsg(null);
     try {
+      const existingPrompts =
+        targetMode === 'tf'
+          ? allTfQuestions.map((q) => q.statement)
+          : allQuizQuestions.map((q) => q.question);
+      const existingNorm = new Set(
+        existingPrompts.map((p) => p.trim().toLocaleLowerCase('tr-TR'))
+      );
+
       const res = await fetch(`${API_BASE_URL}/api/ai/interview-questions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ category, mode: targetMode, count: 5 }),
+        body: JSON.stringify({
+          category,
+          mode: targetMode,
+          count: 5,
+          excludePrompts: existingPrompts.slice(0, 20),
+        }),
       });
       const data = (await res.json()) as {
         provider?: string;
@@ -219,25 +375,65 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
       };
       if (res.ok && data.items && data.items.length > 0) {
         if (targetMode === 'tf') {
-          setAiTfBank((prev) => [...(data.items as TrueFalseQuestion[]), ...prev]);
-          setTfIndex(0);
-          setTfSelected(null);
+          const freshItems = (data.items as TrueFalseQuestion[]).filter(
+            (q) => !existingNorm.has(q.statement.trim().toLocaleLowerCase('tr-TR'))
+          );
+          if (freshItems.length > 0) {
+            const nextBank = [...freshItems, ...aiTfBank].slice(0, 45);
+            setAiTfBank(nextBank);
+            const solvedSet = new Set(stats.solvedTfIds || []);
+            const remainingCurrent = tfQueue
+              .slice(tfRoundDone ? tfQueue.length : tfIndex)
+              .filter((q) => !solvedSet.has(q.id));
+            setTfQueue([...freshItems, ...remainingCurrent]);
+            setTfIndex(0);
+            setTfSelected(null);
+            setTfRoundDone(false);
+            persistStats({
+              ...stats,
+              aiGenCount: stats.aiGenCount + 1,
+              savedAiTf: nextBank,
+            });
+            setAiStatusMsg(
+              `🦉 Baykuş AI ${freshItems.length} adet yepyeni soru üretti ve en başa koydu (doğru bildiklerin tekrar gelmeyecek)!`
+            );
+          } else {
+            setAiStatusMsg('🦉 Yeni sorular mevcut havuzla benzeşti; tekrar dene!');
+          }
         } else {
-          setAiQuizBank((prev) => [...(data.items as QuizQuestion[]), ...prev]);
-          setQuizIndex(0);
-          setQuizSelected(null);
+          const freshItems = (data.items as QuizQuestion[]).filter(
+            (q) => !existingNorm.has(q.question.trim().toLocaleLowerCase('tr-TR'))
+          );
+          if (freshItems.length > 0) {
+            const nextBank = [...freshItems, ...aiQuizBank].slice(0, 45);
+            setAiQuizBank(nextBank);
+            const solvedSet = new Set(stats.solvedQuizIds || []);
+            const remainingCurrent = quizQueue
+              .slice(quizRoundDone ? quizQueue.length : quizIndex)
+              .filter((q) => !solvedSet.has(q.id));
+            setQuizQueue([...freshItems, ...remainingCurrent]);
+            setQuizIndex(0);
+            setQuizSelected(null);
+            setQuizRoundDone(false);
+            persistStats({
+              ...stats,
+              aiGenCount: stats.aiGenCount + 1,
+              savedAiQuiz: nextBank,
+            });
+            setAiStatusMsg(
+              `🦉 Baykuş AI ${freshItems.length} adet yepyeni soru üretti ve en başa koydu (doğru bildiklerin tekrar gelmeyecek)!`
+            );
+          } else {
+            setAiStatusMsg('🦉 Yeni sorular mevcut havuzla benzeşti; tekrar dene!');
+          }
         }
-        persistStats({ ...stats, aiGenCount: stats.aiGenCount + 1 });
-        setAiStatusMsg(
-          `🦉 Baykuş AI ${data.items.length} adet yepyeni özgün soru üretti ve havuza ekledi!`
-        );
       } else {
         setShuffleSeed((s) => s + 1);
-        setAiStatusMsg('🔀 Soru sırası yeniden karıştırıldı!');
+        setAiStatusMsg('🔀 Kalan çözülmemiş sorular yeniden karıştırıldı!');
       }
     } catch {
       setShuffleSeed((s) => s + 1);
-      setAiStatusMsg('🔀 Çevrimdışı modda soru havuzu yeniden karıştırıldı!');
+      setAiStatusMsg('🔀 Çevrimdışı modda kalan sorular yeniden karıştırıldı!');
     } finally {
       setAiLoading(false);
     }
@@ -258,6 +454,10 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
       correct: prev.correct + (isCorrect ? 1 : 0),
       total: prev.total + 1,
     }));
+
+    const nextSolvedTfIds = isCorrect
+      ? Array.from(new Set([...(stats.solvedTfIds || []), currentTf.id]))
+      : (stats.solvedTfIds || []).filter((id) => id !== currentTf.id);
 
     const nextWrongIds = isCorrect
       ? stats.wrongTfIds.filter((id) => id !== currentTf.id)
@@ -280,6 +480,7 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
       totalAnswered: stats.totalAnswered + 1,
       totalCorrect: stats.totalCorrect + (isCorrect ? 1 : 0),
       bestStreak: Math.max(stats.bestStreak, nextStreak),
+      solvedTfIds: nextSolvedTfIds,
       wrongTfIds: nextWrongIds,
       wrongNotes: nextNotes,
     });
@@ -287,11 +488,11 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
 
   const handleNextTf = () => {
     setTfSelected(null);
-    if (tfIndex + 1 < tfPool.length) {
+    if (tfIndex + 1 < tfQueue.length) {
       setTfIndex(tfIndex + 1);
     } else {
-      setShuffleSeed((s) => s + 1);
-      setTfIndex(0);
+      // Tur bitti — sonsuza kadar başa sarmak yerine net bitiş özetini göster!
+      setTfRoundDone(true);
     }
   };
 
@@ -305,6 +506,10 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
       correct: prev.correct + (isCorrect ? 1 : 0),
       total: prev.total + 1,
     }));
+
+    const nextSolvedQuizIds = isCorrect
+      ? Array.from(new Set([...(stats.solvedQuizIds || []), currentQuiz.id]))
+      : (stats.solvedQuizIds || []).filter((id) => id !== currentQuiz.id);
 
     const nextWrongIds = isCorrect
       ? stats.wrongQuizIds.filter((id) => id !== currentQuiz.id)
@@ -327,6 +532,7 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
       totalAnswered: stats.totalAnswered + 1,
       totalCorrect: stats.totalCorrect + (isCorrect ? 1 : 0),
       bestStreak: Math.max(stats.bestStreak, nextStreak),
+      solvedQuizIds: nextSolvedQuizIds,
       wrongQuizIds: nextWrongIds,
       wrongNotes: nextNotes,
     });
@@ -334,11 +540,11 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
 
   const handleNextQuiz = () => {
     setQuizSelected(null);
-    if (quizIndex + 1 < quizPool.length) {
+    if (quizIndex + 1 < quizQueue.length) {
       setQuizIndex(quizIndex + 1);
     } else {
-      setShuffleSeed((s) => s + 1);
-      setQuizIndex(0);
+      // Tur bitti — sonsuza kadar başa sarmak yerine net bitiş özetini göster!
+      setQuizRoundDone(true);
     }
   };
 
@@ -653,8 +859,17 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
           <View style={styles.refreshRow}>
             <Pressable
               onPress={() => {
+                const isDone =
+                  (mode === 'tf' && tfQueue.length === 0) ||
+                  (mode === 'quiz' && quizQueue.length === 0);
+                if (isDone) {
+                  setAiStatusMsg(
+                    '✅ Bu kategorideki tüm soruları doğru bildin! Aşağıdan yeni 5 soru üretebilir veya turu sıfırlayabilirsin.'
+                  );
+                  return;
+                }
                 setShuffleSeed((s) => s + 1);
-                setAiStatusMsg('🔀 Sorular yeni sırayla karıştırıldı!');
+                setAiStatusMsg('🔀 Kalan çözülmemiş sorular yeni sırayla karıştırıldı!');
               }}
               style={[
                 styles.refreshBtn,
@@ -705,11 +920,11 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
           <View style={styles.qMetaRow}>
             <View style={[styles.sourcePill, { backgroundColor: theme.primarySoft }]}>
               <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
-                Karışık D/Y • {tfIndex + 1} / {tfPool.length}
+                Kalan D/Y • {tfIndex + 1} / {tfQueue.length}
               </Text>
             </View>
             <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.textMuted }}>
-              Tur: {tfSessionScore.correct}/{tfSessionScore.total}
+              Tamamlanan: {categoryTfSolvedCount}/{categoryTfTotal}
             </Text>
           </View>
 
@@ -718,7 +933,7 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
               style={[
                 styles.progressFill,
                 {
-                  width: `${Math.round(((tfIndex + 1) / tfPool.length) * 100)}%`,
+                  width: `${Math.round(((tfIndex + 1) / Math.max(1, tfQueue.length)) * 100)}%`,
                   backgroundColor: '#F5B700',
                 },
               ]}
@@ -871,11 +1086,66 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
                 style={[styles.primaryBtn, { backgroundColor: theme.navy, marginTop: 10 }]}
               >
                 <Text style={{ color: '#FFD966', fontSize: 13, fontWeight: '800' }}>
-                  Sonraki Soru →
+                  {tfIndex + 1 < tfQueue.length ? 'Sonraki Soru →' : 'Turu Tamamla & Özeti Gör ✓'}
                 </Text>
               </Pressable>
             </View>
           )}
+        </View>
+      )}
+
+      {/* --- MOD 1 BİTİŞ EKRANI (ASLA SONSUZA KADAR BAŞA SARMAZ!) --- */}
+      {mode === 'tf' && !currentTf && (
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.success, alignItems: 'center', paddingVertical: 22 }]}>
+          <Ionicons name="trophy" size={38} color="#D99B00" />
+          <Text style={{ fontSize: 17, fontWeight: '900', color: theme.text, textAlign: 'center' }}>
+            {categoryTfSolvedCount >= categoryTfTotal
+              ? 'Tebrikler! Bu kategorideki tüm D/Y sorularını doğru bildin!'
+              : 'Bu D/Y Turu Tamamlandı!'}
+          </Text>
+          <Text style={{ fontSize: 12.5, color: theme.textMuted, textAlign: 'center', lineHeight: 18 }}>
+            Tamamlanan: {categoryTfSolvedCount} / {categoryTfTotal} soru
+            {tfSessionScore.total > 0
+              ? ` • Bu tur: ${tfSessionScore.correct} Doğru, ${tfSessionScore.total - tfSessionScore.correct} Yanlış`
+              : ''}
+            . Doğru bildiğin sorular tekrar karşına çıkmayacak.
+          </Text>
+
+          <View style={{ width: '100%', gap: 8, marginTop: 6 }}>
+            <Pressable
+              onPress={() => handleGenerateFreshAiQuestions('tf')}
+              disabled={aiLoading}
+              style={[styles.primaryBtn, { backgroundColor: theme.navy }]}
+            >
+              {aiLoading ? (
+                <ActivityIndicator size="small" color="#FFD966" />
+              ) : (
+                <Text style={{ color: '#FFD966', fontSize: 13, fontWeight: '900' }}>
+                  🦉 Baykuş AI ile 5 Yepyeni Soru Üret {!isPro && stats.aiGenCount >= 1 ? '👑' : ''}
+                </Text>
+              )}
+            </Pressable>
+
+            {stats.wrongTfIds.length > 0 && (
+              <Pressable
+                onPress={() => handleStartWrongOnlyRound('tf')}
+                style={[styles.primaryBtn, { backgroundColor: theme.dangerSoft, borderWidth: 1, borderColor: theme.danger }]}
+              >
+                <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '800' }}>
+                  🔴 Yanlış Yaptıklarımı Tekrar Çöz ({stats.wrongTfIds.length})
+                </Text>
+              </Pressable>
+            )}
+
+            <Pressable
+              onPress={() => handleResetCategoryProgress('tf')}
+              style={[styles.primaryBtn, { backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: theme.border }]}
+            >
+              <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: '800' }}>
+                🔁 Bu Kategoriyi Sıfırla ve Baştan Çöz
+              </Text>
+            </Pressable>
+          </View>
         </View>
       )}
 
@@ -885,11 +1155,11 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
           <View style={styles.qMetaRow}>
             <View style={[styles.sourcePill, { backgroundColor: theme.goldSoft }]}>
               <Text style={{ fontSize: 11, fontWeight: '800', color: theme.goldText }}>
-                Karışık Test • {quizIndex + 1}/{quizPool.length}
+                Kalan Test • {quizIndex + 1} / {quizQueue.length}
               </Text>
             </View>
             <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.textMuted }}>
-              Doğru: {quizSessionScore.correct}/{quizSessionScore.total}
+              Tamamlanan: {categoryQuizSolvedCount}/{categoryQuizTotal}
             </Text>
           </View>
 
@@ -986,11 +1256,66 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
                 style={[styles.primaryBtn, { backgroundColor: theme.navy, marginTop: 10 }]}
               >
                 <Text style={{ color: '#FFD966', fontSize: 13, fontWeight: '800' }}>
-                  Sonraki Soru →
+                  {quizIndex + 1 < quizQueue.length ? 'Sonraki Soru →' : 'Turu Tamamla & Özeti Gör ✓'}
                 </Text>
               </Pressable>
             </View>
           )}
+        </View>
+      )}
+
+      {/* --- MOD 2 BİTİŞ EKRANI (ASLA SONSUZA KADAR BAŞA SARMAZ!) --- */}
+      {mode === 'quiz' && !currentQuiz && (
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.success, alignItems: 'center', paddingVertical: 22 }]}>
+          <Ionicons name="trophy" size={38} color="#D99B00" />
+          <Text style={{ fontSize: 17, fontWeight: '900', color: theme.text, textAlign: 'center' }}>
+            {categoryQuizSolvedCount >= categoryQuizTotal
+              ? 'Tebrikler! Bu kategorideki tüm 4 şıklı test sorularını doğru bildin!'
+              : 'Bu Test Turu Tamamlandı!'}
+          </Text>
+          <Text style={{ fontSize: 12.5, color: theme.textMuted, textAlign: 'center', lineHeight: 18 }}>
+            Tamamlanan: {categoryQuizSolvedCount} / {categoryQuizTotal} soru
+            {quizSessionScore.total > 0
+              ? ` • Bu tur: ${quizSessionScore.correct} Doğru, ${quizSessionScore.total - quizSessionScore.correct} Yanlış`
+              : ''}
+            . Doğru bildiğin sorular tekrar karşına çıkmayacak.
+          </Text>
+
+          <View style={{ width: '100%', gap: 8, marginTop: 6 }}>
+            <Pressable
+              onPress={() => handleGenerateFreshAiQuestions('quiz')}
+              disabled={aiLoading}
+              style={[styles.primaryBtn, { backgroundColor: theme.navy }]}
+            >
+              {aiLoading ? (
+                <ActivityIndicator size="small" color="#FFD966" />
+              ) : (
+                <Text style={{ color: '#FFD966', fontSize: 13, fontWeight: '900' }}>
+                  🦉 Baykuş AI ile 5 Yepyeni Soru Üret {!isPro && stats.aiGenCount >= 1 ? '👑' : ''}
+                </Text>
+              )}
+            </Pressable>
+
+            {stats.wrongQuizIds.length > 0 && (
+              <Pressable
+                onPress={() => handleStartWrongOnlyRound('quiz')}
+                style={[styles.primaryBtn, { backgroundColor: theme.dangerSoft, borderWidth: 1, borderColor: theme.danger }]}
+              >
+                <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '800' }}>
+                  🔴 Yanlış Yaptıklarımı Tekrar Çöz ({stats.wrongQuizIds.length})
+                </Text>
+              </Pressable>
+            )}
+
+            <Pressable
+              onPress={() => handleResetCategoryProgress('quiz')}
+              style={[styles.primaryBtn, { backgroundColor: theme.surfaceAlt, borderWidth: 1, borderColor: theme.border }]}
+            >
+              <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: '800' }}>
+                🔁 Bu Kategoriyi Sıfırla ve Baştan Çöz
+              </Text>
+            </Pressable>
+          </View>
         </View>
       )}
 

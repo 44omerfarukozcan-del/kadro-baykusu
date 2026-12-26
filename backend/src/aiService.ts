@@ -592,8 +592,9 @@ export async function generateFreshInterviewQuestions(options: {
   category: string;
   mode: 'tf' | 'quiz';
   count?: number;
+  excludePrompts?: string[];
 }): Promise<{
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   items: Array<Record<string, unknown>>;
 }> {
   const count = Math.min(8, Math.max(3, Number(options.count) || 5));
@@ -607,6 +608,18 @@ export async function generateFreshInterviewQuestions(options: {
   };
   const topic = catNames[options.category] || catNames.all;
   const seed = Math.floor(Math.random() * 9000 + 1000);
+  const excludeList = Array.isArray(options.excludePrompts)
+    ? options.excludePrompts
+        .map((s) => String(s || '').trim())
+        .filter((s) => s.length > 8)
+        .slice(0, 20)
+    : [];
+  const excludeBlock =
+    excludeList.length > 0
+      ? `\nASLA tekrar etme — aşağıdaki konular/ifadeler zaten soruldu, bunlardan tamamen farklı yeni konular seç:\n${excludeList
+          .map((p, i) => `${i + 1}. ${p.slice(0, 95)}`)
+          .join('\n')}`
+      : '';
 
   const schemaHint =
     options.mode === 'tf'
@@ -614,7 +627,7 @@ export async function generateFreshInterviewQuestions(options: {
       : `[{"category":"anayasa","question":"...","options":["A şıkkı","B şıkkı","C şıkkı","D şıkkı"],"correctIndex":0,"explanation":"...","sourceRef":"..."}]`;
 
   const prompt = `Sen Türkiye'de KPSS ve kamu kurumları (Adalet Bakanlığı, Valilik, Belediye, Bakanlık) sözlü mülakat uzmanısın.
-Konu: ${topic}. Rastgelelik kodu: #${seed}.
+Konu: ${topic}. Rastgelelik kodu: #${seed}.${excludeBlock}
 Tam olarak ${count} adet ÖZGÜN, daha önce sorulmamış, kesin hukuki/tarihi doğruluğu olan ${
     options.mode === 'tf' ? 'Doğru/Yanlış' : '4 şıklı çoktan seçmeli'
   } Türkçe mülakat sorusu üret.
@@ -623,6 +636,7 @@ ${schemaHint}
 category alanı sadece şu değerlerden biri olsun: "anayasa", "dmk657", "inkilap", "guncel", "etik".
 explanation alanı net, öğretici 1-2 cümle Türkçe açıklama olsun.`;
 
+  const validCats = new Set(['anayasa', 'dmk657', 'inkilap', 'guncel', 'etik']);
   const raw = await callGeminiIfConfigured(prompt);
   if (raw) {
     try {
@@ -652,11 +666,17 @@ explanation alanı net, öğretici 1-2 cümle Türkçe açıklama olsun.`;
           })
           .map((item, idx) => ({
             ...item,
+            category:
+              options.category !== 'all' && validCats.has(options.category)
+                ? options.category
+                : validCats.has(String(item.category))
+                  ? String(item.category)
+                  : 'dmk657',
             id: `ai-${options.mode}-${Date.now()}-${idx}`,
             sourceRef: typeof item.sourceRef === 'string' ? item.sourceRef : 'Baykuş AI Mevzuat',
           }));
         if (valid.length > 0) {
-          return { provider: 'gemini', items: valid };
+          return { provider: 'baykus-ai-cloud', items: valid };
         }
       }
     } catch {

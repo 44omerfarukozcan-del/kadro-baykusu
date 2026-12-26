@@ -732,15 +732,17 @@ app.post('/api/push/test', async (req, res) => {
 
 // --- KADRO AI UÇLARI (Günlük Kota Korumalı) ---
 app.post('/api/ai/interview-questions', aiLimiter, async (req, res) => {
-  const { category, mode, count } = (req.body || {}) as {
+  const { category, mode, count, excludePrompts } = (req.body || {}) as {
     category?: string;
     mode?: 'tf' | 'quiz';
     count?: number;
+    excludePrompts?: string[];
   };
   const result = await generateFreshInterviewQuestions({
     category: category || 'all',
     mode: mode === 'quiz' ? 'quiz' : 'tf',
     count: count || 5,
+    excludePrompts: Array.isArray(excludePrompts) ? excludePrompts : undefined,
   });
   res.json(result);
 });
