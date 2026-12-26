@@ -37,11 +37,13 @@ eas build -p ios --profile production
    - `SMTP_PASS=<Gmail 16 Haneli Uygulama Şifreniz>` (6 haneli doğrulama kodları için)
 4. Canlı HTTPS sunucu adresinizi aldıktan sonra `mobile/eas.json` içindeki `EXPO_PUBLIC_API_URL` değerini (`mobile/src/config.ts` otomatik okur) canlı adresinizle güncelleyin.
 5. **Canlı Yönetim, İletişim ve Hukuki Bilgiler (Mağaza Formları İçin):**
+   - **Resmi Web Sitesi:** `https://kadrobaykusu.com`
    - **Destek E-postası:** `kadrobaykusu@gmail.com`
    - **Resmi Instagram:** `@kadrobaykusu`
    - **Paket Kimliği (iOS & Android):** `com.kadrobaykusu.app`
-   - **Admin İlan Onay Paneli:** `https://kadro-baykusu.onrender.com/admin` (`ADMIN_SECRET` ile korumalı)
-   - **Gizlilik Politikası & KVKK (Mağazaya verilecek URL):** `https://kadro-baykusu.onrender.com/privacy`
+   - **Admin İlan Onay Paneli:** `https://kadrobaykusu.com/admin` (`ADMIN_SECRET` ile korumalı)
+   - **Gizlilik Politikası & KVKK (Mağazaya verilecek URL):** `https://kadrobaykusu.com/privacy`
+   - **Google Sitemap:** `https://kadrobaykusu.com/sitemap.xml`
 
 ---
 

@@ -29,3 +29,5 @@ services:
         sync: false
       - key: MAIL_FROM
         value: "Kadro Baykuşu <kadrobaykusu@gmail.com>"
+      - key: SITE_URL
+        value: "https://kadrobaykusu.com"
