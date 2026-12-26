@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemePalette } from '../theme';
-import { PRIVACY_POLICY_URL } from '../config';
+import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from '../config';
 
 export type SubscriptionPlanId = 'free' | 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
 
@@ -84,6 +84,7 @@ interface PaywallModalProps {
   visible: boolean;
   theme: ThemePalette;
   currentPlan: SubscriptionState;
+  livePrices?: Partial<Record<PlanOption['id'], string>>;
   contextFeature?: string | null;
   statusMessage?: string | null;
   loading?: boolean;
@@ -96,6 +97,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
   visible,
   theme,
   currentPlan,
+  livePrices,
   contextFeature,
   statusMessage,
   loading = false,
@@ -106,6 +108,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
   const [selectedId, setSelectedId] = useState<PlanOption['id']>('semiannual');
   const selectedPlan =
     SUBSCRIPTION_PLANS.find((p) => p.id === selectedId) || SUBSCRIPTION_PLANS[2];
+  const selectedDisplayPrice = livePrices?.[selectedPlan.id] || selectedPlan.priceTotal;
   const isWeb = Platform.OS === 'web';
 
   const benefits = [
@@ -247,7 +250,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
 
                   <View style={{ alignItems: 'flex-end' }}>
                     <Text style={{ fontSize: 17, fontWeight: '900', color: theme.primary }}>
-                      {plan.priceTotal}
+                      {livePrices?.[plan.id] || plan.priceTotal}
                     </Text>
                     <Text style={{ fontSize: 10.5, color: theme.textMuted }}>{plan.periodLabel}</Text>
                   </View>
@@ -280,28 +283,34 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
             ) : (
               <>
                 <Text style={styles.ctaBtnText}>
-                  👑 {selectedPlan.title} Başlat ({selectedPlan.priceTotal})
+                  👑 {selectedPlan.title} Başlat ({selectedDisplayPrice})
                 </Text>
                 <Text style={styles.ctaSubText}>
                   {isWeb
-                    ? 'Kartla güvenli ödeme • Tek hesapla web ve mobilde geçerli'
-                    : 'Google Play / App Store güvenli ödeme • İstediğin zaman iptal et'}
+                    ? 'Shopier 3D Secure kartla güvenli ödeme • Web ve mobilde ortak geçerli'
+                    : 'Apple App Store / Google Play güvenli ödeme • İstediğin zaman iptal et'}
                 </Text>
               </>
             )}
           </Pressable>
 
-          {/* Mağaza Zorunlu Alt Bağlantılar (App Store & Google Play Uyumu) */}
-          <View style={styles.footerLinks}>
+          {/* Mağaza Zorunlu Alt Bağlantılar (App Store & Google Play & Shopier Uyumu) */}
+          <View style={[styles.footerLinks, { flexWrap: 'wrap' }]}>
             <Pressable onPress={onRestorePurchases}>
               <Text style={{ fontSize: 12, fontWeight: '800', color: theme.primary }}>
                 {isWeb ? 'Hesap Üyeliğini Kontrol Et' : 'Satın Alımları Geri Yükle'}
               </Text>
             </Pressable>
             <Text style={{ color: theme.textMuted }}>•</Text>
+            <Pressable onPress={() => Linking.openURL(TERMS_OF_USE_URL)}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textMuted }}>
+                Kullanım Koşulları & İade
+              </Text>
+            </Pressable>
+            <Text style={{ color: theme.textMuted }}>•</Text>
             <Pressable onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}>
               <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textMuted }}>
-                Gizlilik & Koşullar
+                Gizlilik & KVKK
               </Text>
             </Pressable>
           </View>

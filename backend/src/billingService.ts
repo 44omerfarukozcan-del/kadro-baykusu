@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { KadroDatabase, UserSubscriptionRecord } from './db.ts';
+import type { BillingOrderRecord, KadroDatabase, UserSubscriptionRecord } from './db.ts';
 
 export type PlanId = 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
 
@@ -56,19 +56,362 @@ export function getPlanById(planId: string): ServerPlanOption | null {
   return SERVER_PLANS.find((p) => p.id === planId) || null;
 }
 
-export function isWebGatewayConfigured(): boolean {
+export function getPlanBySkuOrId(raw: string): ServerPlanOption | null {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return null;
+  const exact = SERVER_PLANS.find((p) => p.id === clean || p.sku.toLowerCase() === clean);
+  if (exact) return exact;
+  if (clean.includes('yearly') || clean.includes('annual')) return getPlanById('yearly');
+  if (clean.includes('semiannual') || clean.includes('6month')) return getPlanById('semiannual');
+  if (clean.includes('quarterly') || clean.includes('3month')) return getPlanById('quarterly');
+  if (clean.includes('monthly') || clean.includes('1month')) return getPlanById('monthly');
+  return null;
+}
+
+export function isShopierConfigured(): boolean {
+  return Boolean(process.env.SHOPIER_API_KEY?.trim() && process.env.SHOPIER_API_SECRET?.trim());
+}
+
+export function isStaticWebLinkConfigured(): boolean {
   return SERVER_PLANS.some((p) => Boolean(process.env[p.envUrlKey]?.trim()));
+}
+
+export function isRevenueCatServerConfigured(): boolean {
+  return Boolean(process.env.REVENUECAT_SECRET_KEY?.trim());
+}
+
+export function isWebGatewayConfigured(): boolean {
+  return isShopierConfigured() || isStaticWebLinkConfigured();
+}
+
+export function getBillingGatewayStatus() {
+  return {
+    shopierApiReady: isShopierConfigured(),
+    webLinksReady: isStaticWebLinkConfigured(),
+    webReady: isWebGatewayConfigured(),
+    revenueCatServerReady: isRevenueCatServerConfigured(),
+    revenueCatWebhookReady: Boolean(process.env.REVENUECAT_WEBHOOK_SECRET?.trim()),
+  };
+}
+
+function escapeHtmlAttr(val: string): string {
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function splitNameParts(fullName: string): { firstName: string; lastName: string } {
+  const cleaned = (fullName || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return { firstName: 'Kadro', lastName: 'Aday' };
+  const parts = cleaned.split(' ');
+  if (parts.length === 1) return { firstName: parts[0], lastName: 'Üye' };
+  return {
+    firstName: parts.slice(0, -1).join(' ').slice(0, 40),
+    lastName: parts[parts.length - 1].slice(0, 40),
+  };
+}
+
+/**
+ * Resmi Shopier API v4 (3D Secure) imzalı ödeme formunu üretir.
+ * Bireysel geliştiriciler şirket/vergi levhası olmadan Shopier API Kullanıcı & Şifre ile kullanabilir.
+ */
+export function buildShopierPaymentHtml(order: BillingOrderRecord): string {
+  const apiKey = process.env.SHOPIER_API_KEY?.trim();
+  const apiSecret = process.env.SHOPIER_API_SECRET?.trim();
+  const websiteIndex = process.env.SHOPIER_WEBSITE_INDEX?.trim() || '1';
+  const plan = getPlanById(order.planId);
+
+  if (!apiKey || !apiSecret || !plan) {
+    throw new Error('Shopier API anahtarları (SHOPIER_API_KEY / SHOPIER_API_SECRET) tanımlı değil.');
+  }
+
+  const randomNr = String(crypto.randomInt(100000, 999999));
+  const totalOrderValue = plan.priceTry.toFixed(2);
+  const currency = '0'; // 0 = TRY
+  const signaturePayload = `${randomNr}${order.orderRef}${totalOrderValue}${currency}`;
+  const signature = crypto.createHmac('sha256', apiSecret).update(signaturePayload).digest('base64');
+
+  const { firstName, lastName } = splitNameParts(order.fullName);
+
+  const fields: Record<string, string> = {
+    API_key: apiKey,
+    website_index: websiteIndex,
+    platform_order_id: order.orderRef,
+    product_name: `Kadro Baykusu Pro - ${plan.title}`,
+    product_type: '1', // 1 = Dijital ürün / hizmet (kargo gerektirmez)
+    buyer_name: firstName,
+    buyer_surname: lastName,
+    buyer_email: order.email,
+    buyer_account_age: '0',
+    buyer_id_nr: order.userId.slice(0, 20),
+    buyer_phone: '05000000000',
+    billing_address: 'Dijital Uyelik - Turkiye',
+    billing_city: 'Istanbul',
+    billing_country: 'TR',
+    billing_postcode: '34000',
+    shipping_address: 'Dijital Uyelik - Turkiye',
+    shipping_city: 'Istanbul',
+    shipping_country: 'TR',
+    shipping_postcode: '34000',
+    total_order_value: totalOrderValue,
+    currency,
+    platform: '0',
+    is_in_frame: '0',
+    current_language: '0',
+    modul_version: '1.0.4',
+    random_nr: randomNr,
+    signature,
+  };
+
+  const hiddenInputs = Object.entries(fields)
+    .map(([k, v]) => `<input type="hidden" name="${escapeHtmlAttr(k)}" value="${escapeHtmlAttr(v)}" />`)
+    .join('\n      ');
+
+  return `<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kadro Baykuşu — Shopier Güvenli Ödeme</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0B2545; color: #FFFFFF; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; }
+    .box { max-width: 420px; width: 100%; background: rgba(255,255,255,0.07); border: 1.5px solid rgba(245,183,0,0.45); border-radius: 20px; padding: 28px 24px; text-align: center; }
+    h1 { color: #FFD966; font-size: 20px; margin: 0 0 8px; }
+    p { color: #CBD5E1; font-size: 14px; line-height: 1.55; margin: 0 0 18px; }
+    .meta { background: rgba(0,0,0,0.22); border-radius: 12px; padding: 12px; font-size: 13px; color: #E2E8F0; margin-bottom: 18px; }
+    button { background: #F5B700; color: #0B2545; border: none; border-radius: 12px; padding: 13px 20px; font-weight: 900; font-size: 14px; cursor: pointer; width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>🦉 Shopier 3D Secure Ödeme</h1>
+    <p>Güvenli kart ödeme ekranına yönlendiriliyorsunuz. Kart bilgileriniz yalnızca Shopier üzerinde işlenir.</p>
+    <div class="meta">
+      <strong>Kadro Baykuşu Pro — ${escapeHtmlAttr(plan.title)}</strong><br />
+      Tutar: ${escapeHtmlAttr(plan.priceLabel)} • Sipariş: ${escapeHtmlAttr(order.orderRef)}
+    </div>
+    <form id="shopier_payment_form" method="post" action="https://www.shopier.com/ShowProduct/api_pay4.php">
+      ${hiddenInputs}
+      <button type="submit">Ödeme Sayfasına Devam Et →</button>
+    </form>
+  </div>
+  <script>
+    setTimeout(function () {
+      var form = document.getElementById('shopier_payment_form');
+      if (form) form.submit();
+    }, 350);
+  </script>
+</body>
+</html>`;
+}
+
+/**
+ * Shopier geri dönüş (callback) HMAC-SHA256 imzasını zaman-sabit (timing-safe) doğrular.
+ */
+export function verifyShopierCallbackSignature(params: {
+  randomNr: string;
+  platformOrderId: string;
+  signature: string;
+}): boolean {
+  const apiSecret = process.env.SHOPIER_API_SECRET?.trim();
+  if (!apiSecret || !params.randomNr || !params.platformOrderId || !params.signature) {
+    return false;
+  }
+  const expected = crypto
+    .createHmac('sha256', apiSecret)
+    .update(`${params.randomNr}${params.platformOrderId}`)
+    .digest('base64');
+
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(params.signature.trim(), 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * RevenueCat REST API v1 ile kullanıcının Apple App Store / Google Play aktif aboneliğini sunucuda doğrular.
+ */
+export async function verifyRevenueCatSubscriber(userId: string): Promise<{
+  verified: boolean;
+  active: boolean;
+  planId?: PlanId;
+  expiresAt?: string;
+  provider?: string;
+  error?: string;
+}> {
+  const secretKey = process.env.REVENUECAT_SECRET_KEY?.trim();
+  if (!secretKey) {
+    return { verified: false, active: false, error: 'REVENUECAT_SECRET_KEY tanımlı değil.' };
+  }
+  try {
+    const res = await fetch(
+      `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+    if (!res.ok) {
+      return { verified: false, active: false, error: `RevenueCat HTTP ${res.status}` };
+    }
+    const data = (await res.json()) as {
+      subscriber?: {
+        subscriptions?: Record<
+          string,
+          {
+            expires_date?: string | null;
+            store?: string;
+          }
+        >;
+      };
+    };
+    const subs = data.subscriber?.subscriptions || {};
+    let bestPlan: PlanId | undefined;
+    let bestExpiresMs = 0;
+    let bestStore = 'mobile-iap';
+
+    for (const [productId, subInfo] of Object.entries(subs)) {
+      const expMs = subInfo.expires_date ? Date.parse(subInfo.expires_date) : 0;
+      if (expMs > Date.now() && expMs > bestExpiresMs) {
+        const matched = getPlanBySkuOrId(productId);
+        if (matched) {
+          bestPlan = matched.id;
+          bestExpiresMs = expMs;
+          bestStore =
+            subInfo.store === 'app_store'
+              ? 'apple-iap'
+              : subInfo.store === 'play_store'
+                ? 'google-play'
+                : 'mobile-iap';
+        }
+      }
+    }
+
+    if (bestPlan && bestExpiresMs > Date.now()) {
+      return {
+        verified: true,
+        active: true,
+        planId: bestPlan,
+        expiresAt: new Date(bestExpiresMs).toISOString(),
+        provider: bestStore,
+      };
+    }
+    return { verified: true, active: false };
+  } catch (err) {
+    return { verified: false, active: false, error: (err as Error).message };
+  }
+}
+
+export interface RevenueCatWebhookEvent {
+  type?: string;
+  app_user_id?: string;
+  original_app_user_id?: string;
+  aliases?: string[];
+  product_id?: string;
+  store?: string;
+  expiration_at_ms?: number;
+  transaction_id?: string;
+  subscriber_attributes?: Record<string, { value?: string }>;
+}
+
+/**
+ * RevenueCat webhook olaylarını işler:
+ * iPhone App Store veya Google Play'den alınan / yenilenen / iptal edilen abonelikleri
+ * otomatik olarak kullanıcının Kadro Baykuşu hesabına (Web + Mobil ortak) yazar.
+ */
+export function handleRevenueCatWebhookEvent(
+  db: KadroDatabase,
+  event: RevenueCatWebhookEvent
+): {
+  ok: boolean;
+  action: 'activated' | 'deactivated' | 'ignored';
+  userId?: string;
+  subscription?: UserSubscriptionRecord;
+  reason?: string;
+} {
+  const eventType = String(event.type || '').toUpperCase();
+  const candidateIds = Array.from(
+    new Set(
+      [event.app_user_id, event.original_app_user_id, ...(event.aliases || [])]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean)
+    )
+  );
+
+  let user = null;
+  for (const cid of candidateIds) {
+    user = db.findUserById(cid) || (cid.includes('@') ? db.findUserByEmail(cid) : null);
+    if (user) break;
+  }
+  if (!user && event.subscriber_attributes?.$email?.value) {
+    user = db.findUserByEmail(event.subscriber_attributes.$email.value);
+  }
+  if (!user) {
+    return { ok: false, action: 'ignored', reason: 'Eşleşen kullanıcı hesabı bulunamadı.' };
+  }
+
+  const activateTypes = new Set([
+    'INITIAL_PURCHASE',
+    'RENEWAL',
+    'UNCANCELLATION',
+    'PRODUCT_CHANGE',
+    'NON_RENEWING_PURCHASE',
+    'TEST',
+  ]);
+  const deactivateTypes = new Set(['EXPIRATION', 'REFUND']);
+
+  if (activateTypes.has(eventType)) {
+    const plan = getPlanBySkuOrId(event.product_id || '') || getPlanById('monthly')!;
+    const provider =
+      event.store === 'APP_STORE'
+        ? 'apple-iap'
+        : event.store === 'PLAY_STORE'
+          ? 'google-play'
+          : 'revenuecat';
+    const customExpIso =
+      typeof event.expiration_at_ms === 'number' && event.expiration_at_ms > Date.now()
+        ? new Date(event.expiration_at_ms).toISOString()
+        : undefined;
+    const subscription = db.upsertUserSubscription(
+      user.id,
+      plan.id,
+      provider,
+      plan.days,
+      event.transaction_id || `RC-${Date.now()}`,
+      customExpIso
+    );
+    return { ok: true, action: 'activated', userId: user.id, subscription };
+  }
+
+  if (deactivateTypes.has(eventType)) {
+    db.deactivateUserSubscription(user.id);
+    return {
+      ok: true,
+      action: 'deactivated',
+      userId: user.id,
+      subscription: db.getUserSubscription(user.id),
+    };
+  }
+
+  return { ok: true, action: 'ignored', userId: user.id, reason: `Olay izlendi (${eventType}).` };
 }
 
 export function createWebCheckoutOrActivate(
   db: KadroDatabase,
   user: { id: string; email: string; fullName: string },
-  planId: string
+  planId: string,
+  siteUrl = 'https://kadrobaykusu.com'
 ): {
   ok: boolean;
   mode: 'redirect' | 'sandbox-activated' | 'gateway-pending';
   checkoutUrl?: string;
   orderRef: string;
+  provider?: string;
   subscription?: UserSubscriptionRecord;
   message: string;
 } {
@@ -78,30 +421,63 @@ export function createWebCheckoutOrActivate(
   }
 
   const orderRef = `KB-${plan.id.toUpperCase()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-  const configuredUrl = process.env[plan.envUrlKey]?.trim();
+  const cleanSiteUrl = siteUrl.replace(/\/$/, '');
 
-  // 1) Gerçek web ödeme linki (iyzico Link / PayTR / Shopier / Stripe) tanımlıysa 3D Secure sayfasına yönlendir
+  // 1) Resmi Shopier 3D Secure API bağlıysa otomatik sipariş oluştur ve imzalı ödeme formuna yönlendir
+  if (isShopierConfigured()) {
+    db.createBillingOrder({
+      orderRef,
+      userId: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      planId: plan.id,
+      amountTry: plan.priceTry,
+      provider: 'shopier',
+    });
+    return {
+      ok: true,
+      mode: 'redirect',
+      provider: 'shopier',
+      checkoutUrl: `${cleanSiteUrl}/api/billing/shopier/pay/${encodeURIComponent(orderRef)}`,
+      orderRef,
+      message: `${plan.title} (${plan.priceLabel}) için Shopier 3D Secure kart ödeme sayfasına yönlendiriliyorsunuz...`,
+    };
+  }
+
+  // 2) Alternatif: 4 paket için tanımlı doğrudan Shopier / iyzico Link adresi varsa yönlendir
+  const configuredUrl = process.env[plan.envUrlKey]?.trim();
   if (configuredUrl) {
+    db.createBillingOrder({
+      orderRef,
+      userId: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      planId: plan.id,
+      amountTry: plan.priceTry,
+      provider: 'web-link',
+    });
     const sep = configuredUrl.includes('?') ? '&' : '?';
     const checkoutUrl = `${configuredUrl}${sep}email=${encodeURIComponent(user.email)}&ref=${encodeURIComponent(orderRef)}`;
     return {
       ok: true,
       mode: 'redirect',
+      provider: 'web-link',
       checkoutUrl,
       orderRef,
       message: `${plan.title} (${plan.priceLabel}) için güvenli 3D Secure kart ödeme sayfasına yönlendiriliyorsunuz.`,
     };
   }
 
-  // 2) Geliştirme / Demo modu (üretimde gerçek ödeme kapısı bağlanana kadar güvenli önizleme)
+  // 3) Geliştirme / Yerel test modu
   if (process.env.NODE_ENV !== 'production') {
     const sub = db.upsertUserSubscription(user.id, plan.id, 'web-sandbox', plan.days, orderRef);
     return {
       ok: true,
       mode: 'sandbox-activated',
+      provider: 'web-sandbox',
       orderRef,
       subscription: sub,
-      message: `${plan.title} test modunda hesabınıza (${user.email}) tanımlandı. Web ve mobilde ortak aktiftir.`,
+      message: `${plan.title} yerel test modunda hesabınıza (${user.email}) tanımlandı. Canlıda Shopier API anahtarları girilince gerçek 3D Secure kart ödemesi açılır.`,
     };
   }
 
@@ -110,6 +486,6 @@ export function createWebCheckoutOrActivate(
     mode: 'gateway-pending',
     orderRef,
     message:
-      'Web kart ödeme bağlantısı (iyzico / PayTR / Shopier) yönetici tarafından henüz tanımlanmamış. Mobil uygulama üzerinden Google Play / App Store ile veya kadrobaykusu@gmail.com üzerinden destek alarak anında aktif edebilirsiniz.',
+      'Web kart ödemesi (Shopier) kurulum aşamasındadır. Çok yakında buradan kartla ödeme açılacak; dilerseniz kadrobaykusu@gmail.com üzerinden de destek alabilirsiniz.',
   };
 }

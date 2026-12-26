@@ -23,3 +23,8 @@ function resolveApiBaseUrl(): string {
 
 export const API_BASE_URL = resolveApiBaseUrl();
 export const PRIVACY_POLICY_URL = `${API_BASE_URL}/privacy`;
+export const TERMS_OF_USE_URL = `${API_BASE_URL}/terms`;
+
+// RevenueCat (Apple App Store & Google Play Abonelik SDK) genel istemci anahtarları
+export const REVENUECAT_IOS_KEY = (process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY || '').trim();
+export const REVENUECAT_ANDROID_KEY = (process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY || '').trim();

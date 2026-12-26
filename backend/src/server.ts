@@ -39,11 +39,19 @@ import {
   verifyEmailOtp,
 } from './authService.ts';
 import {
+  buildShopierPaymentHtml,
   createWebCheckoutOrActivate,
+  getBillingGatewayStatus,
   getPlanById,
+  handleRevenueCatWebhookEvent,
+  isRevenueCatServerConfigured,
+  isShopierConfigured,
   isWebGatewayConfigured,
   SERVER_PLANS,
+  verifyRevenueCatSubscriber,
+  verifyShopierCallbackSignature,
 } from './billingService.ts';
+import type { RevenueCatWebhookEvent } from './billingService.ts';
 import type {
   InstitutionCategory,
   MatchEvaluation,
@@ -67,14 +75,18 @@ const db = new KadroDatabase();
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '6mb' }));
+app.use(express.urlencoded({ extended: true }));
 
-// Admin Paneli & Gizlilik Politikası Statik Sayfaları
+// Admin Paneli, Gizlilik Politikası & Kullanım Koşulları Statik Sayfaları
 const publicDir = path.resolve(process.cwd(), 'public');
 app.get('/admin', (_req, res) => {
   res.sendFile(path.join(publicDir, 'admin.html'));
 });
 app.get('/privacy', (_req, res) => {
   res.sendFile(path.join(publicDir, 'privacy.html'));
+});
+app.get('/terms', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'terms.html'));
 });
 app.get('/preview-16pm', (_req, res) => {
   res.sendFile(path.join(publicDir, 'preview-16pm.html'));
@@ -131,6 +143,12 @@ app.get('/sitemap.xml', (req, res) => {
   </url>
   <url>
     <loc>${siteUrl}/privacy</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>${siteUrl}/terms</loc>
     <lastmod>${today}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
@@ -493,10 +511,11 @@ app.delete('/api/auth/account', async (req, res) => {
   res.json({ ok: true, deleted: true });
 });
 
-// --- BAYKUŞ PRO ABONELİK & WEB ÖDEME UÇLARI (WEB + iOS + ANDROID ORTAK PRO) ---
+// --- BAYKUŞ PRO ABONELİK & WEB ÖDEME UÇLARI (SHOPIER + APPLE/GOOGLE REVENUECAT ORTAK PRO) ---
 app.get('/api/billing/plans', (_req, res) => {
   res.json({
     webGatewayConfigured: isWebGatewayConfigured(),
+    gatewayStatus: getBillingGatewayStatus(),
     plans: SERVER_PLANS.map((p) => ({
       id: p.id,
       sku: p.sku,
@@ -526,8 +545,11 @@ app.post('/api/billing/checkout', async (req, res) => {
     return;
   }
   const { planId } = (req.body || {}) as { planId?: string };
+  const siteUrl = (
+    process.env.SITE_URL?.trim() || `${req.protocol}://${req.get('host')}`
+  ).replace(/\/$/, '');
   try {
-    const result = createWebCheckoutOrActivate(db, auth.user, planId || '');
+    const result = createWebCheckoutOrActivate(db, auth.user, planId || '', siteUrl);
     await db.flushCloudWrites();
     res.status(result.ok ? 200 : 400).json(result);
   } catch (err) {
@@ -535,7 +557,80 @@ app.post('/api/billing/checkout', async (req, res) => {
   }
 });
 
-// Mobil IAP (Apple/Google) veya Web kart ödeme onayı sonrası hesaba ortak Pro yazma
+// Shopier 3D Secure İmzalı Ödeme Formu Sayfası
+app.get('/api/billing/shopier/pay/:orderRef', (req, res) => {
+  if (!isShopierConfigured()) {
+    res.status(503).send('Shopier ödeme entegrasyonu henüz aktif değil.');
+    return;
+  }
+  const orderRef = String(req.params.orderRef || '').trim();
+  const order = db.getBillingOrder(orderRef);
+  if (!order) {
+    res.status(404).send('Sipariş kaydı bulunamadı veya süresi doldu.');
+    return;
+  }
+  if (order.status === 'paid') {
+    const siteUrl = (process.env.SITE_URL?.trim() || 'https://kadrobaykusu.com').replace(/\/$/, '');
+    res.redirect(`${siteUrl}/?payment=success&plan=${encodeURIComponent(order.planId)}`);
+    return;
+  }
+  try {
+    const html = buildShopierPaymentHtml(order);
+    res.type('text/html; charset=utf-8').send(html);
+  } catch (err) {
+    res.status(500).send((err as Error).message || 'Shopier formu hazırlanamadı.');
+  }
+});
+
+// Shopier 3D Secure İmzalı Geri Dönüş (Callback URL: https://kadrobaykusu.com/api/billing/shopier/callback)
+app.post('/api/billing/shopier/callback', async (req, res) => {
+  const siteUrl = (
+    process.env.SITE_URL?.trim() || `${req.protocol}://${req.get('host')}`
+  ).replace(/\/$/, '');
+  const body = (req.body || {}) as Record<string, unknown>;
+  const platformOrderId = String(body.platform_order_id || '').trim();
+  const status = String(body.status || '').trim().toLowerCase();
+  const paymentId = String(body.payment_id || '').trim();
+  const randomNr = String(body.random_nr || '').trim();
+  const signature = String(body.signature || '').trim();
+
+  const validSig = verifyShopierCallbackSignature({
+    randomNr,
+    platformOrderId,
+    signature,
+  });
+
+  if (!validSig || !platformOrderId) {
+    res.redirect(`${siteUrl}/?payment=invalid`);
+    return;
+  }
+
+  const order = db.getBillingOrder(platformOrderId);
+  if (!order) {
+    res.redirect(`${siteUrl}/?payment=notfound`);
+    return;
+  }
+
+  if (status === 'success') {
+    const wasAlreadyPaid = order.status === 'paid';
+    db.markBillingOrderPaid(order.orderRef, paymentId || undefined);
+    const plan = getPlanById(order.planId);
+    if (!wasAlreadyPaid && plan) {
+      db.upsertUserSubscription(order.userId, plan.id, 'shopier', plan.days, order.orderRef);
+    }
+    await db.flushCloudWrites();
+    res.redirect(
+      `${siteUrl}/?payment=success&plan=${encodeURIComponent(order.planId)}&ref=${encodeURIComponent(order.orderRef)}`
+    );
+    return;
+  }
+
+  db.markBillingOrderFailed(order.orderRef);
+  await db.flushCloudWrites();
+  res.redirect(`${siteUrl}/?payment=failed&ref=${encodeURIComponent(order.orderRef)}`);
+});
+
+// Mobil IAP (Apple App Store / Google Play) satın alma sonrası sunucu doğrulamalı senkronizasyon
 app.post('/api/billing/sync-mobile', async (req, res) => {
   const auth = getAuthenticatedUser(db, req.header('authorization'));
   if (!auth) {
@@ -547,6 +642,48 @@ app.post('/api/billing/sync-mobile', async (req, res) => {
     provider?: string;
     orderRef?: string;
   };
+
+  // Üretimde RevenueCat Sunucu API'si ile Apple/Google makbuzunu kriptografik doğrula!
+  if (isRevenueCatServerConfigured()) {
+    const rc = await verifyRevenueCatSubscriber(auth.user.id);
+    if (!rc.verified) {
+      res.status(502).json({
+        error: 'Mağaza aboneliği şu an doğrulanamadı; birazdan Satın Alımları Geri Yükle ile tekrar dene.',
+      });
+      return;
+    }
+    if (!rc.active || !rc.planId) {
+      res.status(402).json({
+        ok: false,
+        error: 'Apple App Store / Google Play üzerinde bu hesap için aktif bir abonelik bulunamadı.',
+        subscription: db.getUserSubscription(auth.user.id),
+      });
+      return;
+    }
+    const plan = getPlanById(rc.planId)!;
+    const subscription = db.upsertUserSubscription(
+      auth.user.id,
+      plan.id,
+      rc.provider || provider || 'mobile-iap',
+      plan.days,
+      orderRef || `RC-SYNC-${Date.now()}`,
+      rc.expiresAt
+    );
+    await db.flushCloudWrites();
+    res.json({ ok: true, verifiedByStore: true, subscription });
+    return;
+  }
+
+  // Üretim ortamında RevenueCat sunucu anahtarı yoksa sahte istemci isteğiyle ücretsiz Pro açılmasını engelle!
+  if (process.env.NODE_ENV === 'production') {
+    res.status(503).json({
+      error:
+        'Mağaza abonelik doğrulama anahtarı (REVENUECAT_SECRET_KEY) sunucuda henüz tanımlanmamış.',
+    });
+    return;
+  }
+
+  // Yerel test ortamı (NODE_ENV !== 'production')
   const plan = getPlanById(planId || '');
   if (!plan) {
     res.status(400).json({ error: 'Geçersiz paket kimliği.' });
@@ -555,7 +692,7 @@ app.post('/api/billing/sync-mobile', async (req, res) => {
   const subscription = db.upsertUserSubscription(
     auth.user.id,
     plan.id,
-    provider || 'mobile-iap',
+    provider || 'mobile-iap-dev',
     plan.days,
     orderRef
   );
@@ -563,7 +700,25 @@ app.post('/api/billing/sync-mobile', async (req, res) => {
   res.json({ ok: true, subscription });
 });
 
-// iyzico / PayTR / Shopier Webhook: Ödeme onaylandığında e-posta üzerinden Pro paketi otomatik açar
+// RevenueCat Webhook: Apple App Store & Google Play abonelik olaylarını (alım/yenileme/iade/bitiş) otomatik işler
+app.post('/api/billing/revenuecat/webhook', async (req, res) => {
+  const expectedSecret =
+    process.env.REVENUECAT_WEBHOOK_SECRET?.trim() ||
+    process.env.BILLING_WEBHOOK_SECRET?.trim();
+  const authHeader = String(req.header('authorization') || '').trim();
+  const provided = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!expectedSecret || provided !== expectedSecret) {
+    res.status(401).json({ error: 'Geçersiz RevenueCat webhook yetkilendirmesi.' });
+    return;
+  }
+  const payload = (req.body || {}) as { event?: RevenueCatWebhookEvent };
+  const event = payload.event || (req.body as RevenueCatWebhookEvent);
+  const result = handleRevenueCatWebhookEvent(db, event);
+  await db.flushCloudWrites();
+  res.status(result.ok ? 200 : 202).json(result);
+});
+
+// Genel Webhook (iyzico / PayTR / Shopier Link otomasyonları): Ödeme onaylandığında e-posta üzerinden Pro paketi açar
 app.post('/api/billing/webhook', async (req, res) => {
   const expectedSecret =
     process.env.BILLING_WEBHOOK_SECRET?.trim() || process.env.ADMIN_SECRET?.trim();

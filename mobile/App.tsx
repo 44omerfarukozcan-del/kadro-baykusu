@@ -58,6 +58,13 @@ import {
   syncProfileToAccount,
 } from './src/services/authClient';
 import {
+  fetchLiveStorePrices,
+  initNativeBilling,
+  purchaseNativeStorePlan,
+  restoreNativeStorePurchases,
+  syncBillingUserIdentity,
+} from './src/services/iapService';
+import {
   registerForRealPushToken,
   requestNotificationPermission,
   sendLocalPushNotification,
@@ -223,6 +230,7 @@ function KadroBaykusuApp() {
   const [paywallFeature, setPaywallFeature] = useState<string | null>(null);
   const [paywallStatus, setPaywallStatus] = useState<string | null>(null);
   const [paywallLoading, setPaywallLoading] = useState(false);
+  const [liveStorePrices, setLiveStorePrices] = useState<Partial<Record<PlanOption['id'], string>>>({});
 
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [notices, setNotices] = useState<InstitutionNotice[]>([]);
@@ -411,6 +419,11 @@ function KadroBaykusuApp() {
         }
       }
 
+      const webPaymentParam =
+        Platform.OS === 'web' && typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('payment')
+          : null;
+
       if (!oauthHandled && saved.authSession) {
         setAuthSession(saved.authSession);
         // Sunucuda oturumu tazele ve varsa bulut profilini senkronize et
@@ -438,6 +451,30 @@ function KadroBaykusuApp() {
         }
       } else if (!oauthHandled && !saved.guestAcknowledged) {
         setAuthModalVisible(true);
+      }
+
+      if (webPaymentParam === 'success') {
+        showInAppBanner(
+          '👑 Baykuş Pro Aktif Edildi!',
+          'Ödemen onaylandı — tüm deneme sınavları, klavye metinleri ve Baykuş AI özellikleri açıldı.',
+          'success'
+        );
+      } else if (webPaymentParam === 'failed' || webPaymentParam === 'invalid') {
+        showInAppBanner(
+          'Ödeme Tamamlanamadı',
+          'Kart ödemesi onaylanmadı veya iptal edildi. Dilersen tekrar deneyebilirsin.',
+          'danger'
+        );
+      }
+
+      if (Platform.OS !== 'web') {
+        initNativeBilling(saved.authSession?.user?.id).then((ok) => {
+          if (ok) {
+            fetchLiveStorePrices().then((prices) => {
+              if (Object.keys(prices).length > 0) setLiveStorePrices(prices);
+            });
+          }
+        });
       }
       const wCfg = await loadWidgetConfig();
       setWidgetConfig(wCfg);
@@ -909,16 +946,28 @@ function KadroBaykusuApp() {
     );
   };
 
+  // Mobil oturum değiştiğinde Apple/Google RevenueCat müşteri kimliğini eşitle
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      syncBillingUserIdentity(authSession?.user?.id || null, authSession?.user?.email || null);
+    }
+  }, [authSession?.user?.id, authSession?.user?.email]);
+
   const handleOpenPaywall = (featureLabel?: string) => {
     setPaywallFeature(featureLabel || null);
     setPaywallStatus(null);
     setPaywallVisible(true);
+    if (Platform.OS !== 'web' && Object.keys(liveStorePrices).length === 0) {
+      fetchLiveStorePrices().then((prices) => {
+        if (Object.keys(prices).length > 0) setLiveStorePrices(prices);
+      });
+    }
   };
 
   const handleActivatePlan = async (plan: PlanOption) => {
     setPaywallStatus(null);
 
-    // WEB SİTESİ ÖDEME AKIŞI (Aynı hesapla Web + iOS + Android ortak Pro!)
+    // WEB SİTESİ ÖDEME AKIŞI (Shopier 3D Secure • Aynı hesapla Web + iOS + Android ortak Pro!)
     if (Platform.OS === 'web') {
       if (!authSession) {
         setPaywallVisible(false);
@@ -933,7 +982,11 @@ function KadroBaykusuApp() {
         const res = await startWebProCheckout(authSession.token, plan.id);
         if (res.mode === 'redirect' && res.checkoutUrl) {
           setPaywallStatus(res.message);
-          Linking.openURL(res.checkoutUrl);
+          if (typeof window !== 'undefined') {
+            window.location.href = res.checkoutUrl;
+          } else {
+            Linking.openURL(res.checkoutUrl);
+          }
           return;
         }
         if (res.mode === 'sandbox-activated' && res.subscription) {
@@ -957,57 +1010,87 @@ function KadroBaykusuApp() {
       return;
     }
 
-    // iOS & ANDROID MAĞAZA İÇİ ABONELİK AKIŞI (Apple IAP / Google Play Billing)
-    const now = new Date();
-    const expires = new Date(now.getTime() + plan.days * 24 * 60 * 60 * 1000);
-    const nextSub: SubscriptionState = {
-      planId: plan.id,
-      active: true,
-      activatedAt: now.toISOString(),
-      expiresAt: expires.toISOString(),
-    };
-    setSubscription(nextSub);
-    saveSubscription(nextSub);
-    if (authSession) {
-      syncMobileProToServer(
-        authSession.token,
-        plan.id,
-        Platform.OS === 'ios' ? 'apple-iap' : 'google-play'
-      );
+    // iOS & ANDROID GERÇEK MAĞAZA İÇİ ABONELİK AKIŞI (Apple StoreKit / Google Play Billing — RevenueCat)
+    setPaywallLoading(true);
+    try {
+      const storeRes = await purchaseNativeStorePlan(plan, authSession?.user?.id || null);
+      if (storeRes.ok && storeRes.subscription) {
+        setSubscription(storeRes.subscription);
+        saveSubscription(storeRes.subscription);
+        if (authSession) {
+          await syncMobileProToServer(
+            authSession.token,
+            plan.id,
+            Platform.OS === 'ios' ? 'apple-iap' : 'google-play'
+          );
+        }
+        setPaywallVisible(false);
+        setPaywallFeature(null);
+        showInAppBanner(
+          `👑 Baykuş Pro Aktif (${plan.title})!`,
+          'Tüm toplu mülakat sınavları, sınırsız AI soru üretici ve Adliye Katiplik Pro açıldı.',
+          'success'
+        );
+      } else if (!storeRes.cancelled) {
+        setPaywallStatus(storeRes.message);
+      }
+    } catch (err) {
+      setPaywallStatus((err as Error).message || 'Mağaza ödemesi başlatılamadı.');
+    } finally {
+      setPaywallLoading(false);
     }
-    setPaywallVisible(false);
-    setPaywallFeature(null);
-    showInAppBanner(
-      `👑 Baykuş Pro Aktif (${plan.title})!`,
-      'Tüm toplu mülakat sınavları, sınırsız AI soru üretici ve Adliye Katiplik Pro açıldı.',
-      'success'
-    );
   };
 
   const handleRestorePurchases = async () => {
-    if (authSession) {
-      const liveUser = await fetchCurrentAuthUser(authSession.token);
-      if (liveUser?.subscription?.active) {
-        setSubscription(liveUser.subscription);
-        saveSubscription(liveUser.subscription);
-        setPaywallVisible(false);
-        showInAppBanner(
-          '👑 Baykuş Pro Doğrulandı!',
-          'Hesabına tanımlı aktif Baykuş Pro üyeliği geri yüklendi.',
-          'success'
-        );
-        return;
+    setPaywallLoading(true);
+    try {
+      // 1) Mobilde önce Apple App Store / Google Play satın alımlarını geri yükle
+      if (Platform.OS !== 'web') {
+        const nativeRes = await restoreNativeStorePurchases();
+        if (nativeRes.ok && nativeRes.subscription?.active) {
+          setSubscription(nativeRes.subscription);
+          saveSubscription(nativeRes.subscription);
+          if (authSession && nativeRes.subscription.planId !== 'free') {
+            await syncMobileProToServer(
+              authSession.token,
+              nativeRes.subscription.planId,
+              Platform.OS === 'ios' ? 'apple-iap' : 'google-play'
+            );
+          }
+          setPaywallVisible(false);
+          showInAppBanner('👑 Baykuş Pro Geri Yüklendi!', nativeRes.message, 'success');
+          return;
+        }
       }
-    }
-    if (subscription.active) {
-      setPaywallVisible(false);
-      showInAppBanner('Satın Alımlar Geri Yüklendi', 'Aktif Baykuş Pro üyeliğin doğrulandı.', 'success');
-    } else {
-      setPaywallStatus(
-        Platform.OS === 'web'
-          ? 'Bu hesapta henüz aktif bir Baykuş Pro paketi görünmüyor. Ödeme yaptıysanız 1 dk içinde güncellenir.'
-          : 'Bu Google Play / Apple hesabında kayıtlı aktif bir Baykuş Pro aboneliği bulunamadı.'
-      );
+
+      // 2) Ortak Kadro Baykuşu hesabını (Web Shopier veya diğer cihazdaki Pro) sunucudan kontrol et
+      if (authSession) {
+        const liveUser = await fetchCurrentAuthUser(authSession.token);
+        if (liveUser?.subscription?.active) {
+          setSubscription(liveUser.subscription);
+          saveSubscription(liveUser.subscription);
+          setPaywallVisible(false);
+          showInAppBanner(
+            '👑 Baykuş Pro Doğrulandı!',
+            'Hesabına tanımlı aktif Baykuş Pro üyeliği geri yüklendi.',
+            'success'
+          );
+          return;
+        }
+      }
+
+      if (subscription.active) {
+        setPaywallVisible(false);
+        showInAppBanner('Satın Alımlar Geri Yüklendi', 'Aktif Baykuş Pro üyeliğin doğrulandı.', 'success');
+      } else {
+        setPaywallStatus(
+          Platform.OS === 'web'
+            ? 'Bu hesapta henüz aktif bir Baykuş Pro paketi görünmüyor. Ödeme yaptıysanız 1 dk içinde güncellenir.'
+            : 'Bu Apple / Google hesabında veya Kadro Baykuşu hesabında aktif bir Baykuş Pro aboneliği bulunamadı.'
+        );
+      }
+    } finally {
+      setPaywallLoading(false);
     }
   };
 
@@ -1942,6 +2025,7 @@ function KadroBaykusuApp() {
         visible={paywallVisible}
         theme={theme}
         currentPlan={subscription}
+        livePrices={liveStorePrices}
         contextFeature={paywallFeature}
         statusMessage={paywallStatus}
         loading={paywallLoading}

@@ -46,6 +46,19 @@ export interface HydratedCloudData {
     expires_at: string;
     order_ref: string | null;
   }>;
+  billingOrders: Array<{
+    order_ref: string;
+    user_id: string;
+    email: string;
+    full_name: string;
+    plan_id: string;
+    amount_try: number;
+    provider: string;
+    status: string;
+    provider_payment_id: string | null;
+    created_at: string;
+    paid_at: string | null;
+  }>;
 }
 
 const PG_SCHEMA_SQL = `
@@ -122,6 +135,20 @@ CREATE TABLE IF NOT EXISTS user_subscriptions (
   expires_at TEXT NOT NULL,
   order_ref TEXT
 );
+
+CREATE TABLE IF NOT EXISTS billing_orders (
+  order_ref TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  full_name TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  amount_try DOUBLE PRECISION NOT NULL,
+  provider TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  provider_payment_id TEXT,
+  created_at TEXT NOT NULL,
+  paid_at TEXT
+);
 `;
 
 export class PostgresCloudMirror {
@@ -156,23 +183,27 @@ export class PostgresCloudMirror {
 
       await pool.query(PG_SCHEMA_SQL);
 
-      const [ann, pending, notices, push, sentPush, aiUsage, users, sessions, subs] = await Promise.all([
-        pool.query('SELECT id, payload_json, created_at, updated_at FROM announcements'),
-        pool.query(
-          'SELECT id, source_channel, official_url, raw_text, draft_json, status, created_at FROM pending_announcements'
-        ),
-        pool.query('SELECT id, payload_json, published_at FROM institution_notices'),
-        pool.query('SELECT token, platform, profile_json, prefs_json, updated_at FROM push_subscriptions'),
-        pool.query('SELECT token, announcement_id, sent_at FROM sent_push_notifications'),
-        pool.query('SELECT client_key, day_key, request_count FROM ai_usage_logs'),
-        pool.query(
-          'SELECT id, email, full_name, provider, provider_sub, profile_json, created_at, last_login_at FROM users'
-        ),
-        pool.query('SELECT token, user_id, created_at, expires_at FROM auth_sessions'),
-        pool.query(
-          'SELECT user_id, plan_id, provider, activated_at, expires_at, order_ref FROM user_subscriptions'
-        ),
-      ]);
+      const [ann, pending, notices, push, sentPush, aiUsage, users, sessions, subs, orders] =
+        await Promise.all([
+          pool.query('SELECT id, payload_json, created_at, updated_at FROM announcements'),
+          pool.query(
+            'SELECT id, source_channel, official_url, raw_text, draft_json, status, created_at FROM pending_announcements'
+          ),
+          pool.query('SELECT id, payload_json, published_at FROM institution_notices'),
+          pool.query('SELECT token, platform, profile_json, prefs_json, updated_at FROM push_subscriptions'),
+          pool.query('SELECT token, announcement_id, sent_at FROM sent_push_notifications'),
+          pool.query('SELECT client_key, day_key, request_count FROM ai_usage_logs'),
+          pool.query(
+            'SELECT id, email, full_name, provider, provider_sub, profile_json, created_at, last_login_at FROM users'
+          ),
+          pool.query('SELECT token, user_id, created_at, expires_at FROM auth_sessions'),
+          pool.query(
+            'SELECT user_id, plan_id, provider, activated_at, expires_at, order_ref FROM user_subscriptions'
+          ),
+          pool.query(
+            'SELECT order_ref, user_id, email, full_name, plan_id, amount_try, provider, status, provider_payment_id, created_at, paid_at FROM billing_orders'
+          ),
+        ]);
 
       this.pool = pool;
       this.connected = true;
@@ -188,6 +219,7 @@ export class PostgresCloudMirror {
         users: users.rows,
         sessions: sessions.rows,
         subscriptions: subs.rows,
+        billingOrders: orders.rows,
       };
     } catch (err) {
       this.lastError = (err as Error).message || 'PostgreSQL bağlantı hatası';

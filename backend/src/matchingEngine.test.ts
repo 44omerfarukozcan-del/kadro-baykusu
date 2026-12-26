@@ -19,7 +19,13 @@ import {
   requestEmailOtp,
   verifyEmailOtp,
 } from './authService.ts';
-import { createWebCheckoutOrActivate } from './billingService.ts';
+import crypto from 'node:crypto';
+import {
+  buildShopierPaymentHtml,
+  createWebCheckoutOrActivate,
+  handleRevenueCatWebhookEvent,
+  verifyShopierCallbackSignature,
+} from './billingService.ts';
 import {
   askAboutAnnouncement,
   auditAiPreferences,
@@ -594,5 +600,86 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
       customCertificates: ['STCW Gemi Adamı Cüzdanı'],
     });
     assert.equal(withCustomCert.checks.find((c) => c.id === 'cert_gemi')?.status, 'pass');
+  });
+
+  it('Shopier 3D Secure imzalı form üretir, callback imzasını doğrular ve RevenueCat webhook ile Pro açıp kapatır', async () => {
+    const db = new KadroDatabase(':memory:');
+    const auth = await authenticateWithOAuth(db, {
+      provider: 'google',
+      email: 'odeme.test@kadrobaykusu.com',
+      fullName: 'Ömer Özcan',
+      providerSub: 'google-pay-1',
+    });
+
+    const prevKey = process.env.SHOPIER_API_KEY;
+    const prevSecret = process.env.SHOPIER_API_SECRET;
+    process.env.SHOPIER_API_KEY = 'test-shopier-key';
+    process.env.SHOPIER_API_SECRET = 'test-shopier-secret-999';
+
+    try {
+      const checkout = createWebCheckoutOrActivate(db, auth.user, 'semiannual', 'https://kadrobaykusu.com');
+      assert.equal(checkout.ok, true);
+      assert.equal(checkout.mode, 'redirect');
+      assert.equal(checkout.provider, 'shopier');
+      assert.ok(checkout.checkoutUrl?.includes('/api/billing/shopier/pay/'));
+
+      const order = db.getBillingOrder(checkout.orderRef);
+      assert.ok(order);
+      assert.equal(order.status, 'pending');
+      assert.equal(order.amountTry, 449.99);
+
+      const html = buildShopierPaymentHtml(order);
+      assert.ok(html.includes('https://www.shopier.com/ShowProduct/api_pay4.php'));
+      assert.ok(html.includes(order.orderRef));
+      assert.ok(html.includes('449.99'));
+
+      const randomNr = '543210';
+      const validSig = crypto
+        .createHmac('sha256', 'test-shopier-secret-999')
+        .update(`${randomNr}${order.orderRef}`)
+        .digest('base64');
+      assert.equal(
+        verifyShopierCallbackSignature({ randomNr, platformOrderId: order.orderRef, signature: validSig }),
+        true
+      );
+      assert.equal(
+        verifyShopierCallbackSignature({ randomNr, platformOrderId: order.orderRef, signature: 'sahte-imza' }),
+        false
+      );
+
+      db.markBillingOrderPaid(order.orderRef, 'SHP-778899');
+      assert.equal(db.getBillingOrder(order.orderRef)?.status, 'paid');
+
+      // RevenueCat iOS/Android Webhook -> Aktif & İade/Bitiş -> Deaktif
+      const futureMs = Date.now() + 90 * 24 * 60 * 60 * 1000;
+      const rcAct = handleRevenueCatWebhookEvent(db, {
+        type: 'INITIAL_PURCHASE',
+        app_user_id: auth.user.id,
+        product_id: 'com.kadrobaykusu.pro.quarterly',
+        store: 'APP_STORE',
+        expiration_at_ms: futureMs,
+        transaction_id: 'APPLE-TX-1',
+      });
+      assert.equal(rcAct.ok, true);
+      assert.equal(rcAct.action, 'activated');
+      assert.equal(db.getUserSubscription(auth.user.id).active, true);
+      assert.equal(db.getUserSubscription(auth.user.id).planId, 'quarterly');
+      assert.equal(db.getUserSubscription(auth.user.id).provider, 'apple-iap');
+
+      const rcExp = handleRevenueCatWebhookEvent(db, {
+        type: 'EXPIRATION',
+        app_user_id: auth.user.id,
+        product_id: 'com.kadrobaykusu.pro.quarterly',
+        store: 'APP_STORE',
+      });
+      assert.equal(rcExp.ok, true);
+      assert.equal(rcExp.action, 'deactivated');
+      assert.equal(db.getUserSubscription(auth.user.id).active, false);
+    } finally {
+      if (prevKey === undefined) delete process.env.SHOPIER_API_KEY;
+      else process.env.SHOPIER_API_KEY = prevKey;
+      if (prevSecret === undefined) delete process.env.SHOPIER_API_SECRET;
+      else process.env.SHOPIER_API_SECRET = prevSecret;
+    }
   });
 });

@@ -54,6 +54,20 @@ export interface UserSubscriptionRecord {
   orderRef?: string;
 }
 
+export interface BillingOrderRecord {
+  orderRef: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  planId: 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+  amountTry: number;
+  provider: string;
+  status: 'pending' | 'paid' | 'failed';
+  providerPaymentId?: string;
+  createdAt: string;
+  paidAt?: string;
+}
+
 export const DEMO_ANNOUNCEMENT_IDS = new Set(ANNOUNCEMENTS_DATA.map((a) => a.id));
 
 export class KadroDatabase {
@@ -172,6 +186,27 @@ export class KadroDatabase {
     );
     for (const r of hydrated.subscriptions) {
       putSub.run(r.user_id, r.plan_id, r.provider, r.activated_at, r.expires_at, r.order_ref);
+    }
+
+    const putOrder = this.db.prepare(
+      `INSERT OR REPLACE INTO billing_orders
+       (order_ref, user_id, email, full_name, plan_id, amount_try, provider, status, provider_payment_id, created_at, paid_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const r of hydrated.billingOrders || []) {
+      putOrder.run(
+        r.order_ref,
+        r.user_id,
+        r.email,
+        r.full_name,
+        r.plan_id,
+        r.amount_try,
+        r.provider,
+        r.status,
+        r.provider_payment_id,
+        r.created_at,
+        r.paid_at
+      );
     }
 
     await this.pgMirror.flush();
@@ -339,6 +374,20 @@ export class KadroDatabase {
         activated_at TEXT NOT NULL,
         expires_at TEXT NOT NULL,
         order_ref TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS billing_orders (
+        order_ref TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        plan_id TEXT NOT NULL,
+        amount_try REAL NOT NULL,
+        provider TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        provider_payment_id TEXT,
+        created_at TEXT NOT NULL,
+        paid_at TEXT
       );
     `);
 
@@ -866,7 +915,8 @@ export class KadroDatabase {
     planId: 'monthly' | 'quarterly' | 'semiannual' | 'yearly',
     provider: string,
     days: number,
-    orderRef?: string
+    orderRef?: string,
+    customExpiresAtIso?: string
   ): UserSubscriptionRecord {
     const now = new Date();
     const existing = this.getUserSubscription(userId);
@@ -874,7 +924,10 @@ export class KadroDatabase {
       existing.active && existing.expiresAt && Date.parse(existing.expiresAt) > now.getTime()
         ? Date.parse(existing.expiresAt)
         : now.getTime();
-    const expiresAt = new Date(baseTime + days * 24 * 60 * 60 * 1000).toISOString();
+    const expiresAt =
+      customExpiresAtIso && !Number.isNaN(Date.parse(customExpiresAtIso))
+        ? new Date(customExpiresAtIso).toISOString()
+        : new Date(baseTime + days * 24 * 60 * 60 * 1000).toISOString();
     const activatedAt = now.toISOString();
 
     this.db
@@ -902,6 +955,127 @@ export class KadroDatabase {
     );
 
     return this.getUserSubscription(userId);
+  }
+
+  deactivateUserSubscription(userId: string): void {
+    const expiredIso = new Date(Date.now() - 1000).toISOString();
+    this.db
+      .prepare('UPDATE user_subscriptions SET expires_at = ? WHERE user_id = ?')
+      .run(expiredIso, userId);
+    this.pgMirror.enqueue('UPDATE user_subscriptions SET expires_at = $1 WHERE user_id = $2', [
+      expiredIso,
+      userId,
+    ]);
+  }
+
+  createBillingOrder(order: {
+    orderRef: string;
+    userId: string;
+    email: string;
+    fullName: string;
+    planId: 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+    amountTry: number;
+    provider: string;
+  }): BillingOrderRecord {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO billing_orders
+         (order_ref, user_id, email, full_name, plan_id, amount_try, provider, status, provider_payment_id, created_at, paid_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`
+      )
+      .run(
+        order.orderRef,
+        order.userId,
+        order.email,
+        order.fullName,
+        order.planId,
+        order.amountTry,
+        order.provider,
+        now
+      );
+    this.pgMirror.enqueue(
+      `INSERT INTO billing_orders
+       (order_ref, user_id, email, full_name, plan_id, amount_try, provider, status, provider_payment_id, created_at, paid_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', NULL, $8, NULL)
+       ON CONFLICT (order_ref) DO NOTHING`,
+      [
+        order.orderRef,
+        order.userId,
+        order.email,
+        order.fullName,
+        order.planId,
+        order.amountTry,
+        order.provider,
+        now,
+      ]
+    );
+    return {
+      ...order,
+      status: 'pending',
+      createdAt: now,
+    };
+  }
+
+  getBillingOrder(orderRef: string): BillingOrderRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM billing_orders WHERE order_ref = ? LIMIT 1')
+      .get(orderRef) as
+      | {
+          order_ref: string;
+          user_id: string;
+          email: string;
+          full_name: string;
+          plan_id: 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+          amount_try: number;
+          provider: string;
+          status: 'pending' | 'paid' | 'failed';
+          provider_payment_id: string | null;
+          created_at: string;
+          paid_at: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      orderRef: row.order_ref,
+      userId: row.user_id,
+      email: row.email,
+      fullName: row.full_name,
+      planId: row.plan_id,
+      amountTry: row.amount_try,
+      provider: row.provider,
+      status: row.status,
+      providerPaymentId: row.provider_payment_id || undefined,
+      createdAt: row.created_at,
+      paidAt: row.paid_at || undefined,
+    };
+  }
+
+  markBillingOrderPaid(orderRef: string, providerPaymentId?: string): BillingOrderRecord | null {
+    const existing = this.getBillingOrder(orderRef);
+    if (!existing) return null;
+    if (existing.status === 'paid') return existing;
+    const paidAt = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE billing_orders SET status = 'paid', provider_payment_id = ?, paid_at = ? WHERE order_ref = ?`
+      )
+      .run(providerPaymentId || null, paidAt, orderRef);
+    this.pgMirror.enqueue(
+      `UPDATE billing_orders SET status = 'paid', provider_payment_id = $1, paid_at = $2 WHERE order_ref = $3`,
+      [providerPaymentId || null, paidAt, orderRef]
+    );
+    return this.getBillingOrder(orderRef);
+  }
+
+  markBillingOrderFailed(orderRef: string): void {
+    this.db
+      .prepare(`UPDATE billing_orders SET status = 'failed' WHERE order_ref = ? AND status = 'pending'`)
+      .run(orderRef);
+    this.pgMirror.enqueue(
+      `UPDATE billing_orders SET status = 'failed' WHERE order_ref = $1 AND status = 'pending'`,
+      [orderRef]
+    );
   }
 
   getLatestOtpForEmail(email: string): EmailOtpRecord | null {
