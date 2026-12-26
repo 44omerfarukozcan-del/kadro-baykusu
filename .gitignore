@@ -11,3 +11,8 @@ mobile/google-services.json
 
 Ekran*.png
 *.jpg
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
