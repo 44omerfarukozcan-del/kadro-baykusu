@@ -7,21 +7,35 @@ import type {
   PreferenceStrategy,
   UserProfile,
 } from './types.ts';
-import { buildMissingSkillRadar } from './matchingEngine.ts';
+import { buildMissingSkillRadar, getUserScoreForAnnouncement } from './matchingEngine.ts';
 import {
   auditUserPreferenceList,
   buildLocalDraftPreferencePlan,
 } from './preferenceAdvisor.ts';
 
+function getPrimaryScoreLabel(profile: UserProfile): string {
+  if (profile.educationLevel === 'lisans') {
+    const aPart =
+      profile.isAGroupCandidate && profile.scores.P48 > 0
+        ? `, P48: ${profile.scores.P48}`
+        : '';
+    return `Lisans (P3: ${profile.scores.P3}${aPart})`;
+  }
+  if (profile.educationLevel === 'onlisans') {
+    return `Önlisans (P93: ${profile.scores.P93})`;
+  }
+  return `Lise / Ortaöğretim (P94: ${profile.scores.P94})`;
+}
+
 export interface AiAnswerResponse {
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   answer: string;
   citations: string[];
   suggestedFollowUps: string[];
 }
 
 export interface InterviewEvalResponse {
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   overallScore: number;
   breakdown: {
     mevzuatDogrulugu: number;
@@ -34,7 +48,7 @@ export interface InterviewEvalResponse {
 }
 
 export interface ParsedAnnouncementDraft {
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   institution: string;
   title: string;
   statusType: string;
@@ -118,35 +132,51 @@ export async function askAboutAnnouncement(
   question: string
 ): Promise<AiAnswerResponse> {
   const cleanQ = question.trim();
+  const userScore = getUserScoreForAnnouncement(profile, announcement);
+  const failedChecks = evaluation.checks
+    .filter((c) => c.status === 'fail')
+    .map((c) => `${c.label}: ${c.detail}`);
+  const warnChecks = evaluation.checks
+    .filter((c) => c.status === 'warn')
+    .map((c) => `${c.label}: ${c.detail}`);
+
+  const dynamicFollowUps = [
+    'Bu ilana başvurabilir miyim, eksik şartım var mı?',
+    'Hangi belgeleri e-Devlet üzerinden hazırlamalıyım?',
+    ...(announcement.needs6225 ? ['Transkriptteki bilgisayar dersi 6225 yerine geçer mi?'] : []),
+    ...(announcement.statusCode === '4b' ? ['4/B 1 yıl bekleme cezası burada geçerli mi?'] : []),
+    ...(announcement.interview ? ['Mülakat süreci ve çağrı sayısı nasıl?'] : []),
+  ].slice(0, 4);
+
   const prompt = `Sen Kadro Baykuşu'nun KPSS ve kamu alımları rehberi Baykuş AI'sın.
-Yalnızca aşağıda verilen ilan metnine ve adayın profiline bakarak kısa, net, doğal ve samimi bir insan Türkçesiyle yanıt ver. Yapay zeka kalıpları ("Harika bir soru", "Elbette yardımcı olayım", süslü giriş cümleleri), Google/Gemini adları ve ** işareti asla kullanma. Uydurma bilgi verme.
+Sadece aşağıdaki gerçek ilan verilerine ve adayın profiline dayanarak kısa, dürüst, sade ve doğal bir insan Türkçesiyle yanıt ver.
+Kurallar:
+- "Harika soru", "Elbette yardımcı olayım", "İşte detaylı analiz" gibi yapay zeka kalıpları ASLA kullanma.
+- Gemini, Google veya yapay zeka modeli isimlerini ASLA geçirme.
+- Yıldız (**), markdown başlığı (#) kullanma; düz ve temiz paragraf veya kısa maddeler yaz.
+- Adayın eksik şartı varsa açıkça söyle, uydurma bilgi verme.
 
 İLAN: ${announcement.institution} — ${announcement.title}
-STATÜ: ${announcement.statusType}, KADRO: ${announcement.quota}, MÜLAKAT: ${
-    announcement.interview ? `Var (${announcement.interviewMultiplier} katı)` : 'Yok (Mülakatsız)'
-  }
-TABAN PUAN: ${announcement.scoreType} ${announcement.minScore}, YAŞ: ${announcement.ageCutoffLabel}
+STATÜ: ${announcement.statusType}, KADRO: ${announcement.quota}, ŞEHİR: ${announcement.cities.join(', ')}
+MÜLAKAT: ${announcement.interview ? `Var (${announcement.interviewMultiplier} katı)` : 'Yok (Mülakatsız)'}
+TABAN PUAN: ${announcement.scoreType} ${announcement.minScore}, SON BAŞVURU: ${announcement.deadlineDate}
+YAŞ: ${announcement.ageCutoffLabel}
 GENEL ŞARTLAR: ${announcement.generalConditions.join(' | ')}
 ÖZEL ŞARTLAR: ${announcement.specialConditions.join(' | ')}
 RESMİ MADDELER: ${announcement.clauses.map((c) => `[${c.clauseRef}] ${c.text}`).join(' || ')}
-ADAY PROFİLİ: Eğitim=${profile.educationLevel}, Bölüm=${profile.departmentCode}, 6225=${
-    profile.hasCert6225
-  }, TranskriptBilgisayar=${profile.hasTranscriptComputerCourse}, 4/BÇalışıyor=${
-    profile.currentlyWorking4B
-  }, Uyum=%${evaluation.matchPercentage}
+ADAY PROFİLİ: ${getPrimaryScoreLabel(profile)}, Bölüm=${profile.departmentCode} (${profile.departmentName}), Bu İlan İçin Puanı=${userScore}, İkamet=${profile.residenceCity}, 6225=${profile.hasCert6225}, Transkript6225=${profile.hasTranscriptComputerCourse}, Ehliyet=${profile.driverLicenses.join(',') || 'Yok'}, YDS=${profile.ydsScore || 0}, 4/BÇalışıyor=${profile.currentlyWorking4B}
+EŞLEŞTİRME SONUCU: Uyum=%${evaluation.matchPercentage}, Durum=${evaluation.tier}
+KARŞILANMAYAN ŞARTLAR: ${failedChecks.length > 0 ? failedChecks.join(' | ') : 'Yok (tüm temel şartlar uygun)'}
+UYARILAR: ${warnChecks.length > 0 ? warnChecks.join(' | ') : 'Yok'}
 KULLANICI SORUSU: ${cleanQ}`;
 
-  const geminiText = await callGeminiIfConfigured(prompt);
-  if (geminiText) {
+  const cloudText = await callGeminiIfConfigured(prompt);
+  if (cloudText) {
     return {
-      provider: 'gemini',
-      answer: geminiText,
+      provider: 'baykus-ai-cloud',
+      answer: cloudText,
       citations: announcement.clauses.map((c) => c.clauseRef),
-      suggestedFollowUps: [
-        'Bu ilana atanma şansım nedir?',
-        'Hangi belgeleri e-Devlet üzerinden hazırlamalıyım?',
-        '4/B 1 yıl bekleme cezası burada geçerli mi?',
-      ],
+      suggestedFollowUps: dynamicFollowUps,
     };
   }
 
@@ -230,12 +260,7 @@ KULLANICI SORUSU: ${cleanQ}`;
     provider: 'baykus-ai-local',
     answer: parts.join('\n\n'),
     citations: Array.from(new Set(citations)),
-    suggestedFollowUps: [
-      'Bu ilana başvurabilir miyim, şansım nedir?',
-      'Transkript bilgisayar dersi 6225 yerine geçer mi?',
-      'Hangi belgeleri e-Devlet üzerinden hazırlamalıyım?',
-      '4/B 1 yıl bekleme cezası burada geçerli mi?',
-    ],
+    suggestedFollowUps: dynamicFollowUps,
   };
 }
 
@@ -247,7 +272,7 @@ export async function generateCareerCoachReport(
   announcements: Announcement[],
   evaluations: Record<string, MatchEvaluation>
 ): Promise<{
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   headline: string;
   topPicks: Array<{ id: string; title: string; institution: string; reason: string; urgency: string }>;
   strategicAdvice: string[];
@@ -279,43 +304,58 @@ export async function generateCareerCoachReport(
   const strategicAdvice: string[] = [];
   if (perfect.some((a) => evaluations[a.id].isUrgent48h)) {
     strategicAdvice.push(
-      '⏰ Acil Eylem: Profilinle %100 uyumlu en az 1 ilanın bitmesine 48 saatten az kaldı! Kariyer Kapısı / ÖSYM AİS son gün yoğunluktan donabildiği için başvurunu bugün tamamla.'
+      '⏰ Acil Eylem: Profilinle tam uyumlu en az 1 ilanın bitmesine 48 saatten az kaldı. Kariyer Kapısı son gün yoğunluktan yavaşlayabildiği için başvurunu bugün tamamlaman iyi olur.'
     );
   }
   if (profile.currentlyWorking4B) {
     strategicAdvice.push(
-      '🛡️ 4/B Stratejin: Halihazırda 4/B çalıştığın için önceliğini 4/A Kadrolu ve 399 KHK KİT (örn. Sağlık Bakanlığı VHKİ, TCDD) alımlarına ver; böylece 1 yıl bekleme cezasına hiç takılmazsın.'
+      '🛡️ 4/B Stratejin: Şu an 4/B sözleşmeli çalıştığın için önceliğini 4/A Kadrolu, 399 KİT veya belediye memur alımlarına ver; böylece 1 yıl bekleme cezasına takılmazsın.'
     );
   }
+  const has6225Radar = radar.some((r) => r.reason.toLowerCase().includes('6225'));
   if (!profile.hasCert6225 && profile.hasTranscriptComputerCourse) {
     strategicAdvice.push(
-      '📄 6225 Eşdeğerlik Avantajı: Transkriptindeki bilgisayar dersi seni 6225 isteyen kadrolara taşıyor. Barkodlu e-Devlet transkriptini şimdiden PDF olarak hazır tut.'
+      '📄 6225 Eşdeğerlik Avantajı: Transkriptindeki bilgisayar dersi seni 6225 isteyen ilanlarda öne çıkarıyor. e-Devlet barkodlu transkriptini PDF olarak hazır tut.'
     );
-  } else if (!profile.hasCert6225 && !profile.hasTranscriptComputerCourse) {
+  } else if (has6225Radar && !profile.hasCert6225 && !profile.hasTranscriptComputerCourse) {
     strategicAdvice.push(
-      '🚀 Hızlı Kaldıraç: 6225 Bilgisayar sertifikan (veya transkript bilgisayar dersin) olmadığı için VHKİ ve Büro Personeli ilanlarını kaçırıyorsun. Transkriptini kontrol et veya Halk Eğitimden 6225 sertifikası al!'
+      profile.educationLevel === 'ortaogretim'
+        ? '🚀 6225 Fırsatı: Halk Eğitim Merkezlerinden ücretsiz MEB onaylı 6225 Bilgisayar İşletmenliği sertifikası alırsan yeni büro/VHKİ ilanları açılır.'
+        : '🚀 6225 Fırsatı: Üniversite transkriptinde bilgisayar dersi aldıysan Profilim > Belgeler kısmından aç; almadıysan Halk Eğitimden ücretsiz 6225 sertifikası alabilirsin.'
     );
   }
   if (perfect.some((a) => !a.interview)) {
     strategicAdvice.push(
-      'Mülakatsız öncelik: Puanınla doğrudan sıralamaya girebildiğin mülakatsız alımlara mutlaka başvur ve başvuru sonrası yedek duyurularını takibe al; feragatlerle yedekler sıkça çağrılır.'
+      'Mülakatsız öncelik: Puanınla doğrudan sıralamaya girdiğin mülakatsız ilanlara başvurup yedek listelerini takibe al; feragatlerle yedekler sıkça çağrılır.'
+    );
+  }
+  if (strategicAdvice.length === 0) {
+    strategicAdvice.push(
+      'Resmî ilanlar 10 dakikada bir otomatik taranır. Profilindeki belge, sertifika ve hedef şehir bilgilerini güncel tutarak yeni açılan kadroları kaçırmazsın.'
     );
   }
 
   const missingSkillSummary =
     radar.length > 0
-      ? `Tek şartla kaçırdığın en büyük fırsat: ${radar[0].reason} (${radar[0].unlockedCount} yeni ilan açılır). ${radar[0].recommendation}`
-      : 'Harika! Profilinde tek şartla kaçırdığın belirgin bir sertifika/belge açığı görünmüyor.';
+      ? `Tek şartla kaçırdığın en büyük fırsat: ${radar[0].reason} (+${radar[0].unlockedCount} yeni ilan açılır). ${radar[0].recommendation}`
+      : 'Profilinde tek şartla kaçırdığın belirgin bir belge veya sertifika eksiği görünmüyor.';
 
-  const prompt = `Sen gerçek bir KPSS tercih rehberisin. ${profile.fullName} (Eğitim: ${profile.educationLevel}, Bölüm: ${profile.departmentCode}, P3: ${profile.scores.P3}, P93: ${profile.scores.P93}, P94: ${profile.scores.P94}, 4/B Çalışıyor: ${profile.currentlyWorking4B}, uygun ilan sayısı: ${perfect.length}) için 2 cümlelik samimi, abartısız ve doğrudan bir yol haritası yaz. Yapay zeka kalıbı ve ** işareti kullanma.`;
+  const safeName = profile.fullName.trim();
+  const topNames = topPicks.map((p) => `${p.institution} (${p.title})`).join(', ') || 'henüz tam uyumlu ilan yok';
+  const prompt = `Sen deneyimli bir KPSS başvuru danışmanısın.
+Aday: ${safeName || 'Aday'}, ${getPrimaryScoreLabel(profile)}, Bölüm: ${profile.departmentCode} (${profile.departmentName}), İkamet: ${profile.residenceCity}, 4/B Çalışıyor: ${profile.currentlyWorking4B ? 'Evet' : 'Hayır'}.
+Açık ve tam uyumlu ilan sayısı: ${perfect.length}. Öne çıkanlar: ${topNames}.
+Adayın sadece kendi eğitim düzeyine (${profile.educationLevel}) uygun 2 cümlelik net, doğal, samimi bir başvuru özeti yaz. Başka eğitim düzeylerinin puanlarını (örneğin lise mezununa P3) ASLA anma. Yapay zeka kalıbı, Gemini/Google adı ve ** işareti kullanma.`;
 
-  const geminiHeadline = await callGeminiIfConfigured(prompt);
+  const cloudHeadline = await callGeminiIfConfigured(prompt);
+  const fallbackHeadline =
+    perfect.length > 0
+      ? `${safeName ? `${safeName}, p` : 'P'}rofilinle tam uyumlu ${perfect.length} güncel resmî ilan var. Önceliğini mülakatsız ve kapanmasına az kalan kadrolara vererek başla.`
+      : `${safeName ? `${safeName}, ş` : 'Ş'}u an ${profile.departmentName} profiline %100 uyan açık ilan görünmüyor. Profilindeki belge/sertifikaları kontrol edebilir veya yeni ilan bildirimlerini açık tutabilirsin.`;
 
   return {
-    provider: geminiHeadline ? 'gemini' : 'baykus-ai-local',
-    headline:
-      geminiHeadline ||
-      `${profile.fullName}, profilinle tam uyumlu ${perfect.length} resmi kamu ilanı yakaladık! Önceliğini mülakatsız ve kapanmasına az kalan yüksek şanslı kadrolara vermelisin.`,
+    provider: cloudHeadline ? 'baykus-ai-cloud' : 'baykus-ai-local',
+    headline: cloudHeadline || fallbackHeadline,
     topPicks,
     strategicAdvice,
     missingSkillSummary,
@@ -323,7 +363,7 @@ export async function generateCareerCoachReport(
 }
 
 /**
- * 3) AI Mülakat Simülatörü — Adayın cevabını 3 kritere göre puanlayıp model cevap üretir
+ * 3) AI Mülakat Simülatörü — Adayın cevabını 3 kritere göre dürüstçe puanlayıp o soruya özel model cevap üretir
  */
 export async function evaluateInterviewAnswer(
   institution: string,
@@ -331,70 +371,81 @@ export async function evaluateInterviewAnswer(
   question: string,
   answer: string
 ): Promise<InterviewEvalResponse> {
-  const prompt = `Türk kamu mülakat komisyonu başkanı gibi davran.
-Kurum: ${institution}, Unvan: ${role}
-Soru: ${question}
+  const prompt = `Sen Türkiye'de ${institution} sözlü mülakat komisyonu başkanısın.
+Kadro: ${role}
+Komisyon Sorusu: ${question}
 Adayın Cevabı: ${answer}
-JSON döndür: {"overallScore":0-100,"mevzuatDogrulugu":0-100,"yapiVeNetlik":0-100,"kurumsalYaklasim":0-100,"strengths":["..."],"improvements":["..."],"modelAnswer":"..."}`;
 
-  const geminiRaw = await callGeminiIfConfigured(prompt);
-  if (geminiRaw) {
+Görevin:
+1) Adayın cevabını GERÇEKÇİ ve DÜRÜST biçimde 0-100 arası puanla. Eğer cevap soruyla alakasız, anlamsız veya tek kelimelik geçiştirme ise düşük puan (5-35 arası) ver ve neden düşük olduğunu açıkça söyle; iyi ise hak ettiği puanı ver.
+2) "modelAnswer" alanı mutlaka YUKARIDAKİ SORUYA ve ${institution} (${role}) kadrosuna birebir özel, 3-4 cümlelik gerçek bir komisyon cevabı olsun (genel kalıp yazma!).
+3) Doğal Türkçe kullan, Gemini/Google adı veya ** işareti kullanma.
+SADECE geçerli JSON döndür:
+{"overallScore":0,"mevzuatDogrulugu":0,"yapiVeNetlik":0,"kurumsalYaklasim":0,"strengths":["..."],"improvements":["..."],"modelAnswer":"..."}`;
+
+  const cloudRaw = await callGeminiIfConfigured(prompt);
+  if (cloudRaw) {
     try {
-      const jsonMatch = geminiRaw.match(/\{[\s\S]*\}/);
+      const jsonMatch = cloudRaw.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]);
+        const clamp = (v: unknown, fb: number) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : fb;
+        };
         return {
-          provider: 'gemini',
-          overallScore: Number(parsed.overallScore) || 78,
+          provider: 'baykus-ai-cloud',
+          overallScore: clamp(parsed.overallScore, 60),
           breakdown: {
-            mevzuatDogrulugu: Number(parsed.mevzuatDogrulugu) || 78,
-            yapiVeNetlik: Number(parsed.yapiVeNetlik) || 80,
-            kurumsalYaklasim: Number(parsed.kurumsalYaklasim) || 76,
+            mevzuatDogrulugu: clamp(parsed.mevzuatDogrulugu, 60),
+            yapiVeNetlik: clamp(parsed.yapiVeNetlik, 60),
+            kurumsalYaklasim: clamp(parsed.kurumsalYaklasim, 60),
           },
-          strengths: Array.isArray(parsed.strengths) ? parsed.strengths : ['Temel kavramsal hakimiyet iyi.'],
-          improvements: Array.isArray(parsed.improvements)
-            ? parsed.improvements
-            : ['Mevzuat madde numarası ve somut kurum örneği ekle.'],
+          strengths: Array.isArray(parsed.strengths) && parsed.strengths.length > 0
+            ? parsed.strengths.map(String)
+            : ['Soru üzerine düşünmeye çalışmışsın.'],
+          improvements: Array.isArray(parsed.improvements) && parsed.improvements.length > 0
+            ? parsed.improvements.map(String)
+            : ['Sorudaki temel mevzuat kavramına ve somut kurum örneğine doğrudan değin.'],
           modelAnswer: String(parsed.modelAnswer || ''),
         };
       }
     } catch {
-      // Fallback to local evaluator below
+      // Yerel dürüst değerlendiriciye düş
     }
   }
 
   const trimmed = answer.trim();
-  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
   const lower = trimmed.toLocaleLowerCase('tr-TR');
 
+  // Sorudaki anahtar kelimelerle adayın cevabı gerçekten ilgili mi kontrol et!
+  const stopWords = new Set(['nedir', 'nelerdir', 'nasıl', 'neden', 'göre', 'için', 'olarak', 'olan', 'ile', 'veya', 'hangi', 'kapsamında', 'çerçevesinde', 'arasındaki', 'temel', 'açıklayınız', 'hakkında']);
+  const qWords = question
+    .toLocaleLowerCase('tr-TR')
+    .replace(/[^a-zçğıöşü0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !stopWords.has(w));
+  const questionOverlap = qWords.filter((qw) => lower.includes(qw.slice(0, 5))).length;
+
   const keyTerms = [
-    '657',
-    'kanun',
-    'anayasa',
-    'kamu',
-    'tarafsız',
-    'yetki',
-    'şekil',
-    'sebep',
-    'konu',
-    'maksat',
-    '4/a',
-    '4/b',
-    'sözleşmeli',
-    'kadrolu',
-    'hizmet',
-    'disiplin',
-    'mevzuat',
-    'veri',
-    'güvenlik',
-    'vatandaş',
-    'etik',
+    '657', '5393', '5018', '4857', '6331', '5188', '6698', '4982', '2547', '2559', '6413', '213', '3194', '4734', '2863', '3294',
+    'kanun', 'anayasa', 'yönetmelik', 'kamu', 'tarafsız', 'yetki', 'şekil', 'sebep', 'konu', 'maksat', 'kvkk',
+    'disiplin', 'mevzuat', 'güvenlik', 'vatandaş', 'etik', 'gizlilik', 'sorumluluk', 'denetim', 'koordinasyon', 'acil', 'emniyet',
   ];
   const hits = keyTerms.filter((t) => lower.includes(t)).length;
+  const isWeakOrOffTopic = wordCount < 6 || (questionOverlap === 0 && hits === 0);
 
-  const yapiVeNetlik = Math.min(96, Math.max(40, 48 + Math.min(wordCount, 45)));
-  const mevzuatDogrulugu = Math.min(96, Math.max(38, 45 + hits * 11));
-  const kurumsalYaklasim = Math.min(95, Math.max(45, 55 + (wordCount > 18 ? 18 : 5) + hits * 5));
+  const yapiVeNetlik = isWeakOrOffTopic
+    ? Math.min(35, 15 + wordCount * 3)
+    : Math.min(92, Math.max(42, 40 + Math.min(wordCount, 42)));
+  const mevzuatDogrulugu = isWeakOrOffTopic
+    ? Math.min(25, 10 + hits * 8)
+    : Math.min(92, Math.max(35, 36 + hits * 10 + questionOverlap * 6));
+  const kurumsalYaklasim = isWeakOrOffTopic
+    ? Math.min(35, 18 + wordCount * 2)
+    : Math.min(90, Math.max(42, 46 + (wordCount > 15 ? 16 : 6) + hits * 4 + questionOverlap * 4));
   const overallScore = Math.round(
     mevzuatDogrulugu * 0.45 + yapiVeNetlik * 0.3 + kurumsalYaklasim * 0.25
   );
@@ -402,26 +453,29 @@ JSON döndür: {"overallScore":0-100,"mevzuatDogrulugu":0-100,"yapiVeNetlik":0-1
   const strengths: string[] = [];
   const improvements: string[] = [];
 
-  if (wordCount >= 20) {
-    strengths.push('Cevabın yeterli detay uzunluğuna sahip ve açıklayıcı bir akış izliyor.');
+  if (isWeakOrOffTopic) {
+    strengths.push('Soruyu cevaplamaya başlamışsın, ancak içeriği doğrudan soruya bağlaman gerekiyor.');
+    improvements.push('Cevabın sorudaki konuya ve mevzuat kavramlarına doğrudan değinmiyor; önce sorulan kavramı 1 cümleyle tanımla.');
+    improvements.push(`${institution} (${role}) görev alanından en az 2 somut uygulama örneği ekle.`);
   } else {
-    improvements.push('Cevabın biraz kısa kaldı; komisyon önünde tanım + 2 somut madde + kurumsal sonuç yapısını kullan.');
+    if (wordCount >= 18) {
+      strengths.push('Cevabın yeterli uzunlukta ve düzenli bir anlatım akışına sahip.');
+    } else {
+      improvements.push('Cevabın biraz kısa kaldı; tanım + 2 somut mevzuat/görev noktası + kısa kapanış yap.');
+    }
+    if (questionOverlap >= 1 || hits >= 2) {
+      strengths.push('Sorudaki temel kavramlara ve kamu mevzuatı terminolojisine yerinde değinmişsin.');
+    } else {
+      improvements.push('İlgili kanun/yönetmelik ilkesine ve kurumsal sorumluluğa doğrudan atıf ekle.');
+    }
+    improvements.push('Cevabını "Sayın Komisyon, özetle..." diyerek net bir kapanış cümlesiyle bitir.');
   }
-
-  if (hits >= 2) {
-    strengths.push('Kamu mevzuatı ve kurumsal terminolojiyi doğru anahtar kavramlarla desteklemişsin.');
-  } else {
-    improvements.push('657 sayılı DMK, kamu yararı, tarafsızlık veya ilgili mevzuat maddesine doğrudan atıf yapman puanını ciddi artırır.');
-  }
-
-  strengths.push(`${institution} kurumsal çerçevesine uygun ciddi bir üslup yakalamışsın.`);
-  improvements.push('Cevabın sonunda "Sayın Komisyon, özetle..." diyerek 1 cümlelik net kapanış yap.');
 
   const modelAnswer =
-    `Sayın Komisyon; bu konuyu mevzuat ve ${institution} hizmet ilkeleri çerçevesinde 3 başlıkta özetleyebilirim: ` +
-    `İlk olarak 657 sayılı Devlet Memurları Kanunu ve kamu hizmeti ilkeleri gereği tarafsızlık, şeffaflık ve hukuka bağlılık esastır. ` +
-    `İkinci olarak, ${role} görevinde vatandaş odaklı hızlı çözüm ve dijital veri doğruluğu kritik öneme sahiptir. ` +
-    `Son olarak, kurum içi koordinasyon ve mevzuata tam uyumla kamu yararını en üst düzeyde gözetmeyi hedeflerim.`;
+    `Sayın Komisyon; "${question.slice(0, 95)}${question.length > 95 ? '...' : ''}" sorusunu ${institution} (${role}) görev çerçevesinde üç başlıkta yanıtlamak isterim: ` +
+    `İlk olarak ilgili mevzuatın emrettiği hukuka bağlılık, tarafsızlık ve gizlilik esasları temel dayanağımdır. ` +
+    `İkinci olarak sahada veya birimde karşılaşılan durumlarda hızlı koordinasyon, kayıt doğruluğu ve vatandaş/kurum güvenliğini önceliklendiririm. ` +
+    `Son olarak kamu yararını gözeterek kurumsal disipline tam uyum içinde görevimi eksiksiz yerine getiririm.`;
 
   return {
     provider: 'baykus-ai-local',
@@ -454,13 +508,17 @@ export async function parseRawAnnouncementText(
   else if (lower.includes('işkur') || lower.includes('sürekli işçi')) statusType = 'Kamu İşçisi (İŞKUR)';
   else if (lower.includes('uzman yardımcısı') || lower.includes('p48')) statusType = 'KPSS A Grubu';
 
-  // Puan türü & taban puan tespiti
+  // Puan türü & taban puan tespiti (Lise -> P94, Önlisans -> P93, Lisans -> P3!)
   const scoreTypeMatch = text.match(/\b(P3|P93|P94|P48|P1|EKPSS)\b/i);
   const scoreType = scoreTypeMatch
     ? scoreTypeMatch[1].toUpperCase()
-    : lower.includes('kpss şartı aranmaz') || lower.includes('kpss\'siz')
+    : lower.includes('kpss şartı aranmaz') || lower.includes("kpss'siz")
       ? 'KPSS_SIZ'
-      : 'P3';
+      : /ortaöğretim|lise\s+mezun/.test(lower) && !/lisans\s+mezun/.test(lower)
+        ? 'P94'
+        : /ön\s*lisans/.test(lower) && !/(?<!ön\s*)lisans\s+mezun/.test(lower)
+          ? 'P93'
+          : 'P3';
 
   const minScoreMatch = text.match(/(?:en az|taban puan[ı]?|asgari)\s*[:\-]?\s*(\d{2}(?:[.,]\d{1,2})?)/i);
   const minScore = minScoreMatch ? parseFloat(minScoreMatch[1].replace(',', '.')) : scoreType === 'KPSS_SIZ' ? 0 : 70;
@@ -559,18 +617,18 @@ export async function generateAiDraftPreferences(
   const basePlan = buildLocalDraftPreferencePlan(profile, announcements, evaluations, options);
   if (basePlan.slots.length === 0) return basePlan;
 
-  const prompt = `Sen tecrübeli bir KPSS ve ÖSYM tercih rehberisin.
-Aday: ${profile.fullName}, Eğitim: ${profile.educationLevel}, Bölüm: ${profile.departmentCode}, P3: ${profile.scores.P3}, İkamet: ${profile.residenceCity}, 4/B Çalışıyor: ${profile.currentlyWorking4B}.
+  const prompt = `Sen tecrübeli bir KPSS ve kamu başvuru rehberisin.
+Aday: ${profile.fullName.trim() || 'Aday'}, ${getPrimaryScoreLabel(profile)}, Bölüm: ${profile.departmentCode} (${profile.departmentName}), İkamet: ${profile.residenceCity}, 4/B Çalışıyor: ${profile.currentlyWorking4B ? 'Evet' : 'Hayır'}.
 Strateji: ${basePlan.strategyLabel}. Özel istek: ${options.customInstruction || 'Yok'}.
-Hazırlanan Sıra: ${basePlan.slots.map((s) => `#${s.rank} ${s.institutionShort} (${s.recommendedCity}, kapanış:${s.lastCutoff}, ${s.riskLabel})`).join(' | ')}.
-Adaya sohbet eder gibi sade, doğal bir Türkçeyle ("İlk sıraya şunu koyalım, puanın yetmezse alttaki garanti olur" gibi) 2-3 cümle yaz. Yapay zeka kalıbı ve ** işareti kullanma.`;
+Hazırlanan Sıra: ${basePlan.slots.map((s) => `#${s.rank} ${s.institutionShort} (${s.recommendedCity}, ${s.lastCutoff ? `kapanış:${s.lastCutoff}` : s.statusType}, ${s.riskLabel})`).join(' | ')}.
+Adaya sohbet eder gibi sade, doğal bir Türkçeyle 2-3 cümle yaz. Sadece adayın kendi eğitim düzeyinden (${profile.educationLevel}) bahset; yapay zeka kalıbı, Gemini/Google adı ve ** işareti kullanma.`;
 
-  const geminiIntro = await callGeminiIfConfigured(prompt);
-  if (geminiIntro) {
+  const cloudIntro = await callGeminiIfConfigured(prompt);
+  if (cloudIntro) {
     return {
       ...basePlan,
-      provider: 'gemini',
-      advisorIntro: geminiIntro.replace(/\*\*/g, ''),
+      provider: 'baykus-ai-cloud',
+      advisorIntro: cloudIntro.replace(/\*\*/g, ''),
     };
   }
   return basePlan;

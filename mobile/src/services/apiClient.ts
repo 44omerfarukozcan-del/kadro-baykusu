@@ -37,7 +37,7 @@ export interface SyncStatusResponse {
   lastSyncedAt: string;
   announcements?: Announcement[];
   notices?: InstitutionNotice[];
-  aiMode?: 'gemini' | 'baykus-ai-local';
+  aiMode?: 'baykus-ai-cloud' | 'baykus-ai-local';
   crawler?: LiveCrawlerSnapshot;
 }
 
@@ -154,7 +154,7 @@ export async function syncWithBackend(): Promise<SyncStatusResponse> {
     const annJson = (await annRes.json()) as { announcements: Announcement[] };
     const noticeJson = (await noticeRes.json()) as { notices: InstitutionNotice[] };
     const healthJson = healthRes.ok
-      ? ((await healthRes.json()) as { aiMode?: 'gemini' | 'baykus-ai-local' })
+      ? ((await healthRes.json()) as { aiMode?: 'baykus-ai-cloud' | 'baykus-ai-local' })
       : {};
     const crawlerJson = crawlerRes.ok
       ? ((await crawlerRes.json()) as LiveCrawlerSnapshot)

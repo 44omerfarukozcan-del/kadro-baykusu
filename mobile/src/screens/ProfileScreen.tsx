@@ -95,6 +95,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     P48: '',
     EKPSS: '',
   });
+  const [ydsInput, setYdsInput] = useState(profile.ydsScore > 0 ? String(profile.ydsScore) : '');
   const { width: windowWidth } = useWindowDimensions();
   const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
 
@@ -120,6 +121,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       P48: profile.scores.P48 > 0 ? String(profile.scores.P48) : '',
       EKPSS: profile.scores.EKPSS > 0 ? String(profile.scores.EKPSS) : '',
     });
+    setYdsInput(profile.ydsScore > 0 ? String(profile.ydsScore) : '');
   }, [profile.educationLevel, openSection]);
 
   const completionPct = useMemo(() => {
@@ -203,7 +205,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     );
   };
 
-  const genderLabel = profile.gender === 'kadin' ? 'Kadın' : 'Erkek';
+  const genderLabel =
+    profile.gender === 'kadin'
+      ? 'Kadın'
+      : profile.gender === 'erkek'
+        ? 'Erkek'
+        : 'Cinsiyet belirtilmedi';
   const personalSummary = [
     profile.fullName.trim() || null,
     genderLabel,
@@ -276,11 +283,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const specialSummary = [
     profile.currentlyWorking4B ? '4/B çalışan' : '4/B değil',
     profile.placedViaCentralAtama ? 'Merkezi atamalı' : 'Atama hakkı açık',
-    profile.militaryStatus === 'yapildi'
-      ? 'Askerlik yapıldı'
-      : profile.militaryStatus === 'muaf'
-        ? 'Askerlik muaf'
-        : 'Askerlik tecilli',
+    ...(profile.gender === 'kadin' || profile.militaryStatus === 'ilgisiz'
+      ? []
+      : [
+          profile.militaryStatus === 'yapildi'
+            ? 'Askerlik yapıldı'
+            : profile.militaryStatus === 'muaf'
+              ? 'Askerlik muaf'
+              : 'Askerlik tecilli',
+        ]),
   ].join(' · ');
 
   const providerLabel =
@@ -1003,18 +1014,43 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
       {openSection === 'language' && (
         <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
-          <Text style={[styles.label, { color: theme.textMuted }]}>YDS / YÖKDİL Puanın (0 = Yok)</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={[styles.label, { color: theme.textMuted }]}>
+              YDS / YÖKDİL Puanın (Varsayılan: 0)
+            </Text>
+            {profile.ydsScore > 0 && (
+              <Pressable
+                onPress={() => {
+                  setYdsInput('');
+                  onUpdateProfile({ ...profile, ydsScore: 0 });
+                }}
+                style={[styles.chip, { backgroundColor: theme.surfaceAlt, borderColor: theme.border, paddingVertical: 4, paddingHorizontal: 10 }]}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.textMuted }}>
+                  Sıfırla (0)
+                </Text>
+              </Pressable>
+            )}
+          </View>
           <TextInput
-            keyboardType="numeric"
-            value={String(profile.ydsScore)}
-            onChangeText={(v) =>
+            keyboardType="decimal-pad"
+            value={ydsInput}
+            placeholder="0 (Dil puanın yoksa boş bırak)"
+            placeholderTextColor={theme.textMuted}
+            onChangeText={(v) => {
+              const cleaned = v.replace(/[^0-9.,]/g, '');
+              setYdsInput(cleaned);
+              const num = parseFloat(cleaned.replace(',', '.'));
               onUpdateProfile({
                 ...profile,
-                ydsScore: Math.min(100, Math.max(0, Number(v) || 0)),
-              })
-            }
+                ydsScore: Number.isNaN(num) ? 0 : Math.min(100, Math.max(0, num)),
+              });
+            }}
             style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
           />
+          <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
+            YDS / YÖKDİL sonucun varsa buraya yazabilirsin; yoksa 0 olarak kalır ve dil şartı isteyen ilanlar otomatik filtrelenir.
+          </Text>
         </View>
       )}
 

@@ -95,10 +95,14 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   };
 
   const quickQuestions = [
-    'Bu ilana başvurabilir miyim, atanma şansım nedir?',
-    'Transkriptteki bilgisayar dersi 6225 yerine geçer mi?',
-    'Mülakat var mı, kaç katı aday çağrılacak?',
-    '4/B 1 yıl bekleme cezası burada geçerli mi?',
+    'Bu ilana başvurabilir miyim, eksik şartım var mı?',
+    ...(announcement.needs6225 ? ['Transkriptteki bilgisayar dersi 6225 yerine geçer mi?'] : []),
+    announcement.interview
+      ? 'Mülakat süreci ve çağrı sayısı nasıl?'
+      : 'Bu alımda mülakat var mı, sıralama nasıl yapılır?',
+    ...(announcement.statusCode === '4b'
+      ? ['4/B 1 yıl bekleme cezası burada geçerli mi?']
+      : ['Maaş, özlük hakları ve çalışma şartları nasıl?']),
     'Hangi belgeleri e-Devlet üzerinden hazırlamalıyım?',
   ];
 

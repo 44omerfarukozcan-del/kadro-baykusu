@@ -25,6 +25,25 @@ const SCOPE_LABELS: Record<PreferenceScope, string> = {
   ekpss: 'EKPSS Merkezi Tercih',
 };
 
+const ALL_TR_CITIES_LOWER = [
+  'adana', 'adıyaman', 'afyonkarahisar', 'ağrı', 'aksaray', 'amasya', 'ankara', 'antalya', 'ardahan',
+  'artvin', 'aydın', 'balıkesir', 'bartın', 'batman', 'bayburt', 'bilecik', 'bingöl', 'bitlis', 'bolu',
+  'burdur', 'bursa', 'çanakkale', 'çankırı', 'çorum', 'denizli', 'diyarbakır', 'düzce', 'edirne',
+  'elazığ', 'erzincan', 'erzurum', 'eskişehir', 'gaziantep', 'giresun', 'gümüşhane', 'hakkari', 'hatay',
+  'iğdır', 'ığdır', 'isparta', 'ısparta', 'istanbul', 'izmir', 'kahramanmaraş', 'karabük', 'karaman',
+  'kars', 'kastamonu', 'kayseri', 'kırıkkale', 'kırklareli', 'kırşehir', 'kilis', 'kocaeli', 'konya',
+  'kütahya', 'malatya', 'manisa', 'mardin', 'mersin', 'muğla', 'muş', 'nevşehir', 'niğde', 'ordu',
+  'osmaniye', 'rize', 'sakarya', 'samsun', 'siirt', 'sinop', 'sivas', 'şanlıurfa', 'şırnak', 'tekirdağ',
+  'tokat', 'trabzon', 'tunceli', 'uşak', 'van', 'yalova', 'yozgat', 'zonguldak',
+];
+
+function isNationwidePool(pool: string[]): boolean {
+  return pool.some((c) => {
+    const lc = c.toLocaleLowerCase('tr-TR');
+    return lc === 'tüm türkiye' || lc === 'türkiye geneli' || lc === '81 il';
+  });
+}
+
 function pickBestCity(
   announcement: Announcement,
   profile: UserProfile,
@@ -35,18 +54,19 @@ function pickBestCity(
     (c) => !excludedCities.some((ex) => c.toLocaleLowerCase('tr-TR').includes(ex))
   );
   const pool = usable.length > 0 ? usable : announcement.cities;
+  const nationwide = isNationwidePool(pool);
 
   if (forcedCity) {
     const exactForced = pool.find((c) => c.toLocaleLowerCase('tr-TR') === forcedCity);
     if (exactForced) return exactForced;
-    if (pool.includes('Tüm Türkiye')) {
+    if (nationwide) {
       return forcedCity.charAt(0).toLocaleUpperCase('tr-TR') + forcedCity.slice(1);
     }
   }
   if (pool.includes(profile.residenceCity)) return profile.residenceCity;
   const prefHit = pool.find((c) => profile.preferredCities.includes(c));
   if (prefHit) return prefHit;
-  if (pool.includes('Tüm Türkiye')) return profile.residenceCity;
+  if (nationwide) return profile.residenceCity || 'Türkiye Geneli';
   return pool[0] || 'Ankara';
 }
 
@@ -60,6 +80,16 @@ function classifyRiskBand(
   }
   const cutoff = evaluation.chance.lastNormalCutoff;
   if (cutoff === null) {
+    const margin = userScore - (announcement.minScore || 60);
+    if (announcement.quota <= 2 && (announcement.interview || margin < 10)) {
+      return { band: 'dream', label: '🚀 Hayal / Sürpriz' };
+    }
+    if (!announcement.interview && (announcement.quota >= 10 || margin >= 12)) {
+      return { band: 'safety', label: '🛡️ Emniyet Kemeri' };
+    }
+    if (announcement.quota >= 20 && margin >= 8) {
+      return { band: 'safety', label: '🛡️ Emniyet Kemeri' };
+    }
     return { band: 'target', label: '⚖️ Dengeli Hedef' };
   }
   const diff = userScore - cutoff;
@@ -109,36 +139,25 @@ function parseCustomInstruction(raw?: string): {
     lower.includes('azalt');
   if (reduceRisky) noteParts.push('Sürpriz tercihler azaltılıp güvenli kadrolar öne çekildi');
 
-  const knownCities = [
-    'samsun',
-    'ankara',
-    'istanbul',
-    'izmir',
-    'bursa',
-    'antalya',
-    'adana',
-    'konya',
-    'trabzon',
-    'eskişehir',
-    'kayseri',
-    'erzurum',
-  ];
   let forcedCity: string | null = null;
   const excludedCities: string[] = [];
 
-  for (const city of knownCities) {
+  for (const city of ALL_TR_CITIES_LOWER) {
     if (lower.includes(city)) {
       if (
         lower.includes(`${city}'u çıkar`) ||
         lower.includes(`${city}'ı çıkar`) ||
         lower.includes(`${city}'i çıkar`) ||
+        lower.includes(`${city}'ü çıkar`) ||
         lower.includes(`${city} olmasın`) ||
         lower.includes(`${city} hariç`) ||
         lower.includes(`${city} istemiyorum`)
       ) {
-        excludedCities.push(city);
-        noteParts.push(`${city.toLocaleUpperCase('tr-TR')} tercihten çıkarıldı`);
-      } else {
+        if (!excludedCities.includes(city)) {
+          excludedCities.push(city);
+          noteParts.push(`${city.toLocaleUpperCase('tr-TR')} tercihten çıkarıldı`);
+        }
+      } else if (!forcedCity) {
         forcedCity = city;
         noteParts.push(`${city.toLocaleUpperCase('tr-TR')} öncelikli şehir seçildi`);
       }
@@ -261,34 +280,56 @@ export function buildLocalDraftPreferencePlan(
 
   enriched.sort((a, b) => b.sortPriority - a.sortPriority);
 
+  const userGenericCode =
+    profile.educationLevel === 'ortaogretim'
+      ? '2001'
+      : profile.educationLevel === 'onlisans'
+        ? '3001'
+        : '4001';
+
   const slots: DraftPreferenceSlot[] = enriched.slice(0, 12).map((item, idx) => {
     const rank = idx + 1;
     const { ann, ev, userScore, risk, bestCity, cityIsHome, isKit } = item;
     const cutoff = ev.chance.lastNormalCutoff;
+    const scoreMargin = Math.max(0, userScore - (ann.minScore || 0));
     const diffText =
       cutoff !== null
         ? userScore >= cutoff
           ? `puanın geçmiş kapanışın (${cutoff}) +${(userScore - cutoff).toFixed(1)} puan üzerinde`
           : `geçmiş kapanış ${cutoff} (puanından ${(cutoff - userScore).toFixed(1)} puan yukarıda)`
-        : 'KPSS şartsız / noter kurası';
+        : ann.scoreType === 'KPSS_SIZ'
+          ? 'KPSS puan şartı aranmıyor (kura / sınav değerlendirmesi)'
+          : ann.minScore > 0
+            ? `puanın (${userScore.toFixed(1)}) ilan taban şartının (${ann.minScore}) +${scoreMargin.toFixed(1)} puan üzerinde (${
+                ann.interview ? `mülakatlı • ${ann.interviewMultiplier}x çağrı` : 'mülakatsız puan sıralaması'
+              })`
+            : `KPSS ${ann.scoreType} puan sıralamasına göre alım yapılıyor (${ann.interview ? 'mülakatlı' : 'mülakatsız'})`;
 
     let advisorReason = '';
     if (risk.band === 'dream') {
       advisorReason = `${rank}. sıraya ${ann.institutionShort} (${bestCity}) yazalım: ${
         isKit
           ? `${ann.salaryMaxNet.toLocaleString('tr-TR')} ₺ bandıyla çok yüksek maaşlı 399 KİT kadrosu.`
-          : 'yüksek özlük haklı prestijli kadro.'
-      } ${diffText} olsa bile ÖSYM sıralama kuralında hayal kadroyu üstte tutmak hiç risk yaratmaz; gelmezse otomatik ${rank + 1}. sıraya geçer!`;
+          : ann.isCentralAtama
+            ? 'yüksek özlük haklı prestijli kadro.'
+            : `${ann.quota} kişilik dar kontenjanlı ve rekabeti yüksek bir kadro.`
+      } ${diffText}${
+        ann.isCentralAtama
+          ? ` olsa bile ÖSYM sıralama kuralında hayal kadroyu üstte tutmak hiç risk yaratmaz; gelmezse otomatik ${rank + 1}. sıraya geçer!`
+          : ' — şansını denemeye değer, ancak mutlaka alttaki geniş kontenjanlı yedek seçeneklerle destekle.'
+      }`;
     } else if (risk.band === 'target') {
       const deptSpecial =
-        !ann.acceptedDeptCodes.includes('4001') && ann.acceptedDeptCodes.includes(profile.departmentCode);
+        profile.departmentCode !== userGenericCode &&
+        !ann.acceptedDeptCodes.includes(userGenericCode) &&
+        ann.acceptedDeptCodes.includes(profile.departmentCode);
       advisorReason = `${rank}. sıraya ${ann.institutionShort} (${bestCity}) tam isabet olur: ${
         deptSpecial
-          ? `sadece kendi bölüm kodlarına (${profile.departmentCode}) açık olduğu için 4001'e göre rekabet çok daha makul ve `
+          ? `sadece kendi bölüm koduna (${profile.departmentCode}) açık olduğu için ${userGenericCode} genel alımlarına göre rekabet çok daha makul ve `
           : ''
       }${diffText}.${cityIsHome ? ` Üstelik kendi şehrin ${bestCity} avantajı var!` : ''}`;
     } else {
-      advisorReason = `${rank}. sıraya ${ann.institutionShort} (${bestCity}) koyarak güçlü bir emniyet kemeri oluşturalım: ${diffText} ve ${ann.quota} kişilik kadroyla atanma ihtimalin oldukça yüksek${
+      advisorReason = `${rank}. sıraya ${ann.institutionShort} (${bestCity}) koyarak güçlü bir emniyet kemeri oluşturalım: ${diffText} ve ${ann.quota} kişilik kadroyla şansın oldukça dengeli${
         cityIsHome ? ` (kendi şehrin ${bestCity})` : ''
       }.`;
     }
@@ -328,16 +369,27 @@ export function buildLocalDraftPreferencePlan(
         : `P94 ${profile.scores.P94.toFixed(2)}`;
 
   const candidateName = profile.fullName.trim();
+  const hasCentralInSlots = enriched.slice(0, 12).some((e) => e.ann.isCentralAtama);
   const advisorIntro =
     slots.length === 0
-      ? `Seçili kapsamda (${SCOPE_LABELS[scope]}) profilinle %100 uyumlu kadro bulunamadı. Kapsamı "Tüm Uygun Alımlar" yapabilir veya Profilim sekmesinden bilgini kontrol edebilirsin.`
-      : `${candidateName ? `${candidateName}, ` : ''}${primaryScore} puanın, ${profile.departmentCode} bölüm kodun ve ${profile.residenceCity} şehir önceliğine göre ${slots.length} sıralık taslak tercih listeni hazırladım (${dreamCount} Hayal, ${targetCount} Hedef, ${safetyCount} Emniyet Kemeri). ÖSYM mantığı gereği en yüksek değerli kadroları üste, garanti kadroları en alta yerleştirdim.`;
+      ? `Seçili kapsamda (${SCOPE_LABELS[scope]}) profilinle tam uyumlu açık kadro bulunamadı. Kapsamı "Tüm Uygun Alımlar" yapabilir veya Profilim sekmesinden bilgini kontrol edebilirsin.`
+      : `${candidateName ? `${candidateName}, ` : ''}${primaryScore} puanın, ${profile.departmentCode} bölüm kodun ve ${profile.residenceCity} şehir önceliğine göre ${slots.length} sıralık taslak başvuru planını hazırladım (${dreamCount} Hayal, ${targetCount} Hedef, ${safetyCount} Emniyet Kemeri). ${
+          hasCentralInSlots
+            ? 'ÖSYM mantığı gereği en yüksek değerli kadroları üste, güvenli kadroları en alta yerleştirdim.'
+            : 'Yüksek öncelikli kadroları üste, geniş kontenjanlı ve mülakatsız güvenli seçenekleri dengelemek için alta sıraladım.'
+        }`;
 
-  const keyRules = [
-    'ÖSYM 1. sıradan başlar: Gelme ihtimali düşük ama maaşı yüksek 399 KİT kadrosunu üste yazmak puanını yakmaz; gelmezse sırayla alttakini dener.',
-    'Ölü tercih tuzağına düşme: Kapanış puanı düşük bir kadroyu, daha çok istediğin yüksek puanlı kadronun ÜSTÜNE asla yazma!',
-    'Açıkta kalmamak için listenin son 2–3 sırasında puanının geçmiş kapanışın üzerinde olduğu geniş kontenjanlı emniyet kemeri kadroları bulundur.',
-  ];
+  const keyRules = hasCentralInSlots
+    ? [
+        'ÖSYM 1. sıradan başlar: Gelme ihtimali düşük ama maaşı yüksek 399 KİT kadrosunu üste yazmak puanını yakmaz; gelmezse sırayla alttakini dener.',
+        'Ölü tercih tuzağına düşme: Kapanış puanı düşük bir kadroyu, daha çok istediğin yüksek puanlı kadronun ÜSTÜNE asla yazma!',
+        'Açıkta kalmamak için listenin son 2–3 sırasında puanının geçmiş kapanışın üzerinde olduğu geniş kontenjanlı emniyet kemeri kadroları bulundur.',
+      ]
+    : [
+        'Açıktan 4/B alımlarda aynı anda birden fazla kurumun ilanına başvurabilirsin; ancak birine yerleşip sözleşme imzaladıktan sonra istifa edersen 1 yıl yeni 4/B alımlarına başvuramazsın.',
+        'Mülakatsız ve kontenjanı geniş ilanlarda sadece KPSS puan sıralaması geçerlidir; yedek listeleri de sıkça çağrıldığı için kurum duyurularını takip et.',
+        'Son başvuru günü Kariyer Kapısı ve kurum portalları yoğunluktan yavaşlayabildiği için başvurularını son 24 saate bırakma.',
+      ];
 
   if (profile.currentlyWorking4B) {
     keyRules.unshift(
@@ -435,20 +487,24 @@ export function auditUserPreferenceList(
 
   const hasSafety = items.some((a) => {
     const ev = evaluations[a.id];
+    if (ev?.tier !== 'perfect') return false;
     const userScore = getUserScoreForAnnouncement(profile, a);
-    return (
-      ev?.tier === 'perfect' &&
-      ev.chance.lastNormalCutoff !== null &&
-      userScore - ev.chance.lastNormalCutoff >= 0.8
-    );
+    if (ev.chance.lastNormalCutoff !== null) {
+      return userScore - ev.chance.lastNormalCutoff >= 0.8;
+    }
+    if (a.scoreType !== 'KPSS_SIZ' && a.minScore > 0) {
+      const margin = userScore - a.minScore;
+      return (!a.interview && (a.quota >= 10 || margin >= 12)) || (a.quota >= 20 && margin >= 8);
+    }
+    return false;
   });
   if (!hasSafety) {
     score -= 15;
     issues.push({
       severity: 'warning',
       title: 'Emniyet Kemeri (Güvenli Tercih) Eksik!',
-      detail: 'Listende puanının geçmiş kapanışın üzerinde olduğu yüksek olasılıklı bir kadro görünmüyor. Açıkta kalma riski yüksek.',
-      suggestedAction: 'Listenin en altına KGM veya Tapu ve Kadastro (4/A) gibi geniş kontenjanlı güvenli kadrolar ekle.',
+      detail: 'Listende puanının rahatça üzerinde kaldığı, geniş kontenjanlı veya mülakatsız bir güvenli kadro görünmüyor. Açıkta kalma riski yüksek.',
+      suggestedAction: 'Listenin son sıralarına mülakatsız veya yüksek kontenjanlı, puan marjının yüksek olduğu en az 1-2 güvenli kadro ekle.',
     });
   }
 

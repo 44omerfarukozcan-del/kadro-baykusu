@@ -241,7 +241,7 @@ export interface DraftPreferenceSlot {
 }
 
 export interface DraftPreferencePlan {
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   strategyLabel: string;
   scopeLabel: string;
   advisorIntro: string;
@@ -277,14 +277,14 @@ export interface MissingSkillInsight {
 }
 
 export interface AiAnswerResponse {
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   answer: string;
   citations: string[];
   suggestedFollowUps: string[];
 }
 
 export interface CareerCoachReport {
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   headline: string;
   topPicks: Array<{
     id: string;
@@ -298,7 +298,7 @@ export interface CareerCoachReport {
 }
 
 export interface InterviewEvalResponse {
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   overallScore: number;
   breakdown: {
     mevzuatDogrulugu: number;
@@ -333,7 +333,7 @@ export interface AuthSession {
 }
 
 export interface ParsedAnnouncementDraft {
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   institution: string;
   title: string;
   statusType: string;

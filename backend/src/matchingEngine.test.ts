@@ -732,4 +732,40 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.equal(evaluateAnnouncementMatch(kadikoyMtalJob, anadoluLisesi).tier, 'ineligible');
     assert.equal(evaluateAnnouncementMatch(kadikoyMtalJob, elektrikLisesi).tier, 'perfect');
   });
+
+  it('Tercih Taslağı geçmiş kapanışı olmayan KPSS ilanlarına "noter kurası" demez ve Mülakat Prova alakasız cevaba dürüst düşük puan verir', async () => {
+    const liveKpss4B = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'live-4b-kpss-test',
+      isCentralAtama: false,
+      statusCode: '4b' as const,
+      statusType: '4/B Sözleşmeli',
+      scoreType: 'P3' as const,
+      minScore: 65,
+      quota: 25,
+      interview: false,
+      historicalCutoffs: [],
+      cities: ['Türkiye Geneli'],
+    };
+    const ev = evaluateAnnouncementMatch(liveKpss4B, baseProfile);
+    const plan = await generateAiDraftPreferences(baseProfile, [liveKpss4B], { [liveKpss4B.id]: ev }, {
+      strategy: 'balanced',
+      scope: 'all_eligible',
+    });
+    assert.equal(plan.slots.length, 1);
+    assert.ok(!plan.slots[0].advisorReason.includes('noter kurası'));
+    assert.ok(plan.slots[0].advisorReason.includes('taban şartının'));
+    assert.equal(plan.slots[0].recommendedCity, 'Samsun');
+    assert.equal(plan.slots[0].riskBand, 'safety');
+    assert.ok(plan.provider === 'baykus-ai-cloud' || plan.provider === 'baykus-ai-local');
+
+    const badEval = await evaluateInterviewAnswer(
+      'Adalet Bakanlığı',
+      'Zabıt Kâtibi',
+      'Mahkeme kaleminde duruşma zaptı tutarken gizlilik neden önemlidir?',
+      'asdfghjkl bilmiyorum nabersiniz test'
+    );
+    assert.ok(badEval.overallScore <= 35, `Expected low score for gibberish, got ${badEval.overallScore}`);
+    assert.ok(badEval.provider === 'baykus-ai-cloud' || badEval.provider === 'baykus-ai-local');
+  });
 });

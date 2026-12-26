@@ -23,7 +23,8 @@ const BACKEND_BASE_URL = API_BASE_URL;
 async function postBackend<T>(path: string, payload: unknown): Promise<T | null> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    // Canlı Baykuş AI yanıtlarının erken kesilmemesi için 14 sn bekleme süresi
+    const timer = setTimeout(() => controller.abort(), 14000);
     const res = await fetch(`${BACKEND_BASE_URL}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -125,16 +126,19 @@ export async function askKadroAiAboutJob(
     citations.push('Resmi İlan Metni');
   }
 
+  const dynamicFollowUps = [
+    'Bu ilana başvurabilir miyim, eksik şartım var mı?',
+    'Hangi belgeleri e-Devlet üzerinden hazırlamalıyım?',
+    ...(announcement.needs6225 ? ['Transkriptteki bilgisayar dersi 6225 yerine geçer mi?'] : []),
+    ...(announcement.statusCode === '4b' ? ['4/B 1 yıl bekleme cezası burada geçerli mi?'] : []),
+    ...(announcement.interview ? ['Mülakat süreci ve çağrı sayısı nasıl?'] : []),
+  ].slice(0, 4);
+
   return {
     provider: 'baykus-ai-local',
     answer: parts.join('\n\n'),
     citations: Array.from(new Set(citations)),
-    suggestedFollowUps: [
-      'Bu ilana başvurabilir miyim, şansım nedir?',
-      'Transkript bilgisayar dersi 6225 yerine geçer mi?',
-      'Hangi belgeleri e-Devlet üzerinden hazırlamalıyım?',
-      '4/B 1 yıl bekleme cezası burada geçerli mi?',
-    ],
+    suggestedFollowUps: dynamicFollowUps,
   };
 }
 
@@ -179,11 +183,12 @@ export async function getKadroAiCareerCoach(
       '🛡️ 4/B Stratejin: Şu an 4/B çalıştığın için önceliğini 4/A Kadrolu ve 399 KHK KİT alımlarına ver; 1 yıl bekleme cezasına hiç takılmazsın.'
     );
   }
-  if (!profile.hasCert6225 && profile.hasTranscriptComputerCourse) {
+  const has6225InRadar = radar.some((r) => r.reason.includes('6225'));
+  if (!profile.hasCert6225 && profile.hasTranscriptComputerCourse && perfect.some((a) => a.needs6225)) {
     strategicAdvice.push(
       '📄 6225 Eşdeğerlik Avantajı: Transkriptindeki bilgisayar dersi seni 6225 isteyen kadrolara taşıyor. Barkodlu e-Devlet transkriptini PDF olarak hazır tut.'
     );
-  } else if (!profile.hasCert6225 && !profile.hasTranscriptComputerCourse) {
+  } else if (!profile.hasCert6225 && !profile.hasTranscriptComputerCourse && has6225InRadar) {
     strategicAdvice.push(
       '🚀 Hızlı Kaldıraç: 6225 sertifikan veya transkript bilgisayar dersin eksik görünüyor. Önce transkriptini kontrol et, yoksa Halk Eğitimden ücretsiz 6225 al!'
     );
@@ -222,43 +227,66 @@ export async function evaluateKadroAiInterview(
   if (remote) return remote;
 
   const trimmed = answer.trim();
-  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
   const lower = trimmed.toLocaleLowerCase('tr-TR');
+  const qWords = question
+    .toLocaleLowerCase('tr-TR')
+    .replace(/[^a-zçğıöşü0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4);
+  const questionOverlap = qWords.filter((w) => lower.includes(w.slice(0, 5))).length;
+
   const keyTerms = [
-    '657',
-    'kanun',
-    'anayasa',
-    'kamu',
-    'tarafsız',
-    'yetki',
-    'şekil',
-    'sebep',
-    'konu',
-    'maksat',
-    '4/a',
-    '4/b',
-    'sözleşmeli',
-    'kadrolu',
-    'hizmet',
-    'disiplin',
-    'mevzuat',
-    'veri',
-    'güvenlik',
-    'vatandaş',
-    'etik',
+    '657', 'kanun', 'anayasa', 'kamu', 'tarafsız', 'yetki', 'şekil', 'sebep', 'konu', 'maksat',
+    '4/a', '4/b', 'sözleşmeli', 'kadrolu', 'hizmet', 'disiplin', 'mevzuat', 'veri', 'güvenlik',
+    'vatandaş', 'etik', 'gizlilik', 'tutanak', 'belediye', 'meclis', 'ihale', 'bütçe', 'denetim',
+    'bakanlık', 'müdür', 'kurum', 'sorumluluk', 'koordinasyon', 'süreç', 'rapor', 'kayıt', 'hukuk',
   ];
   const hits = keyTerms.filter((t) => lower.includes(t)).length;
+  const meaningfulWords = words.filter((w) => /[a-zçğıöşü]{3,}/i.test(w)).length;
+  const hasGibberish =
+    wordCount > 0 &&
+    (meaningfulWords / wordCount < 0.5 ||
+      /(.)\1{4,}/.test(lower) ||
+      /^(asdf|qwer|zxcv|test|deneme|merhaba|selam|bilmiyorum|yok|boş|naber)/i.test(lower));
 
-  const yapiVeNetlik = Math.min(96, Math.max(40, 48 + Math.min(wordCount, 45)));
-  const mevzuatDogrulugu = Math.min(96, Math.max(38, 45 + hits * 11));
-  const kurumsalYaklasim = Math.min(95, Math.max(45, 55 + (wordCount > 18 ? 18 : 5) + hits * 5));
+  const isOffTopicOrTooShort = hasGibberish || wordCount < 6 || (hits === 0 && questionOverlap === 0 && wordCount < 16);
+
+  if (isOffTopicOrTooShort) {
+    const overallScore = hasGibberish ? 10 : Math.min(32, Math.max(12, wordCount * 3 + hits * 8));
+    return {
+      provider: 'baykus-ai-local',
+      overallScore,
+      breakdown: {
+        mevzuatDogrulugu: Math.max(5, overallScore - 5),
+        yapiVeNetlik: Math.max(10, overallScore + 3),
+        kurumsalYaklasim: Math.max(10, overallScore),
+      },
+      strengths: [],
+      improvements: [
+        'Cevabın sorunun içeriğine doğrudan değinmiyor veya çok kısa kalmış. Komisyonda bu düzeyde bir yanıt elenme riski taşır.',
+        'Sorudaki kavramı önce 1 cümleyle tanımla, ardından 2 somut kurumsal örnek ve mevzuat/ilke dayanağı ekle.',
+        `Cevabını doğrudan "${institution} — ${role}" göreviyle ilişkilendirerek resmi bir kapanış cümlesi kur.`,
+      ],
+      modelAnswer:
+        `Sayın Komisyon; "${question}" sorusunu ${institution} (${role}) çerçevesinde 3 temel noktada yanıtlayabilirim: ` +
+        `İlk olarak ilgili mevzuat ve 657 sayılı DMK ilkeleri doğrultusunda tarafsızlık, şeffaflık ve hukuka bağlılık esas alınmalıdır. ` +
+        `İkinci olarak görev sürecinde kayıt doğruluğu, gizlilik ve vatandaş odaklı hızlı çözüm üretmek kritik önem taşır. ` +
+        `Son olarak kurum içi koordinasyon ve hesap verebilirlikle kamu yararını en üst düzeyde korumayı hedeflerim.`,
+    };
+  }
+
+  const yapiVeNetlik = Math.min(92, Math.max(38, 42 + Math.min(wordCount, 40) + questionOverlap * 4));
+  const mevzuatDogrulugu = Math.min(94, Math.max(35, 38 + hits * 11 + questionOverlap * 5));
+  const kurumsalYaklasim = Math.min(92, Math.max(40, 46 + (wordCount >= 18 ? 16 : 6) + hits * 6));
   const overallScore = Math.round(
     mevzuatDogrulugu * 0.45 + yapiVeNetlik * 0.3 + kurumsalYaklasim * 0.25
   );
 
   const strengths: string[] = [];
   const improvements: string[] = [];
-  if (wordCount >= 20) {
+  if (wordCount >= 18) {
     strengths.push('Cevabın yeterli detay uzunluğuna sahip ve açıklayıcı ilerliyor.');
   } else {
     improvements.push('Cevabın biraz kısa kaldı; Tanım + 2 Somut Madde + Kurumsal Kapanış formülünü kullan.');
@@ -268,7 +296,11 @@ export async function evaluateKadroAiInterview(
   } else {
     improvements.push('657 sayılı DMK, kamu yararı, tarafsızlık veya ilgili kanun maddesine doğrudan atıf ekle.');
   }
-  strengths.push(`${institution} kurumsal çerçevesine uygun resmi bir dil kurdun.`);
+  if (questionOverlap >= 1) {
+    strengths.push('Sorunun temel odağına doğrudan temas eden ifadeler kullandın.');
+  } else {
+    improvements.push('Cevabının ilk cümlesinde soruda geçen temel kavrama doğrudan yanıt ver.');
+  }
   improvements.push('Sonda "Sayın Komisyon, özetle..." diyerek net 1 cümlelik sonuç cümlesi ekle.');
 
   return {
@@ -313,7 +345,11 @@ export async function parseRawAnnouncementWithAi(
     ? scoreTypeMatch[1].toUpperCase()
     : lower.includes('kpss şartı aranmaz') || lower.includes("kpss'siz")
       ? 'KPSS_SIZ'
-      : 'P3';
+      : lower.includes('ortaöğretim') || lower.includes('lise')
+        ? 'P94'
+        : lower.includes('önlisans') || lower.includes('ön lisans')
+          ? 'P93'
+          : 'P3';
 
   const minScoreMatch = text.match(/(?:en az|taban puan[ı]?|asgari)\s*[:\-]?\s*(\d{2}(?:[.,]\d{1,2})?)/i);
   const minScore = minScoreMatch

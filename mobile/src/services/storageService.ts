@@ -20,6 +20,7 @@ const KEYS = {
   AUTH_SESSION: '@kadrobaykusu/auth_session_v1',
   GUEST_ACK: '@kadrobaykusu/guest_ack_v1',
   SUBSCRIPTION: '@kadrobaykusu/subscription_v1',
+  YDS_DEFAULT_ZERO_MIGRATED: '@kadrobaykusu/yds_zero_v1',
 };
 
 export interface PersistedAppData {
@@ -33,6 +34,7 @@ export interface PersistedAppData {
   authSession?: AuthSession;
   guestAcknowledged?: boolean;
   subscription?: SubscriptionState;
+  ydsZeroMigrated?: boolean;
 }
 
 export async function loadPersistedData(): Promise<PersistedAppData> {
@@ -59,6 +61,7 @@ export async function loadPersistedData(): Promise<PersistedAppData> {
       authSession: parse<AuthSession>(KEYS.AUTH_SESSION),
       guestAcknowledged: parse<boolean>(KEYS.GUEST_ACK),
       subscription: parse<SubscriptionState>(KEYS.SUBSCRIPTION),
+      ydsZeroMigrated: parse<boolean>(KEYS.YDS_DEFAULT_ZERO_MIGRATED),
     };
   } catch {
     return {};
@@ -68,6 +71,12 @@ export async function loadPersistedData(): Promise<PersistedAppData> {
 export async function saveProfile(profile: UserProfile): Promise<void> {
   try {
     await AsyncStorage.setItem(KEYS.PROFILE, JSON.stringify(profile));
+  } catch {}
+}
+
+export async function markYdsZeroMigrated(): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.YDS_DEFAULT_ZERO_MIGRATED, JSON.stringify(true));
   } catch {}
 }
 

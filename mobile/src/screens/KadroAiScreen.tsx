@@ -42,7 +42,7 @@ interface KadroAiScreenProps {
   theme: ThemePalette;
   initialMode?: AiSubTab;
   initialAnnouncementId?: string | null;
-  aiModeLabel: 'gemini' | 'baykus-ai-local';
+  aiModeLabel: 'baykus-ai-cloud' | 'baykus-ai-local';
   onOpenAnnouncement: (id: string) => void;
   onApplyDraftToPreferences: (items: PreferenceItem[]) => void;
 }
@@ -280,8 +280,8 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
               Baykuş AI — Tercih ve İlan Yardımcın
             </Text>
             <Text style={styles.headerSub}>
-              {aiModeLabel === 'gemini'
-                ? 'Baykuş AI aktif • İlan ve tercih desteği'
+              {aiModeLabel === 'baykus-ai-cloud'
+                ? 'Baykuş AI canlı aktif • İlan ve tercih desteği'
                 : 'Baykuş AI hazır • İlan maddelerine göre yanıtlar'}
             </Text>
           </View>
@@ -582,32 +582,50 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
           {/* Değerlendirme Sonucu */}
           {evalResult && (
             <View style={{ gap: 10, marginTop: 4 }}>
-              <View style={[styles.scoreBanner, { backgroundColor: theme.successSoft, borderColor: theme.success }]}>
-                <Text style={{ fontSize: 28, fontWeight: '900', color: theme.success }}>
-                  {evalResult.overallScore}
-                </Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.text }}>
-                    Komisyon Değerlendirme Puanın (100 üzerinden)
-                  </Text>
-                  <Text style={{ fontSize: 12, color: theme.textMuted, marginTop: 2 }}>
-                    Mevzuat: {evalResult.breakdown.mevzuatDogrulugu} • Netlik:{' '}
-                    {evalResult.breakdown.yapiVeNetlik} • Üslup:{' '}
-                    {evalResult.breakdown.kurumsalYaklasim}
-                  </Text>
-                </View>
-              </View>
+              {(() => {
+                const scoreColor =
+                  evalResult.overallScore >= 75
+                    ? theme.success
+                    : evalResult.overallScore >= 45
+                      ? theme.warning
+                      : theme.danger;
+                const scoreBg =
+                  evalResult.overallScore >= 75
+                    ? theme.successSoft
+                    : evalResult.overallScore >= 45
+                      ? theme.warningSoft
+                      : theme.dangerSoft;
+                return (
+                  <View style={[styles.scoreBanner, { backgroundColor: scoreBg, borderColor: scoreColor }]}>
+                    <Text style={{ fontSize: 28, fontWeight: '900', color: scoreColor }}>
+                      {evalResult.overallScore}
+                    </Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.text }}>
+                        Komisyon Değerlendirme Puanın (100 üzerinden)
+                      </Text>
+                      <Text style={{ fontSize: 12, color: theme.textMuted, marginTop: 2 }}>
+                        Mevzuat: {evalResult.breakdown.mevzuatDogrulugu} • Netlik:{' '}
+                        {evalResult.breakdown.yapiVeNetlik} • Üslup:{' '}
+                        {evalResult.breakdown.kurumsalYaklasim}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })()}
 
-              <View style={[styles.adviceRow, { backgroundColor: theme.surfaceAlt }]}>
-                <Text style={{ fontWeight: '800', color: theme.success, fontSize: 12.5 }}>
-                  ✓ Güçlü Yönlerin
-                </Text>
-                {evalResult.strengths.map((s, i) => (
-                  <Text key={i} style={[styles.bodyText, { color: theme.text }]}>
-                    • {s}
+              {evalResult.strengths.length > 0 && (
+                <View style={[styles.adviceRow, { backgroundColor: theme.surfaceAlt }]}>
+                  <Text style={{ fontWeight: '800', color: theme.success, fontSize: 12.5 }}>
+                    ✓ Güçlü Yönlerin
                   </Text>
-                ))}
-              </View>
+                  {evalResult.strengths.map((s, i) => (
+                    <Text key={i} style={[styles.bodyText, { color: theme.text }]}>
+                      • {s}
+                    </Text>
+                  ))}
+                </View>
+              )}
 
               <View style={[styles.adviceRow, { backgroundColor: theme.warningSoft }]}>
                 <Text style={{ fontWeight: '800', color: theme.warning, fontSize: 12.5 }}>

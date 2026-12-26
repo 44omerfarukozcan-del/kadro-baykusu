@@ -36,6 +36,7 @@ import { evaluateAnnouncementMatch } from './src/engine/matchingEngine';
 import {
   loadPersistedData,
   loadProfileForEmail,
+  markYdsZeroMigrated,
   saveAuthSession,
   saveGuestAcknowledged,
   saveNotifications,
@@ -265,7 +266,7 @@ function KadroBaykusuApp() {
   );
 
   const [backendConnected, setBackendConnected] = useState(false);
-  const [aiModeLabel, setAiModeLabel] = useState<'gemini' | 'baykus-ai-local'>('baykus-ai-local');
+  const [aiModeLabel, setAiModeLabel] = useState<'baykus-ai-cloud' | 'baykus-ai-local'>('baykus-ai-local');
   const [lastSyncedAt, setLastSyncedAt] = useState('Yükleniyor…');
   const [crawlerSnapshot, setCrawlerSnapshot] = useState<LiveCrawlerSnapshot | null>(null);
   const [radarModalVisible, setRadarModalVisible] = useState(false);
@@ -308,12 +309,24 @@ function KadroBaykusuApp() {
   useEffect(() => {
     (async () => {
       const saved = await loadPersistedData();
+      const applyLegacyYdsCleanup = (p: UserProfile): UserProfile => {
+        if (!saved.ydsZeroMigrated && p.ydsScore === 65) {
+          return { ...p, ydsScore: 0 };
+        }
+        return p;
+      };
+      if (!saved.ydsZeroMigrated) {
+        markYdsZeroMigrated();
+      }
       const loadedProfile = saved.profile
-        ? sanitizeStoredProfile(saved.profile)
+        ? applyLegacyYdsCleanup(sanitizeStoredProfile(saved.profile))
         : { ...DEFAULT_USER_PROFILE, onboardingCompleted: true };
       if (saved.profile) {
         setProfile(loadedProfile);
-        if (loadedProfile.fullName !== saved.profile.fullName) {
+        if (
+          loadedProfile.fullName !== saved.profile.fullName ||
+          loadedProfile.ydsScore !== saved.profile.ydsScore
+        ) {
           saveProfile(loadedProfile);
         }
       }
@@ -433,14 +446,17 @@ function KadroBaykusuApp() {
           setAuthSession(refreshed);
           saveAuthSession(refreshed);
           const emailBackup = await loadProfileForEmail(liveUser.email);
-          const syncedProfile = mergeProfileWithAuthUser(loadedProfile, liveUser, emailBackup);
+          const syncedProfile = applyLegacyYdsCleanup(
+            mergeProfileWithAuthUser(loadedProfile, liveUser, emailBackup)
+          );
           setProfile(syncedProfile);
           saveProfile(syncedProfile);
           saveProfileForEmail(liveUser.email, syncedProfile);
           if (
             !liveUser.profile ||
             !isRealUserName(liveUser.profile.fullName) ||
-            syncedProfile.fullName !== liveUser.profile.fullName
+            syncedProfile.fullName !== liveUser.profile.fullName ||
+            syncedProfile.ydsScore !== liveUser.profile.ydsScore
           ) {
             syncProfileToAccount(refreshed, syncedProfile);
           }

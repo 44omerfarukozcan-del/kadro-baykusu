@@ -243,7 +243,7 @@ export interface DraftPreferenceSlot {
 }
 
 export interface DraftPreferencePlan {
-  provider: 'gemini' | 'baykus-ai-local';
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
   strategyLabel: string;
   scopeLabel: string;
   advisorIntro: string;

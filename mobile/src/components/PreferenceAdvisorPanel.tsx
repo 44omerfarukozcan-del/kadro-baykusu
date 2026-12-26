@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -33,15 +33,6 @@ interface PreferenceAdvisorPanelProps {
   onOpenAnnouncement: (id: string) => void;
 }
 
-const QUICK_DIRECTIVES = [
-  "Samsun'u öne al",
-  'İstanbul olmasın',
-  'Sadece mülakatsız',
-  'Sürprizleri azalt',
-  "TCDD'yi üste al",
-  '4/B olmasın',
-];
-
 export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
   profile,
   announcements,
@@ -50,13 +41,44 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
   onApplyDraftToPreferences,
   onOpenAnnouncement,
 }) => {
-  const [scope, setScope] = useState<PreferenceScope>('central_osym');
+  const hasLiveCentralMatch = useMemo(
+    () =>
+      announcements.some(
+        (a) => a.isCentralAtama && !a.isEkpss && evaluations[a.id]?.tier === 'perfect'
+      ),
+    [announcements, evaluations]
+  );
+  const userPickedScopeRef = useRef(false);
+  const [scope, setScope] = useState<PreferenceScope>(
+    hasLiveCentralMatch ? 'central_osym' : 'all_eligible'
+  );
   const [strategy, setStrategy] = useState<PreferenceStrategy>('balanced');
   const [instruction, setInstruction] = useState('');
   const [loading, setLoading] = useState(false);
   const [plan, setPlan] = useState<DraftPreferencePlan | null>(null);
   const [editableSlots, setEditableSlots] = useState<DraftPreferenceSlot[]>([]);
   const [appliedBanner, setAppliedBanner] = useState(false);
+
+  const quickDirectives = useMemo(() => {
+    const home = (profile.residenceCity || '').trim();
+    const excludeAlt = home.toLocaleLowerCase('tr-TR') === 'istanbul' ? 'Ankara olmasın' : 'İstanbul olmasın';
+    return [
+      ...(home ? [`${home} öne al`] : []),
+      'Sadece mülakatsız',
+      'Sürprizleri azalt',
+      excludeAlt,
+      '4/B olmasın',
+    ];
+  }, [profile.residenceCity]);
+
+  useEffect(() => {
+    if (!userPickedScopeRef.current && announcements.length > 0) {
+      const autoScope: PreferenceScope = hasLiveCentralMatch ? 'central_osym' : 'all_eligible';
+      if (scope !== autoScope) {
+        setScope(autoScope);
+      }
+    }
+  }, [announcements.length, hasLiveCentralMatch]);
 
   const buildPlan = async (
     nextScope = scope,
@@ -98,10 +120,11 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
 
   const handleApplyToTercih = () => {
     if (editableSlots.length === 0) return;
+    const todayIso = new Date().toISOString().slice(0, 10);
     const mapped: PreferenceItem[] = editableSlots.map((s) => ({
       announcementId: s.announcementId,
       city: s.recommendedCity,
-      addedAt: '2026-12-26',
+      addedAt: todayIso,
       advisorNote: s.advisorReason,
       riskBand: s.riskBand,
     }));
@@ -109,6 +132,14 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
     setAppliedBanner(true);
     setTimeout(() => setAppliedBanner(false), 3200);
   };
+
+  const earliestDeadline = useMemo(() => {
+    const dates = editableSlots
+      .map((s) => announcements.find((a) => a.id === s.announcementId)?.deadlineDate)
+      .filter((d): d is string => Boolean(d && /^\d{4}-\d{2}-\d{2}$/.test(d)))
+      .sort();
+    return dates[0] || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+  }, [editableSlots, announcements]);
 
   const riskColors = (band: DraftPreferenceSlot['riskBand']) => {
     if (band === 'dream') return { bg: theme.purpleSoft, fg: theme.purple };
@@ -160,7 +191,10 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
             return (
               <Pressable
                 key={k}
-                onPress={() => setScope(k)}
+                onPress={() => {
+                  userPickedScopeRef.current = true;
+                  setScope(k);
+                }}
                 style={[
                   styles.chip,
                   {
@@ -226,7 +260,7 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
           AI Danışmana Özel İsteğini Söyle (Opsiyonel)
         </Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-          {QUICK_DIRECTIVES.map((q) => (
+          {quickDirectives.map((q) => (
             <Pressable
               key={q}
               onPress={() => {
@@ -244,7 +278,7 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
           <TextInput
             value={instruction}
             onChangeText={setInstruction}
-            placeholder="Örn: Samsun'u öne al, İstanbul olmasın, sürprizleri azalt..."
+            placeholder={`Örn: ${profile.residenceCity || 'Ankara'} öne al, sadece mülakatsız, sürprizleri azalt...`}
             placeholderTextColor={theme.textMuted}
             style={[
               styles.input,
@@ -372,9 +406,22 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
                       <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.success }}>
                         {slot.salaryRange}
                       </Text>
-                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.primary }}>
-                        Kapanış: {slot.lastCutoff ?? 'Kura'}
-                      </Text>
+                      {(() => {
+                        const matchedAnn = announcements.find((a) => a.id === slot.announcementId);
+                        const scoreInfo =
+                          slot.lastCutoff !== null
+                            ? `Geçmiş Kapanış: ${slot.lastCutoff}`
+                            : matchedAnn?.scoreType === 'KPSS_SIZ'
+                              ? 'KPSS Şartsız / Kura'
+                              : matchedAnn && matchedAnn.minScore > 0
+                                ? `Taban: ${matchedAnn.scoreType} ≥ ${matchedAnn.minScore}`
+                                : 'KPSS Sıralaması';
+                        return (
+                          <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.primary }}>
+                            {scoreInfo}
+                          </Text>
+                        );
+                      })()}
                     </View>
 
                     {/* Danışman Gerekçesi */}
@@ -444,8 +491,8 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
               <Pressable
                 onPress={() =>
                   addMilestoneToCalendar({
-                    title: 'ÖSYM Merkezi Tercih Onayı Son Günü (Baykuş AI Taslağı)',
-                    date: '2026-12-28',
+                    title: 'Baykuş AI Tercih / Başvuru Takip Hatırlatması',
+                    date: earliestDeadline,
                     tag: 'Tercih',
                   })
                 }
@@ -456,16 +503,16 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
               >
                 <Ionicons name="calendar-outline" size={16} color={theme.primary} />
                 <Text style={{ color: theme.primary, fontSize: 12.5, fontWeight: '800' }}>
-                  📅 Tercih Son Gününü Takvime Ekle (28 Aralık • Alarmlı)
+                  📅 En Yakın Son Günü Takvime Ekle ({earliestDeadline} • Alarmlı)
                 </Text>
               </Pressable>
             </View>
           )}
 
-          {/* ÖSYM Altın Kuralları */}
+          {/* Altın Kurallar */}
           <View style={[styles.rulesBox, { backgroundColor: theme.surfaceAlt }]}>
             <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.text }}>
-              📌 Baykuş AI ÖSYM Altın Tercih Kuralları
+              📌 Baykuş AI Tercih ve Başvuru Kuralları
             </Text>
             {plan.keyRules.map((r, i) => (
               <Text key={i} style={{ fontSize: 12, color: theme.textMuted, lineHeight: 17 }}>
