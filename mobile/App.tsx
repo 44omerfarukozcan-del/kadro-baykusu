@@ -958,7 +958,7 @@ function KadroBaykusuApp() {
 
   const mobileNavTabs: Array<{ key: MainTab; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
     { key: 'feed', label: 'İlanlar', icon: 'document-text-outline' },
-    { key: 'matched', label: 'Sana uygun', icon: 'checkmark-circle-outline' },
+    { key: 'matched', label: 'Eşleşenler', icon: 'shield-checkmark-outline' },
     { key: 'track', label: 'Başvurularım', icon: 'clipboard-outline' },
     { key: 'tools', label: 'Araçlar', icon: 'grid-outline' },
     { key: 'profile', label: 'Profil', icon: 'person-outline' },
@@ -966,7 +966,7 @@ function KadroBaykusuApp() {
 
   const desktopNavTabs: Array<{ key: MainTab; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
     { key: 'feed', label: 'İlanlar', icon: 'document-text-outline' },
-    { key: 'matched', label: 'Sana uygun', icon: 'checkmark-circle-outline' },
+    { key: 'matched', label: 'Eşleşenler', icon: 'shield-checkmark-outline' },
     { key: 'track', label: 'Başvurularım', icon: 'clipboard-outline' },
     { key: 'tools', label: 'Araçlar', icon: 'grid-outline' },
     { key: 'ai', label: 'Baykuş AI', icon: 'sparkles-outline' },

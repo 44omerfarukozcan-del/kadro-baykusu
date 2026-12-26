@@ -132,39 +132,42 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
       contentContainerStyle={[styles.content, isDesktop && styles.contentDesktop]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Editorial Başlık + İmza Alt Çizgi */}
+      {/* Özgün Kadro Baykuşu Başlığı (Altın Vurgu Çizgili) */}
       <View style={styles.headerWrap}>
-        <View style={styles.titleUnderlineWrap}>
-          <Text style={[styles.bigTitle, { color: theme.text }]}>Sana uygun</Text>
-          <View style={[styles.greenArcLine, { backgroundColor: theme.success }]} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ width: 5, height: 28, borderRadius: 3, backgroundColor: theme.gold }} />
+          <Text style={[styles.bigTitle, { color: theme.text }]}>Eşleşen İlanların</Text>
         </View>
         <Text style={[styles.subCaption, { color: theme.textMuted }]}>
-          {announcements.length} ilandaki {totalQuotas.toLocaleString('tr-TR')} kadro{' '}
-          {profile.departmentName} profilinle karşılaştırıldı
+          {announcements.length} resmi ilandaki {totalQuotas.toLocaleString('tr-TR')} kadro{' '}
+          {profile.departmentName} profilinle tarandı
         </Text>
       </View>
 
-      {/* İmza Mavi 2'li Özet Kartı ("Uygunsun" & "Uygun olabilirsin") */}
-      <View style={[styles.heroSummary, { backgroundColor: theme.heroBlue }]}>
-        <View style={[styles.summaryTile, { backgroundColor: theme.heroBlueInner }]}>
+      {/* Kadro Baykuşu Gece Laciverti + Altın 2'li Özet Kartı */}
+      <View
+        style={[
+          styles.heroSummary,
+          { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.3)' },
+        ]}
+      >
+        <View style={[styles.summaryTile, { backgroundColor: 'rgba(20, 184, 166, 0.16)' }]}>
           <View style={styles.tileTopRow}>
             <Text style={styles.tileNumWhite}>{perfectList.length}</Text>
-            <View style={styles.whiteStampOuter}>
-              <View style={styles.whiteStampInner}>
-                <Text style={styles.whiteStampText}>UYGUN</Text>
-              </View>
+            <View style={{ backgroundColor: '#14B8A6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}>
+              <Text style={{ color: '#062624', fontSize: 10.5, fontWeight: '900' }}>%100 UYUM</Text>
             </View>
           </View>
-          <Text style={styles.tileLabel}>Uygunsun</Text>
-          <Text style={styles.tileSub}>Bütün şartlar tutuyor</Text>
+          <Text style={styles.tileLabel}>Tam Uyumlu</Text>
+          <Text style={styles.tileSub}>Tüm şartların hazır</Text>
         </View>
 
-        <View style={[styles.summaryTile, { backgroundColor: theme.heroBlueInner }]}>
+        <View style={[styles.summaryTile, { backgroundColor: 'rgba(245, 183, 0, 0.14)' }]}>
           <View style={styles.tileTopRow}>
             <Text style={styles.tileNumGold}>{almostList.length}</Text>
           </View>
-          <Text style={styles.tileLabel}>Uygun olabilirsin</Text>
-          <Text style={styles.tileSub}>Bir şartı kontrol et</Text>
+          <Text style={styles.tileLabel}>1 Şartla Kaçan</Text>
+          <Text style={styles.tileSub}>Eksik belge veya puan</Text>
         </View>
       </View>
 
@@ -217,7 +220,12 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
 
       {/* Baykuş Pro Hazırlık Vitrini (Yalnızca Pro değilse) */}
       {!isPro && (
-        <View style={[styles.proBanner, { backgroundColor: theme.heroBlue }]}>
+        <View
+          style={[
+            styles.proBanner,
+            { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.35)' },
+          ]}
+        >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <View style={styles.proIconCircle}>
               <Ionicons name="ribbon-outline" size={22} color="#FFD966" />
@@ -231,9 +239,9 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
           </View>
           <Pressable
             onPress={() => onOpenPaywall('Süreli Mülakat & Katiplik Pro')}
-            style={styles.proWhiteBtn}
+            style={[styles.proWhiteBtn, { backgroundColor: '#FFD966' }]}
           >
-            <Text style={[styles.proWhiteBtnText, { color: theme.heroBlue }]}>
+            <Text style={[styles.proWhiteBtnText, { color: '#0B2545' }]}>
               Baykuş Pro’yu İncele (₺99,99’dan) →
             </Text>
           </Pressable>

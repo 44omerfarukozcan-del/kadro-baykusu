@@ -33,35 +33,35 @@ export interface ThemePalette {
 
 export const LIGHT_THEME: ThemePalette = {
   mode: 'light',
-  bg: '#F7F9FC', // Ferah porselen zemin
+  bg: '#F8F7F4', // Özgün sıcak fildişi Kadro Baykuşu zemini
   surface: '#FFFFFF',
-  surfaceAlt: '#EDF2F8',
-  border: '#E4ECF4',
-  text: '#10213A', // Gece laciverti mürekkep
-  textMuted: '#5B6B82',
-  primary: '#162947', // Kadro Baykuşu Gece Laciverti
-  primarySoft: '#EBF1F8',
+  surfaceAlt: '#F1EFE9',
+  border: '#E5E2D9',
+  text: '#0F1F38', // Gece mürekkebi
+  textMuted: '#5C677A',
+  primary: '#0B2545', // Kadro Baykuşu Gece Laciverti
+  primarySoft: '#EAF0F7',
   primaryText: '#FFFFFF',
-  heroBlue: '#0E74E8', // Modern canlı vitrin mavisi
-  heroBlueInner: 'rgba(255, 255, 255, 0.14)',
-  accent: '#15803D', // Onay Zümrüt Yeşili
-  accentSoft: '#E9F8EE',
-  gold: '#D49A00', // Altın Baykuş Tüyü
-  goldSoft: '#FEF7E0',
-  goldText: '#7A5400',
-  success: '#15803D',
-  successSoft: '#E9F8EE',
-  mintCard: '#F2FBF5',
-  mintBorder: '#C6EBD2',
-  warning: '#C27803',
-  warningSoft: '#FEF6E4',
-  danger: '#C84B2A',
-  dangerSoft: '#FDF1ED',
-  terracotta: '#C84B2A',
-  purple: '#162947',
-  purpleSoft: '#FEF7E0',
+  heroBlue: '#0B2545', // Kadro Baykuşu Özgün Gece Laciverti Vitrin
+  heroBlueInner: 'rgba(245, 183, 0, 0.12)', // Altın baykuş cam katmanı
+  accent: '#0F766E', // Baykuş Zümrüt-Turkuazı
+  accentSoft: '#E6F7F5',
+  gold: '#D99B00', // Kadro Baykuşu Altını
+  goldSoft: '#FEF7DF',
+  goldText: '#785000',
+  success: '#0F766E',
+  successSoft: '#E6F7F5',
+  mintCard: '#F4FBF9',
+  mintBorder: '#BFE8E2',
+  warning: '#B45309',
+  warningSoft: '#FEF3DF',
+  danger: '#B91C1C',
+  dangerSoft: '#FDECEC',
+  terracotta: '#B45309', // Sıcak kehribar acil vurgusu
+  purple: '#0B2545',
+  purpleSoft: '#FEF7DF',
   navy: '#0B2545',
-  shadow: 'rgba(16, 33, 58, 0.06)',
+  shadow: 'rgba(11, 37, 69, 0.06)',
 };
 
 export const DARK_THEME: ThemePalette = {
@@ -72,25 +72,25 @@ export const DARK_THEME: ThemePalette = {
   border: '#1F3F6B',
   text: '#F8FAFC',
   textMuted: '#9FB3CC',
-  primary: '#2B72C9',
-  primarySoft: '#132F54',
-  primaryText: '#FFFFFF',
-  heroBlue: '#12468A',
-  heroBlueInner: 'rgba(255, 255, 255, 0.10)',
-  accent: '#22C55E',
-  accentSoft: '#0B3529',
+  primary: '#F5B700',
+  primarySoft: '#163259',
+  primaryText: '#0B2545',
+  heroBlue: '#0C254A',
+  heroBlueInner: 'rgba(245, 183, 0, 0.12)',
+  accent: '#14B8A6',
+  accentSoft: '#0B3532',
   gold: '#F5B700',
   goldSoft: '#2E2307',
   goldText: '#FFE082',
-  success: '#22C55E',
-  successSoft: '#0B3529',
-  mintCard: '#0B2922',
-  mintBorder: '#16533D',
+  success: '#14B8A6',
+  successSoft: '#0B3532',
+  mintCard: '#0A272B',
+  mintBorder: '#155459',
   warning: '#F5B700',
   warningSoft: '#2E2307',
-  danger: '#F06449',
-  dangerSoft: '#3C1814',
-  terracotta: '#E05A37',
+  danger: '#F87171',
+  dangerSoft: '#3C151B',
+  terracotta: '#F59E0B',
   purple: '#F5B700',
   purpleSoft: '#292008',
   navy: '#081A33',

@@ -224,43 +224,48 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       contentContainerStyle={[styles.content, isDesktop && styles.contentDesktop]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Editorial Başlık + İmza Yeşil Alt Çizgi */}
+      {/* Özgün Kadro Baykuşu Profil Başlığı */}
       <View style={styles.headerWrap}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
-          <View style={styles.titleUnderlineWrap}>
-            <Text style={[styles.bigTitle, { color: theme.text }]}>Profilin</Text>
-            <View style={[styles.greenArcLine, { backgroundColor: theme.success }]} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ width: 5, height: 28, borderRadius: 3, backgroundColor: theme.gold }} />
+            <Text style={[styles.bigTitle, { color: theme.text }]}>Aday Profilim</Text>
           </View>
           <Pressable
             onPress={onOpenOnboarding}
             style={[styles.quickWizardPill, { backgroundColor: theme.surface, borderColor: theme.border }]}
           >
-            <Ionicons name="sparkles-outline" size={14} color={theme.heroBlue} />
+            <Ionicons name="sparkles-outline" size={14} color={theme.gold} />
             <Text style={{ fontSize: 12, fontWeight: '700', color: theme.text }}>Hızlı Kurulum</Text>
           </Pressable>
         </View>
         <Text style={[styles.subCaption, { color: theme.textMuted }]}>
-          İlanlardaki şartlar bu bilgilerle karşılaştırılır.
+          İlan eşleştirmeleri ve puan hesapların bu bilgilere göre anlık güncellenir.
         </Text>
       </View>
 
-      {/* İmza Mavi "KARİYER DOSYAN" Kartı */}
-      <View style={[styles.careerHero, { backgroundColor: theme.heroBlue }]}>
+      {/* Kadro Baykuşu Gece Laciverti & Altın Aday Kartı */}
+      <View
+        style={[
+          styles.careerHero,
+          { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.32)' },
+        ]}
+      >
         <View style={styles.careerHeroTop}>
           <View style={{ flex: 1, gap: 8 }}>
-            <Text style={styles.careerEyebrow}>KARİYER DOSYAN</Text>
+            <Text style={[styles.careerEyebrow, { color: '#FFD966' }]}>ADAY KARTIN</Text>
             <Text style={styles.careerTitle}>
-              {completionPct >= 90 ? 'Profilin tamam' : 'Profilini güçlendir'}
+              {completionPct >= 90 ? 'Profilin hazır' : 'Profilini tamamla'}
             </Text>
-            <View style={styles.pctPill}>
-              <Ionicons name="checkmark-circle" size={16} color={theme.success} />
-              <Text style={[styles.pctPillText, { color: theme.success }]}>%{completionPct}</Text>
+            <View style={[styles.pctPill, { backgroundColor: 'rgba(245, 183, 0, 0.18)', borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.45)' }]}>
+              <Ionicons name="checkmark-circle" size={16} color="#FFD966" />
+              <Text style={[styles.pctPillText, { color: '#FFD966' }]}>%{completionPct} Hazır</Text>
             </View>
             <Text style={styles.careerDesc}>
-              Bilgin değişirse güncellemeyi unutma; sonuçlar hemen yenilenir.
+              Puanın veya bölümün değiştiğinde güncelle, eşleşen kadrolar anında yenilensin.
             </Text>
           </View>
-          <View style={styles.careerAvatarBadge}>
+          <View style={[styles.careerAvatarBadge, { borderWidth: 1.5, borderColor: 'rgba(245, 183, 0, 0.5)' }]}>
             <Image
               source={require('../../assets/owl-mascot.png')}
               style={styles.careerOwlImg}
@@ -273,13 +278,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
         <Pressable
           onPress={() => toggleSection('personal')}
-          style={[styles.careerInnerRow, { backgroundColor: theme.heroBlueInner }]}
+          style={[styles.careerInnerRow, { backgroundColor: 'rgba(255, 255, 255, 0.08)' }]}
         >
-          <View style={styles.careerInnerIcon}>
-            <Ionicons name="person-outline" size={17} color="#FFFFFF" />
+          <View style={[styles.careerInnerIcon, { backgroundColor: 'rgba(245, 183, 0, 0.18)' }]}>
+            <Ionicons name="person-outline" size={17} color="#FFD966" />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.careerInnerTitle}>Kişisel bilgiler</Text>
+            <Text style={styles.careerInnerTitle}>Kişisel bilgiler & İkamet</Text>
             <Text style={styles.careerInnerSub} numberOfLines={1}>
               {personalSummary}
             </Text>
@@ -287,7 +292,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <Ionicons
             name={openSection === 'personal' ? 'chevron-up' : 'chevron-forward'}
             size={18}
-            color="#FFFFFF"
+            color="#FFD966"
           />
         </Pressable>
       </View>
@@ -964,23 +969,29 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </Pressable>
       )}
 
-      {/* ÜYELİĞİN — İmza Mavi CTA Kartı */}
+      {/* ÜYELİĞİN — Özgün Kadro Baykuşu Altın-Lacivert Kartı */}
       <Pressable
         onPress={onOpenPaywall}
         style={[
           styles.membershipCard,
-          { backgroundColor: subscription.active ? theme.success : theme.heroBlue },
+          {
+            backgroundColor: subscription.active ? theme.success : theme.navy,
+            borderWidth: 1,
+            borderColor: subscription.active ? theme.success : 'rgba(245, 183, 0, 0.45)',
+          },
         ]}
       >
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.membershipEyebrow}>ÜYELİĞİN</Text>
+          <Text style={[styles.membershipEyebrow, { color: subscription.active ? '#E6F7F5' : '#FFD966' }]}>
+            BAYKUŞ PRO ÜYELİĞİ
+          </Text>
           <Text style={styles.membershipTitle}>
             {subscription.active
-              ? `Baykuş Pro Aktif (${activePlanTitle || 'Pro'})`
-              : 'Ücretsiz — Baykuş Pro’ya geç'}
+              ? `Aktif Paket: ${activePlanTitle || 'Pro'}`
+              : 'Baykuş Pro’yu Keşfet (₺99,99’dan)'}
           </Text>
         </View>
-        <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+        <Ionicons name="chevron-forward" size={20} color="#FFD966" />
       </Pressable>
 
       {/* Bildirimler & Gece Teması */}

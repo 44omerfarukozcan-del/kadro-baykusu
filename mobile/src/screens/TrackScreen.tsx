@@ -50,11 +50,11 @@ export const TrackScreen: React.FC<TrackScreenProps> = ({
       contentContainerStyle={[styles.content, isDesktop && styles.contentDesktop]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Editorial Başlık + İmza Yeşil Alt Çizgi */}
+      {/* Özgün Başlık (Altın Sol Çubuklu) */}
       <View style={styles.headerRow}>
-        <View style={styles.titleUnderlineWrap}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ width: 5, height: 28, borderRadius: 3, backgroundColor: theme.gold }} />
           <Text style={[styles.bigTitle, { color: theme.text }]}>Başvurularım</Text>
-          <View style={[styles.greenArcLine, { backgroundColor: theme.success }]} />
         </View>
         {trackedApps.length > 0 && (
           <Pressable
@@ -72,25 +72,25 @@ export const TrackScreen: React.FC<TrackScreenProps> = ({
       {/* Boş Durum — Minimalist Ferah Tasarım */}
       {trackedApps.length === 0 ? (
         <View style={styles.emptyStage}>
-          <View style={[styles.dashedIconBox, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-            <Ionicons name="document-text-outline" size={30} color={theme.text} />
+          <View style={[styles.dashedIconBox, { borderColor: theme.gold, backgroundColor: theme.goldSoft, transform: [] }]}>
+            <Ionicons name="clipboard-outline" size={30} color={theme.goldText} />
           </View>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>
-            Başvurduğun ilanlar burada
+            Takip ettiğin başvurular burada toplanır
           </Text>
           <Text style={[styles.emptySub, { color: theme.textMuted }]}>
-            Bir ilana başvurduktan sonra o ilanın sayfasındaki “Başvurdum” düğmesine bas. Sınav, mülakat ve yedek çağrı günlerini burada sırayla görürsün.
+            Başvurduğun bir ilanın detayında “Başvurdum” butonuna dokun; evrak, mülakat ve yedek çağrı aşamalarını buradan adım adım izle.
           </Text>
           {onOpenFeed && (
             <Pressable
               onPress={onOpenFeed}
               style={[
                 styles.emptyActionBtn,
-                { backgroundColor: theme.surface, borderColor: theme.border },
+                { backgroundColor: theme.navy, borderColor: theme.navy },
               ]}
             >
-              <Text style={[styles.emptyActionText, { color: theme.text }]}>İlanlara göz at</Text>
-              <Ionicons name="arrow-forward" size={16} color={theme.text} />
+              <Text style={[styles.emptyActionText, { color: '#FFD966' }]}>Açık İlanları Gör</Text>
+              <Ionicons name="arrow-forward" size={16} color="#FFD966" />
             </Pressable>
           )}
         </View>

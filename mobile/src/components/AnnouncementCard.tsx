@@ -3,17 +3,16 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Announcement, MatchEvaluation } from '../types';
 import { ThemePalette } from '../theme';
+import { INSTITUTION_CATEGORY_LABELS, inferInstitutionCategory } from '../data/announcements';
 
-const TR_SHORT_MONTHS = ['OCA', 'ŞUB', 'MAR', 'NİS', 'MAY', 'HAZ', 'TEM', 'AĞU', 'EYL', 'EKİ', 'KAS', 'ARA'];
+const TR_MONTH_SHORT = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
 
-function parseDeadlineParts(isoDate: string): { month: string; day: string } {
+function formatShortDate(isoDate: string): string {
   const parts = isoDate.split('-');
-  if (parts.length !== 3) return { month: 'TAR', day: '--' };
-  const monthIdx = Math.max(0, Math.min(11, Number(parts[1]) - 1));
-  return {
-    month: TR_SHORT_MONTHS[monthIdx] || 'TAR',
-    day: String(Number(parts[2]) || '--'),
-  };
+  if (parts.length !== 3) return isoDate;
+  const d = Number(parts[2]);
+  const m = TR_MONTH_SHORT[Math.max(0, Math.min(11, Number(parts[1]) - 1))] || '';
+  return `${d} ${m}`;
 }
 
 interface AnnouncementCardProps {
@@ -45,150 +44,144 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
 }) => {
   const isPerfect = evaluation.tier === 'perfect';
   const isAlmost = evaluation.tier === 'almost';
-  const isClosingSoon = evaluation.daysLeft >= 0 && evaluation.daysLeft <= 7;
-  const { month, day } = parseDeadlineParts(announcement.deadlineDate);
+  const isClosingSoon = evaluation.daysLeft >= 0 && evaluation.daysLeft <= 5;
+  const catLabel = INSTITUTION_CATEGORY_LABELS[inferInstitutionCategory(announcement)];
 
   const citySummary = announcement.cities[0] || 'Türkiye Geneli';
   const quotaText =
-    announcement.quota > 0 ? `${announcement.quota.toLocaleString('tr-TR')} kişi` : '';
-  const metaLine = [quotaText, citySummary, announcement.statusType]
-    .filter(Boolean)
-    .join(' · ');
+    announcement.quota > 0 ? `${announcement.quota.toLocaleString('tr-TR')} kadro` : '';
+  const metaLine = [quotaText, citySummary, announcement.statusType].filter(Boolean).join(' · ');
 
   const daysLabel =
     evaluation.daysLeft === 0
-      ? 'Bugün son gün'
+      ? 'Bugün son'
       : evaluation.daysLeft === 1
-        ? 'Son 1 gün'
-        : `Son ${evaluation.daysLeft} gün`;
+        ? 'Yarın son'
+        : `${evaluation.daysLeft} gün kaldı`;
 
-  // 10 parçalı kriter uyum çubuğu (Sana Uygun görünümü için)
-  const totalSegs = 10;
-  const filledSegs = Math.max(
-    1,
-    Math.min(totalSegs, Math.round((evaluation.matchPercentage / 100) * totalSegs))
-  );
-
-  // --- VARYANT 2: "Sana uygun" 10 parçalı ilerleme çubuklu + damgalı kart ---
+  // --- VARYANT 2: "Eşleşenler" Sürekli Uyum Çubuklu & Kalkan Rozetli Özgün Kart ---
   if (variant === 'matched') {
-    const cardBg = isPerfect
-      ? theme.mintCard
-      : isAlmost
-        ? theme.surface
-        : theme.surface;
-    const cardBorder = isSelectedForCompare
-      ? theme.primary
-      : isPerfect
-        ? theme.mintBorder
-        : theme.border;
-
+    const pct = Math.max(10, Math.min(100, evaluation.matchPercentage));
     return (
       <Pressable
         onPress={onPress}
         style={({ pressed }) => [
           styles.matchedCard,
           {
-            backgroundColor: cardBg,
-            borderColor: cardBorder,
+            backgroundColor: isPerfect ? theme.mintCard : theme.surface,
+            borderColor: isSelectedForCompare
+              ? theme.navy
+              : isPerfect
+                ? theme.mintBorder
+                : theme.border,
             borderWidth: isSelectedForCompare ? 2 : 1,
             opacity: pressed ? 0.97 : 1,
           },
         ]}
       >
-        <View style={styles.matchedTopRow}>
-          <Text
-            style={[styles.instUpper, { color: theme.textMuted, flex: 1 }]}
-            numberOfLines={2}
+        <View style={styles.topBetween}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+            <View style={[styles.catDot, { backgroundColor: isPerfect ? theme.success : theme.gold }]} />
+            <Text style={[styles.instLabel, { color: theme.textMuted }]} numberOfLines={1}>
+              {announcement.institution}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.matchBadgePill,
+              { backgroundColor: isPerfect ? theme.success : theme.warningSoft },
+            ]}
           >
-            {announcement.institution.toLocaleUpperCase('tr-TR')}
-          </Text>
-          {isPerfect ? (
-            <View style={[styles.stampOuter, { borderColor: theme.success }]}>
-              <View style={[styles.stampInner, { borderColor: theme.success }]}>
-                <Text style={[styles.stampText, { color: theme.success }]}>UYGUN</Text>
-              </View>
-            </View>
-          ) : isAlmost ? (
-            <View style={[styles.stampOuter, { borderColor: theme.warning }]}>
-              <View style={[styles.stampInner, { borderColor: theme.warning }]}>
-                <Text style={[styles.stampText, { color: theme.warning }]}>1 ŞART</Text>
-              </View>
-            </View>
-          ) : null}
+            <Ionicons
+              name={isPerfect ? 'shield-checkmark' : 'alert-circle-outline'}
+              size={12}
+              color={isPerfect ? '#FFFFFF' : theme.warning}
+            />
+            <Text
+              style={[
+                styles.matchBadgeText,
+                { color: isPerfect ? '#FFFFFF' : theme.warning },
+              ]}
+            >
+              {isPerfect ? `%${pct} Uyumlu` : '1 Şart Eksik'}
+            </Text>
+          </View>
         </View>
 
-        <Text style={[styles.matchedTitle, { color: theme.text }]} numberOfLines={2}>
+        <Text style={[styles.cardTitle, { color: theme.text }]} numberOfLines={2}>
           {announcement.title}
         </Text>
 
-        {/* 10 Parçalı Şart Uyum Çubuğu */}
-        <View style={styles.segBarRow}>
-          {Array.from({ length: totalSegs }).map((_, idx) => (
+        {/* Özgün Kadro Baykuşu Sürekli Uyum Barı */}
+        <View style={styles.barWrap}>
+          <View style={[styles.barTrack, { backgroundColor: theme.border }]}>
             <View
-              key={idx}
               style={[
-                styles.segBarItem,
+                styles.barFill,
                 {
-                  backgroundColor:
-                    idx < filledSegs
-                      ? isPerfect
-                        ? theme.success
-                        : theme.warning
-                      : theme.border,
+                  width: `${pct}%`,
+                  backgroundColor: isPerfect ? theme.success : theme.gold,
                 },
               ]}
             />
-          ))}
+          </View>
+          <Text
+            style={[
+              styles.barCaption,
+              { color: isPerfect ? theme.success : theme.warning },
+            ]}
+            numberOfLines={1}
+          >
+            {isPerfect
+              ? 'Tüm kriterlerin karşılanıyor'
+              : evaluation.missingSingleReason
+                ? `Kontrol et: ${evaluation.missingSingleReason}`
+                : `%${pct} kriter eşleşmesi`}
+          </Text>
         </View>
 
-        <Text
-          style={[
-            styles.segCaption,
-            { color: isPerfect ? theme.success : theme.warning },
-          ]}
-          numberOfLines={2}
-        >
-          {isPerfect
-            ? `${totalSegs} şartın ${filledSegs}'u sana uyuyor`
-            : evaluation.missingSingleReason
-              ? `Kontrol et: ${evaluation.missingSingleReason}`
-              : `${totalSegs} şartın ${filledSegs}'i sana uyuyor`}
-        </Text>
-
         {evaluation.penalty4BWarning && (
-          <View style={[styles.warnPill, { backgroundColor: theme.dangerSoft }]}>
+          <View style={[styles.warnStrip, { backgroundColor: theme.dangerSoft }]}>
             <Ionicons name="warning-outline" size={13} color={theme.danger} />
-            <Text style={[styles.warnPillText, { color: theme.danger }]} numberOfLines={1}>
-              4/B 1 yıl bekleme cezası riskini kontrol et
+            <Text style={[styles.warnStripText, { color: theme.danger }]} numberOfLines={1}>
+              4/B 1 yıl bekleme cezası riskini incele
             </Text>
           </View>
         )}
 
-        <View style={[styles.matchedFooter, { borderTopColor: isPerfect ? theme.mintBorder : theme.border }]}>
-          <Text style={[styles.matchedMeta, { color: theme.textMuted }]} numberOfLines={1}>
+        <View style={[styles.footerRow, { borderTopColor: isPerfect ? theme.mintBorder : theme.border }]}>
+          <Text style={[styles.metaText, { color: theme.textMuted }]} numberOfLines={1}>
             {metaLine}
           </Text>
-          <View style={styles.matchedFooterRight}>
-            <Text
+          <View style={styles.footerRight}>
+            <View
               style={[
-                styles.daysDotText,
-                { color: isClosingSoon ? theme.terracotta : theme.textMuted },
+                styles.deadlineChip,
+                { backgroundColor: isClosingSoon ? theme.dangerSoft : theme.surfaceAlt },
               ]}
             >
-              • {daysLabel}
-            </Text>
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: '800',
+                  color: isClosingSoon ? theme.danger : theme.textMuted,
+                }}
+              >
+                {formatShortDate(announcement.deadlineDate)} · {daysLabel}
+              </Text>
+            </View>
             <Pressable
               onPress={(e) => {
                 e.stopPropagation();
                 onToggleSave();
               }}
-              style={styles.microIconBtn}
+              style={styles.iconHit}
               accessibilityLabel="Kaydet"
             >
               <Ionicons
                 name={isSaved ? 'bookmark' : 'bookmark-outline'}
                 size={16}
-                color={isSaved ? theme.primary : theme.textMuted}
+                color={isSaved ? theme.navy : theme.textMuted}
               />
             </Pressable>
           </View>
@@ -197,104 +190,120 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
     );
   }
 
-  // --- VARYANT 1: "İlanlar" Takvim Koparmalı + Damgalı Ferah Kart ---
-  const cardBg = isPerfect ? theme.mintCard : theme.surface;
-  const cardBorder = isSelectedForCompare
-    ? theme.primary
-    : isPerfect
-      ? theme.mintBorder
-      : theme.border;
-
+  // --- VARYANT 1: "İlanlar" Özgün Kadro Baykuşu Sol Altın/Zümrüt Vurgulu Ferah Kart ---
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [
-        styles.calendarCard,
+        styles.feedCard,
         {
-          backgroundColor: cardBg,
-          borderColor: cardBorder,
+          backgroundColor: isPerfect ? theme.mintCard : theme.surface,
+          borderColor: isSelectedForCompare
+            ? theme.navy
+            : isPerfect
+              ? theme.mintBorder
+              : theme.border,
           borderWidth: isSelectedForCompare ? 2 : 1,
           opacity: pressed ? 0.97 : 1,
         },
       ]}
     >
-      {/* Sol: Takvim Yaprağı Rozeti (ARA 27 / OCA 08) */}
+      {/* Sol Özgün Dikey Vurgu Çubuğu (Uyumlu: Zümrüt, Acil: Altın-Kehribar, Normal: Lacivert) */}
       <View
         style={[
-          styles.calBox,
+          styles.leftAccentBar,
           {
-            backgroundColor: theme.surface,
-            borderColor: theme.border,
+            backgroundColor: isPerfect
+              ? theme.success
+              : isClosingSoon
+                ? theme.gold
+                : theme.border,
           },
         ]}
-      >
-        <View
-          style={[
-            styles.calHeader,
-            { backgroundColor: isClosingSoon ? theme.terracotta : theme.navy },
-          ]}
-        >
-          <Text style={styles.calMonth}>{month}</Text>
-        </View>
-        <View style={styles.calBody}>
-          <Text style={[styles.calDay, { color: theme.text }]}>{day}</Text>
-        </View>
-      </View>
+      />
 
-      {/* Sağ: Kurum, Başlık, Temiz Meta & Alt Satır */}
-      <View style={styles.calRight}>
-        <Text style={[styles.instUpper, { color: theme.textMuted }]} numberOfLines={1}>
-          {announcement.institution.toLocaleUpperCase('tr-TR')}
-        </Text>
+      <View style={styles.cardBody}>
+        {/* Üst Satır: Kurum + Kategori & Uyum Rozeti */}
+        <View style={styles.topBetween}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+            <Text style={[styles.instLabel, { color: theme.textMuted }]} numberOfLines={1}>
+              {announcement.institution}
+            </Text>
+          </View>
+          {isPerfect ? (
+            <View style={[styles.matchBadgePill, { backgroundColor: theme.successSoft }]}>
+              <Ionicons name="checkmark-circle" size={12} color={theme.success} />
+              <Text style={[styles.matchBadgeText, { color: theme.success }]}>Uyumlu</Text>
+            </View>
+          ) : isAlmost ? (
+            <View style={[styles.matchBadgePill, { backgroundColor: theme.warningSoft }]}>
+              <Text style={[styles.matchBadgeText, { color: theme.warning }]}>1 Şart</Text>
+            </View>
+          ) : (
+            <View style={[styles.matchBadgePill, { backgroundColor: theme.surfaceAlt }]}>
+              <Text style={[styles.matchBadgeText, { color: theme.textMuted }]}>{catLabel}</Text>
+            </View>
+          )}
+        </View>
 
-        <Text style={[styles.calTitle, { color: theme.text }]} numberOfLines={2}>
+        {/* Başlık */}
+        <Text style={[styles.cardTitle, { color: theme.text }]} numberOfLines={2}>
           {announcement.title}
         </Text>
 
-        <Text style={[styles.calMeta, { color: theme.textMuted }]} numberOfLines={1}>
+        {/* Temiz Tek Satır Meta */}
+        <Text style={[styles.metaText, { color: theme.textMuted }]} numberOfLines={1}>
           {metaLine}
         </Text>
 
-        {evaluation.tier === 'almost' && evaluation.missingSingleReason && (
-          <Text style={[styles.almostHint, { color: theme.warning }]} numberOfLines={1}>
-            1 şartı kontrol et: {evaluation.missingSingleReason}
+        {isAlmost && evaluation.missingSingleReason && (
+          <Text style={[styles.hintLine, { color: theme.warning }]} numberOfLines={1}>
+            Eksik şart: {evaluation.missingSingleReason}
           </Text>
         )}
 
-        <View style={styles.calBottomRow}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-            <Text
+        {/* Alt Satır: Son Tarih Hapı + Hızlı Aksiyonlar */}
+        <View style={styles.bottomRow}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+            <View
               style={[
-                styles.daysDotText,
-                { color: isClosingSoon ? theme.terracotta : theme.textMuted },
+                styles.deadlineChip,
+                { backgroundColor: isClosingSoon ? theme.dangerSoft : theme.surfaceAlt },
               ]}
             >
-              • {daysLabel}
-            </Text>
+              <Ionicons
+                name="time-outline"
+                size={12}
+                color={isClosingSoon ? theme.danger : theme.textMuted}
+              />
+              <Text
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: '800',
+                  color: isClosingSoon ? theme.danger : theme.text,
+                }}
+              >
+                {formatShortDate(announcement.deadlineDate)} · {daysLabel}
+              </Text>
+            </View>
+
             {isTracked && (
-              <View style={[styles.trackedPill, { backgroundColor: theme.primarySoft }]}>
-                <Ionicons name="checkmark-done" size={12} color={theme.primary} />
-                <Text style={{ fontSize: 10.5, fontWeight: '800', color: theme.primary }}>
+              <View style={[styles.trackedTag, { backgroundColor: theme.goldSoft }]}>
+                <Ionicons name="checkmark-done" size={11} color={theme.goldText} />
+                <Text style={{ fontSize: 10.5, fontWeight: '800', color: theme.goldText }}>
                   Takipte
                 </Text>
               </View>
             )}
           </View>
 
-          <View style={styles.calBottomActions}>
-            {isPerfect && (
-              <View style={[styles.stampOuter, { borderColor: theme.success }]}>
-                <View style={[styles.stampInner, { borderColor: theme.success }]}>
-                  <Text style={[styles.stampText, { color: theme.success }]}>UYGUN</Text>
-                </View>
-              </View>
-            )}
+          <View style={styles.actionBtns}>
             <Pressable
               onPress={(e) => {
                 e.stopPropagation();
                 onAddToCalendar();
               }}
-              style={[styles.miniCircleBtn, { backgroundColor: theme.surfaceAlt }]}
+              style={[styles.miniBtn, { backgroundColor: theme.surfaceAlt }]}
               accessibilityLabel="Takvime Ekle"
             >
               <Ionicons name="calendar-outline" size={14} color={theme.textMuted} />
@@ -305,17 +314,15 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
                 onToggleCompare();
               }}
               style={[
-                styles.miniCircleBtn,
-                {
-                  backgroundColor: isSelectedForCompare ? theme.primary : theme.surfaceAlt,
-                },
+                styles.miniBtn,
+                { backgroundColor: isSelectedForCompare ? theme.navy : theme.surfaceAlt },
               ]}
               accessibilityLabel="Karşılaştır"
             >
               <Ionicons
                 name="git-compare-outline"
                 size={14}
-                color={isSelectedForCompare ? '#FFFFFF' : theme.textMuted}
+                color={isSelectedForCompare ? '#FFD966' : theme.textMuted}
               />
             </Pressable>
             <Pressable
@@ -323,13 +330,13 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
                 e.stopPropagation();
                 onToggleSave();
               }}
-              style={[styles.miniCircleBtn, { backgroundColor: theme.surfaceAlt }]}
+              style={[styles.miniBtn, { backgroundColor: theme.surfaceAlt }]}
               accessibilityLabel="Kaydet"
             >
               <Ionicons
                 name={isSaved ? 'bookmark' : 'bookmark-outline'}
                 size={14}
-                color={isSaved ? theme.primary : theme.textMuted}
+                color={isSaved ? theme.navy : theme.textMuted}
               />
             </Pressable>
           </View>
@@ -340,150 +347,123 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
 };
 
 const styles = StyleSheet.create({
-  calendarCard: {
+  feedCard: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 14,
-    borderRadius: 22,
-    padding: 15,
+    borderRadius: 18,
     marginBottom: 11,
-  },
-  calBox: {
-    width: 54,
-    borderRadius: 14,
-    borderWidth: 1,
     overflow: 'hidden',
-    alignItems: 'center',
   },
-  calHeader: {
-    width: '100%',
-    paddingVertical: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
+  leftAccentBar: {
+    width: 4,
   },
-  calMonth: {
-    color: '#FFFFFF',
-    fontSize: 10.5,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-  },
-  calBody: {
-    paddingVertical: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  calDay: {
-    fontSize: 20,
-    fontWeight: '900',
-    letterSpacing: -0.5,
-  },
-  calRight: {
+  cardBody: {
     flex: 1,
-    gap: 4,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    gap: 5,
   },
-  instUpper: {
-    fontSize: 11,
+  topBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  catDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  instLabel: {
+    fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 0.45,
+    flex: 1,
   },
-  calTitle: {
+  matchBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+  },
+  matchBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  cardTitle: {
     fontSize: 15.5,
     fontWeight: '800',
     lineHeight: 21,
     letterSpacing: -0.2,
   },
-  calMeta: {
+  metaText: {
     fontSize: 12.5,
     fontWeight: '500',
+    flex: 1,
   },
-  almostHint: {
+  hintLine: {
     fontSize: 11.5,
     fontWeight: '700',
-    marginTop: 1,
   },
-  calBottomRow: {
+  bottomRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: 5,
     gap: 8,
   },
-  calBottomActions: {
+  deadlineChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 9,
   },
-  daysDotText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  trackedPill: {
+  trackedTag: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
     paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 999,
+    paddingVertical: 3,
+    borderRadius: 8,
   },
-  miniCircleBtn: {
+  actionBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  miniBtn: {
     width: 28,
     height: 28,
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stampOuter: {
-    borderWidth: 1.5,
-    borderRadius: 8,
-    padding: 2,
-    transform: [{ rotate: '-4deg' }],
-  },
-  stampInner: {
-    borderWidth: 1,
-    borderRadius: 5,
-    paddingHorizontal: 7,
-    paddingVertical: 1.5,
-  },
-  stampText: {
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.8,
-  },
-  // --- Matched ("Sana uygun") Variant ---
+  // --- Matched Variant ---
   matchedCard: {
-    borderRadius: 22,
-    padding: 16,
-    marginBottom: 12,
+    borderRadius: 18,
+    padding: 15,
+    marginBottom: 11,
     gap: 10,
   },
-  matchedTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 10,
+  barWrap: {
+    gap: 5,
   },
-  matchedTitle: {
-    fontSize: 16.5,
-    fontWeight: '800',
-    lineHeight: 22,
-    letterSpacing: -0.2,
+  barTrack: {
+    height: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
   },
-  segBarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 2,
-  },
-  segBarItem: {
-    flex: 1,
-    height: 5,
+  barFill: {
+    height: '100%',
     borderRadius: 999,
   },
-  segCaption: {
-    fontSize: 12.5,
+  barCaption: {
+    fontSize: 12,
     fontWeight: '700',
   },
-  warnPill: {
+  warnStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -491,12 +471,12 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 10,
   },
-  warnPillText: {
+  warnStripText: {
     fontSize: 11.5,
     fontWeight: '700',
     flex: 1,
   },
-  matchedFooter: {
+  footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -504,17 +484,12 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     gap: 8,
   },
-  matchedMeta: {
-    fontSize: 12,
-    fontWeight: '500',
-    flex: 1,
-  },
-  matchedFooterRight: {
+  footerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
-  microIconBtn: {
+  iconHit: {
     padding: 4,
   },
 });

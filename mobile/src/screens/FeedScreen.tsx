@@ -296,13 +296,11 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         contentContainerStyle={[styles.scrollContent, isDesktop && styles.scrollContentDesktop]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Editorial Başlık: "Bugün 87 aktif kamu ilanı var." */}
+        {/* Özgün Kadro Baykuşu Başlığı */}
         <View style={[styles.editorialTop, isDesktop && styles.editorialTopDesktop]}>
           <View style={{ gap: 6, flex: isDesktop ? 1 : undefined }}>
             <Text style={[styles.bigHeadline, isDesktop && styles.bigHeadlineDesktop, { color: theme.text }]}>
-              Bugün{' '}
-              <Text style={{ color: theme.success }}>{announcements.length}</Text>{' '}
-              aktif{isDesktop ? ' ' : '\n'}kamu ilanı var.
+              <Text style={{ color: theme.success }}>{announcements.length}</Text> güncel kamu ilanı açık
             </Text>
             <View style={styles.liveSubRow}>
               <View
@@ -319,8 +317,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 />
               </View>
               <Text style={[styles.liveSubText, { color: theme.textMuted }]} numberOfLines={1}>
-                Son kontrol bugün {lastSyncedAt}
-                {isDesktop ? ' · SBB, 81 Valilik, Belediye, Adalet, İŞKUR' : ''}
+                Son tarama {lastSyncedAt} · SBB, 81 Valilik, Belediye, Adalet, İŞKUR
               </Text>
               {!isDesktop && (
                 <View style={styles.topUtilityBtns}>
@@ -362,36 +359,36 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           )}
         </View>
 
-        {/* İmza Mavi Vitrin Kartı ("PROFİLİNE GÖRE X pozisyona başvurabilirsin") */}
+        {/* Kadro Baykuşu Özgün Gece Laciverti & Altın Vitrin Kartı */}
         <View
           style={[
             styles.spotlightHero,
             isDesktop && styles.spotlightHeroDesktop,
-            { backgroundColor: theme.heroBlue },
+            { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.32)' },
           ]}
         >
           <View style={styles.spotlightLeft}>
-            <Text style={styles.spotlightEyebrow}>PROFİLİNE GÖRE</Text>
+            <Text style={[styles.spotlightEyebrow, { color: '#FFD966' }]}>KADRO BAYKUŞU EŞLEŞMESİ</Text>
             <View style={styles.spotlightNumberRow}>
-              <Text style={styles.spotlightBigNum}>{counts.matching}</Text>
+              <Text style={[styles.spotlightBigNum, { color: '#FFD966' }]}>{counts.matching}</Text>
               <View style={{ flex: 1 }}>
-                <Text style={styles.spotlightHeading}>pozisyona başvurabilirsin</Text>
+                <Text style={styles.spotlightHeading}>ilana hemen başvurabilirsin</Text>
                 <Text style={styles.spotlightDesc}>
                   {counts.matching > 0
-                    ? 'Bütün şartlarını tutuyorsun.'
+                    ? 'Eğitim, KPSS puanı ve yaş şartların eksiksiz uyuyor.'
                     : counts.almost > 0
-                      ? `${counts.almost} ilanda sadece 1 şartı kontrol etmen yeterli.`
+                      ? `${counts.almost} ilanda sadece 1 şartı tamamlaman yeterli.`
                       : 'Profilinden puan ve bölümünü güncelleyip hemen eşleştir.'}
                 </Text>
               </View>
             </View>
 
             <View style={styles.spotlightActions}>
-              <Pressable onPress={onOpenMatched} style={styles.spotlightWhiteBtn}>
-                <Text style={[styles.spotlightWhiteBtnText, { color: theme.heroBlue }]}>
-                  Sonuçları gör
+              <Pressable onPress={onOpenMatched} style={[styles.spotlightWhiteBtn, { backgroundColor: '#FFD966' }]}>
+                <Text style={[styles.spotlightWhiteBtnText, { color: '#0B2545' }]}>
+                  Eşleşenleri gör
                 </Text>
-                <Ionicons name="arrow-forward" size={15} color={theme.heroBlue} />
+                <Ionicons name="arrow-forward" size={15} color="#0B2545" />
               </Pressable>
 
               <Pressable onPress={onOpenAiCoach} style={styles.spotlightGhostBtn}>
@@ -407,14 +404,14 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           </View>
 
           <View style={styles.spotlightArtwork}>
-            <View style={styles.spotlightCircle}>
+            <View style={[styles.spotlightCircle, { borderColor: 'rgba(245, 183, 0, 0.55)' }]}>
               <Image
                 source={require('../../assets/owl-mascot.png')}
                 style={styles.spotlightOwlImg}
               />
             </View>
-            <View style={styles.spotlightTagPill}>
-              <Text style={styles.spotlightTagText}>KONTROL ET</Text>
+            <View style={[styles.spotlightTagPill, { backgroundColor: 'rgba(245, 183, 0, 0.2)', borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.5)', transform: [] }]}>
+              <Text style={[styles.spotlightTagText, { color: '#FFD966' }]}>BAYKUŞ RADARI</Text>
             </View>
           </View>
         </View>
