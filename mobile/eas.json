@@ -11,7 +11,8 @@
     "preview": {
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://kadrobaykusu.com"
+        "EXPO_PUBLIC_API_URL": "https://kadrobaykusu.com",
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_SImphUDhlfYHHzRfhkKmYPzbAyi"
       },
       "android": {
         "buildType": "apk"
@@ -20,7 +21,8 @@
     "production": {
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://kadrobaykusu.com"
+        "EXPO_PUBLIC_API_URL": "https://kadrobaykusu.com",
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_SImphUDhlfYHHzRfhkKmYPzbAyi"
       },
       "android": {
         "buildType": "app-bundle"
