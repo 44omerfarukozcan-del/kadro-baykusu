@@ -40,8 +40,8 @@ eas build -p ios --profile production
    - **Destek E-postası:** `kadrobaykusu@gmail.com`
    - **Resmi Instagram:** `@kadrobaykusu`
    - **Paket Kimliği (iOS & Android):** `com.kadrobaykusu.app`
-   - **Admin İlan Onay Paneli:** `https://<sunucunuz>/admin` (`ADMIN_SECRET` ile korumalı)
-   - **Gizlilik Politikası & KVKK (Mağazaya verilecek URL):** `https://<sunucunuz>/privacy`
+   - **Admin İlan Onay Paneli:** `https://kadro-baykusu.onrender.com/admin` (`ADMIN_SECRET` ile korumalı)
+   - **Gizlilik Politikası & KVKK (Mağazaya verilecek URL):** `https://kadro-baykusu.onrender.com/privacy`
 
 ---
 
