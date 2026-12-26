@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemePalette } from '../theme';
+import { evaluateTypingAlignment } from '../engine/typingEngine';
 
 interface KeyboardTestPanelProps {
   theme: ThemePalette;
@@ -31,13 +32,13 @@ const EXAM_PASSAGES = [
     id: 'cmk',
     title: 'Ceza Duruşma Zaptı',
     tag: 'CMK • Resmi',
-    text: 'Mahkememizin açık yargılamasına devam olundu. Sanık müdafii ile katılan vekili duruşma salonunda hazır bulundu. Dosya içerisindeki bilirkişi raporu ve tanık beyanları okunarak taraflara diyecekleri soruldu. Cumhuriyet savcısı esas hakkındaki mütalaasını tekrar ettiğini beyan ederek eksik hususların giderilmesini talep etti. Mahkemece delillerin toplanmış olması ve yargılamanın geldiği aşama dikkate alınarak karar verilmek üzere duruşmanın ertelenmesine oy birliği ile karar verildi. Adalet hizmetlerinin hızlı, şeffaf ve tarafsız yürütülmesi hukuk devletinin temel güvencesidir. Zabıt katibi duruşma sırasında söylenen sözleri eksiksiz ve imla kurallarına uygun şekilde tutanağa geçirmekle yükümlüdür. Dosya içerisindeki tüm müzekkereler kontrol edilerek ilgili kurumlara UYAP üzerinden ivedilikle gönderildi. Taraflara yasal süreler ve istinaf kanun yolu açıkça hatırlatıldı. Karar açıkça okunup usulen anlatıldı.',
+    text: 'Mahkememizin açık yargılamasına devam olundu. Sanık müdafii ile katılan vekili duruşma salonunda hazır bulundu. Dosya içerisindeki bilirkişi raporu ve tanık beyanları okunarak taraflara diyecekleri soruldu. Cumhuriyet savcısı esas hakkındaki mütalaasını tekrar ettiğini beyan ederek eksik hususların giderilmesini talep etti. Mahkemece delillerin toplanmış olması ve yargılamanın geldiği aşama dikkate alınarak karar verilmek üzere duruşmanın ertelenmesine oy birliği ile karar verildi. Adalet hizmetlerinin hızlı, şeffaf ve tarafsız yürütülmesi hukuk devletinin temel güvencesidir. Zabıt katibi duruşma sırasında söylenen sözleri eksiksiz ve imla kurallarına uygun şekilde tutanağa geçirmekle yükümlüdür. Dosya içerisindeki tüm müzekkereler kontrol edilerek ilgili kurumlara UYAP üzerinden ivedilikle gönderildi. Taraflara yasal süreler ve istinaf kanun yolu açıkça hatırlatıldı. Karar açıkça okunup usulen anlatıldı. Duruşma tutanağı mahkeme başkanı, üyeler ve zabıt katibi tarafından elektronik imza ile onaylanarak dosya içerisine kaydedildi. Bir sonraki celsede dinlenmesine karar verilen tanıklar adına zorla getirme müzekkeresi düzenlenmesine ve ilgili kolluk birimine gönderilmesine karar verildi.',
   },
   {
     id: 'dmk',
     title: '657 DMK & Memuriyet',
     tag: '657 DMK',
-    text: 'Devlet memurları Türkiye Cumhuriyeti Anayasasına ve kanunlarına sadakatle bağlı kalmak ve milletin hizmetinde Türk kanunlarını sadakatle uygulamak zorundadır. Kamu hizmetlerinin yürütülmesinde tarafsızlık, eşitlik ve kamu yararı ilkeleri daima ön planda tutulur. Memurlar görevlerini dikkat ve itina ile yerine getirmek ve kendilerine teslim edilen devlet malını korumakla sorumludur. Kurum içi iletişimde nezaket kurallarına uyulması vatandaş memnuniyetini doğrudan artırır. Süresi içinde teslim edilen evraklar kayıt altına alınarak ilgili birimlere ivedilikle sevk edilir. Devlet memurları herhangi bir siyasi partiye üye olamaz, görevlerini yerine getirirken dil, ırk, cinsiyet, siyasi düşünce, felsefi inanç, din ve mezhep ayrımı yapamazlar. Adaylık süresi bir yıldan az iki yıldan çok olamaz. Temel eğitim, hazırlayıcı eğitim ve staj devrelerini başarıyla tamamlayan adayların asaleti onaylanır.',
+    text: 'Devlet memurları Türkiye Cumhuriyeti Anayasasına ve kanunlarına sadakatle bağlı kalmak ve milletin hizmetinde Türk kanunlarını sadakatle uygulamak zorundadır. Kamu hizmetlerinin yürütülmesinde tarafsızlık, eşitlik ve kamu yararı ilkeleri daima ön planda tutulur. Memurlar görevlerini dikkat ve itina ile yerine getirmek ve kendilerine teslim edilen devlet malını korumakla sorumludur. Kurum içi iletişimde nezaket kurallarına uyulması vatandaş memnuniyetini doğrudan artırır. Süresi içinde teslim edilen evraklar kayıt altına alınarak ilgili birimlere ivedilikle sevk edilir. Devlet memurları herhangi bir siyasi partiye üye olamaz, görevlerini yerine getirirken dil, ırk, cinsiyet, siyasi düşünce, felsefi inanç, din ve mezhep ayrımı yapamazlar. Adaylık süresi bir yıldan az iki yıldan çok olamaz. Temel eğitim, hazırlayıcı eğitim ve staj devrelerini başarıyla tamamlayan adayların asaleti onaylanır. Memurlar kanun, tüzük ve yönetmeliklerde belirtilen esaslara uymakla ve amirler tarafından verilen görevleri yerine getirmekle yükümlüdür. Konusu suç teşkil eden emir hiçbir suretle yerine getirilmez; yerine getiren kimse sorumluluktan kurtulamaz.',
   },
   {
     id: 'hmk',
@@ -65,14 +66,6 @@ const EXAM_PASSAGES = [
   },
 ];
 
-function normalizeWord(word: string, strictPunctuation: boolean): string {
-  if (strictPunctuation) return word.trim();
-  return word
-    .trim()
-    .toLocaleLowerCase('tr-TR')
-    .replace(/[.,;:!?"'()[\]{}«»…–—-]/g, '');
-}
-
 export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
   theme,
   isPro = false,
@@ -93,6 +86,10 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
   const [history, setHistory] = useState<KeyboardAttempt[]>([]);
   const [showMistakes, setShowMistakes] = useState(false);
 
+  const passageScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const wordYRef = useRef<Record<number, number>>({});
+  const lastScrolledYRef = useRef<number>(-1);
+
   useEffect(() => {
     (async () => {
       try {
@@ -110,60 +107,38 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
     [activeText]
   );
 
-  // Canlı kelime karşılaştırması
-  const analysis = useMemo(() => {
-    const endsWithSpace = /\s$/.test(typed);
-    const typedTokens = typed.trim() ? typed.trim().split(/\s+/) : [];
-    const committedCount = endsWithSpace ? typedTokens.length : Math.max(0, typedTokens.length - 1);
-    const activeIndex = endsWithSpace ? typedTokens.length : Math.max(0, typedTokens.length - 1);
+  // Metin değiştiğinde kelime konum haritasını sıfırla ve başa kaydır
+  useEffect(() => {
+    wordYRef.current = {};
+    lastScrolledYRef.current = -1;
+    passageScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [activeText]);
 
-    let correct = 0;
-    let wrong = 0;
-    const statuses: Array<'pending' | 'active' | 'correct' | 'wrong'> = targetWords.map(() => 'pending');
-    const mistakes: Array<{ idx: number; expected: string; got: string }> = [];
+  // Canlı akıllı kelime hizalama ve karşılaştırma (kayma ve sahte kırmızı zinciri yok!)
+  const analysis = useMemo(
+    () =>
+      evaluateTypingAlignment({
+        targetWords,
+        rawTyped: typed,
+        strictPunctuation,
+        finished,
+        durationSec,
+        secondsLeft,
+      }),
+    [typed, targetWords, strictPunctuation, finished, durationSec, secondsLeft]
+  );
 
-    const evalCount = finished ? typedTokens.length : committedCount;
-    for (let i = 0; i < Math.min(evalCount, targetWords.length); i++) {
-      const exp = normalizeWord(targetWords[i], strictPunctuation);
-      const got = normalizeWord(typedTokens[i], strictPunctuation);
-      if (exp === got) {
-        correct += 1;
-        statuses[i] = 'correct';
-      } else {
-        wrong += 1;
-        statuses[i] = 'wrong';
-        mistakes.push({ idx: i + 1, expected: targetWords[i], got: typedTokens[i] });
-      }
+  // Kullanıcı yazdıkça metni otomatik olarak aktif satıra kaydır
+  useEffect(() => {
+    const y = wordYRef.current[analysis.activeIndex];
+    if (typeof y !== 'number') return;
+    // Üstte 1 önceki satırı, altta 3-4 sonraki satırı rahat görebilmek için aktif satırı üstten ~32px aşağıda tut
+    const targetY = Math.max(0, y - 32);
+    if (Math.abs(targetY - lastScrolledYRef.current) >= 8) {
+      lastScrolledYRef.current = targetY;
+      passageScrollRef.current?.scrollTo({ y: targetY, animated: true });
     }
-
-    if (!finished && activeIndex < targetWords.length) {
-      statuses[activeIndex] = 'active';
-    }
-
-    const total = correct + wrong;
-    const errorRate = total > 0 ? Math.round((wrong / total) * 100) : 0;
-    const accuracy = total > 0 ? Math.round((correct / total) * 100) : 100;
-    const elapsedSec = Math.max(1, durationSec - secondsLeft);
-    const wpm = Math.round((correct / elapsedSec) * 60);
-    const requiredWords = durationSec === 180 ? 90 : durationSec === 300 ? 150 : 30;
-    const barPercent = Math.min(100, Math.round((correct / requiredWords) * 100));
-    const passed = correct >= requiredWords && errorRate <= 40;
-
-    return {
-      correct,
-      wrong,
-      total,
-      errorRate,
-      accuracy,
-      wpm,
-      requiredWords,
-      barPercent,
-      passed,
-      statuses,
-      mistakes,
-      activeIndex,
-    };
-  }, [typed, targetWords, strictPunctuation, finished, durationSec, secondsLeft]);
+  }, [analysis.activeIndex, activeText]);
 
   const recordAttempt = (snapshot: typeof analysis) => {
     if (snapshot.total === 0) return;
@@ -220,6 +195,8 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
     setRunning(false);
     setFinished(false);
     setShowMistakes(false);
+    lastScrolledYRef.current = -1;
+    passageScrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
   const handleTyping = (val: string) => {
@@ -229,9 +206,17 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
   };
 
   const handleManualFinish = () => {
+    const finalSnapshot = evaluateTypingAlignment({
+      targetWords,
+      rawTyped: typed,
+      strictPunctuation,
+      finished: true,
+      durationSec,
+      secondsLeft,
+    });
     setRunning(false);
     setFinished(true);
-    setTimeout(() => recordAttempt(analysis), 20);
+    recordAttempt(finalSnapshot);
   };
 
   const bestCorrect = useMemo(
@@ -483,41 +468,81 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
           </View>
         </View>
 
-        {/* Canlı Kelime-Kelime Renklendirmeli Metin Kutusu */}
+        {/* Canlı Kelime-Kelime Renklendirmeli & Otomatik Kayan Metin Kutusu */}
         <ScrollView
+          ref={passageScrollRef}
           nestedScrollEnabled
           style={[styles.passageBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
-          contentContainerStyle={{ paddingBottom: 8 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
         >
-          <Text style={[styles.passageText, { color: theme.text }]}>
+          <View style={styles.wordsWrap}>
             {targetWords.map((w, i) => {
               const st = analysis.statuses[i];
+              const isActive = st === 'active';
+              const activeBg =
+                analysis.activeHint === 'typing_wrong'
+                  ? '#FEE2E2'
+                  : analysis.activeHint === 'ready'
+                    ? '#D1FAE5'
+                    : '#F5B700';
+              const activeBorder =
+                analysis.activeHint === 'typing_wrong'
+                  ? '#DC2626'
+                  : analysis.activeHint === 'ready'
+                    ? '#059669'
+                    : '#D99B00';
+              const activeTextColor =
+                analysis.activeHint === 'typing_wrong'
+                  ? '#B91C1C'
+                  : analysis.activeHint === 'ready'
+                    ? '#065F46'
+                    : '#0B2545';
+
               return (
-                <Text
-                  key={`${i}-${w}`}
-                  style={
-                    st === 'correct'
-                      ? { color: theme.success, fontWeight: '700' }
-                      : st === 'wrong'
-                        ? {
-                            color: theme.danger,
-                            fontWeight: '800',
-                            textDecorationLine: 'underline',
-                          }
-                        : st === 'active'
-                          ? {
-                              backgroundColor: '#F5B700',
-                              color: '#0B2545',
-                              fontWeight: '900',
-                            }
-                          : { color: theme.textMuted }
-                  }
+                <View
+                  key={`${passageIdx}-${customMode ? 'c' : 'p'}-${i}`}
+                  onLayout={(e) => {
+                    const nextY = e.nativeEvent.layout.y;
+                    wordYRef.current[i] = nextY;
+                    if (i === analysis.activeIndex && nextY > 32) {
+                      const targetY = Math.max(0, nextY - 32);
+                      if (Math.abs(targetY - lastScrolledYRef.current) >= 8) {
+                        lastScrolledYRef.current = targetY;
+                        passageScrollRef.current?.scrollTo({ y: targetY, animated: true });
+                      }
+                    }
+                  }}
+                  style={[
+                    styles.wordChip,
+                    isActive && {
+                      backgroundColor: activeBg,
+                      borderColor: activeBorder,
+                      borderWidth: 1,
+                    },
+                  ]}
                 >
-                  {w}{' '}
-                </Text>
+                  <Text
+                    style={[
+                      styles.passageWord,
+                      st === 'correct'
+                        ? { color: theme.success, fontWeight: '700' }
+                        : st === 'wrong'
+                          ? {
+                              color: theme.danger,
+                              fontWeight: '800',
+                              textDecorationLine: 'underline',
+                            }
+                          : isActive
+                            ? { color: activeTextColor, fontWeight: '900' }
+                            : { color: theme.textMuted },
+                    ]}
+                  >
+                    {w}
+                  </Text>
+                </View>
               );
             })}
-          </Text>
+          </View>
         </ScrollView>
 
         {/* Yazma Alanı */}
@@ -587,16 +612,25 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
         {/* Aksiyon Butonları */}
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Pressable
-            onPress={handleManualFinish}
-            disabled={finished}
+            onPress={() => (finished ? resetTest(durationSec, passageIdx, customMode) : handleManualFinish())}
             style={[
               styles.btn,
-              { backgroundColor: finished ? theme.border : theme.primary, flex: 1 },
+              { backgroundColor: finished ? theme.navy : theme.primary, flex: 1 },
             ]}
           >
-            <Ionicons name="checkmark-done" size={16} color="#FFFFFF" />
-            <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
-              Bitir & Karne Çıkar
+            <Ionicons
+              name={finished ? 'refresh' : 'checkmark-done'}
+              size={16}
+              color={finished ? '#FFD966' : theme.primaryText}
+            />
+            <Text
+              style={{
+                color: finished ? '#FFD966' : theme.primaryText,
+                fontSize: 13,
+                fontWeight: '800',
+              }}
+            >
+              {finished ? 'Yeni Deneme Başlat' : 'Bitir & Karne Çıkar'}
             </Text>
           </Pressable>
           <Pressable
@@ -651,8 +685,8 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
 
             {showMistakes && analysis.mistakes.length > 0 && (
               <View style={{ marginTop: 6, gap: 4 }}>
-                {analysis.mistakes.slice(0, 12).map((m) => (
-                  <Text key={m.idx} style={{ fontSize: 11.5, color: theme.text }}>
+                {analysis.mistakes.slice(0, 12).map((m, mIdx) => (
+                  <Text key={`${m.idx}-${mIdx}`} style={{ fontSize: 11.5, color: theme.text }}>
                     #{m.idx}. Doğrusu:{' '}
                     <Text style={{ fontWeight: '800', color: theme.success }}>{m.expected}</Text> →
                     Yazılan:{' '}
@@ -761,8 +795,22 @@ const styles = StyleSheet.create({
   progressHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   progressTrack: { height: 8, borderRadius: 999, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 999 },
-  passageBox: { borderRadius: 12, borderWidth: 1, padding: 11, height: 156, overflow: 'hidden' },
-  passageText: { fontSize: 13, lineHeight: 21 },
+  passageBox: { borderRadius: 12, borderWidth: 1, padding: 11, height: 164, overflow: 'hidden' },
+  wordsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    rowGap: 4,
+    columnGap: 5,
+  },
+  wordChip: {
+    paddingHorizontal: 3,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  passageWord: { fontSize: 13.5, lineHeight: 20 },
   inputArea: {
     borderWidth: 1.4,
     borderRadius: 12,
