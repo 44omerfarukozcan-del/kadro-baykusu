@@ -58,12 +58,11 @@ export function calculateDaysLeft(
 }
 
 export function getUserScoreForAnnouncement(profile: UserProfile, announcement: Announcement): number {
-  // Çoklu eğitim düzeyli (2001+3001+4001) resmi sözleşmeli ilanlarda adayın kendi eğitim puanını kullan
-  if (
-    announcement.scoreType !== 'KPSS_SIZ' &&
-    announcement.qualCodes.includes('2001') &&
-    announcement.qualCodes.includes('4001')
-  ) {
+  const explicitKpssEduCodes: string[] = announcement.qualCodes.filter(
+    (c) => c === '2001' || c === '3001' || c === '4001'
+  );
+  // Çoklu eğitim düzeyli (örn. 2001+4001 veya 2001+3001+4001) resmi ilanlarda adayın kendi düzey puanını kullan
+  if (announcement.scoreType !== 'KPSS_SIZ' && explicitKpssEduCodes.length >= 2) {
     return profile.educationLevel === 'lisans'
       ? profile.scores.P3
       : profile.educationLevel === 'onlisans'
@@ -106,24 +105,37 @@ export function evaluateAnnouncementMatch(
     });
   }
 
-  // 2. Eğitim Düzeyi Kontrolü
-  const eduOk = announcement.allowsHigherEdu
-    ? EDU_RANK[profile.educationLevel] >= EDU_RANK[announcement.eduReq]
-    : profile.educationLevel === announcement.eduReq;
+  // 2. Eğitim Düzeyi Kontrolü (KPSS'de her aday yalnızca kendi düzeyinin ilanına başvurabilir!)
+  const userGenericCode = GENERIC_EDU_CODES[profile.educationLevel];
+  const explicitKpssEduCodes: string[] = announcement.qualCodes.filter(
+    (c) => c === '2001' || c === '3001' || c === '4001'
+  );
+  const eduOk =
+    announcement.scoreType !== 'KPSS_SIZ' &&
+    announcement.statusCode !== 'iskur' &&
+    explicitKpssEduCodes.length > 0
+      ? explicitKpssEduCodes.includes(userGenericCode)
+      : announcement.allowsHigherEdu
+        ? EDU_RANK[profile.educationLevel] >= EDU_RANK[announcement.eduReq]
+        : profile.educationLevel === announcement.eduReq;
+
+  const allowedLevelsLabel =
+    explicitKpssEduCodes.length > 0 && announcement.scoreType !== 'KPSS_SIZ'
+      ? explicitKpssEduCodes
+          .map((c) => (c === '2001' ? 'Lise (P94)' : c === '3001' ? 'Önlisans (P93)' : 'Lisans (P3)'))
+          .join(' / ')
+      : EDU_LABEL[announcement.eduReq];
 
   checks.push({
     id: 'education',
     label: 'Eğitim Düzeyi',
     status: eduOk ? 'pass' : 'fail',
     detail: eduOk
-      ? announcement.allowsHigherEdu
-        ? `En az ${EDU_LABEL[announcement.eduReq]} şartını sağlıyorsun (Profilin: ${EDU_LABEL[profile.educationLevel]}).`
-        : `${EDU_LABEL[announcement.eduReq]} düzeyi birebir eşleşiyor.`
-      : `Bu ilan ${EDU_LABEL[announcement.eduReq]} mezunları içindir; profilin ${EDU_LABEL[profile.educationLevel]}.`,
+      ? `${allowedLevelsLabel} şartını sağlıyorsun (Profilin: ${EDU_LABEL[profile.educationLevel]}).`
+      : `Bu ilan ${allowedLevelsLabel} mezunları içindir; profilin ${EDU_LABEL[profile.educationLevel]}.`,
   });
 
   // 3. Bölüm & ÖSYM Nitelik Kodu Kontrolü
-  const userGenericCode = GENERIC_EDU_CODES[profile.educationLevel];
   const accepted = announcement.acceptedDeptCodes;
   const deptOk =
     accepted.includes('ANY') ||

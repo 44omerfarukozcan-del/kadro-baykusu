@@ -193,10 +193,12 @@ export class KadroDatabase {
     for (const ann of current) {
       const isDemo = DEMO_ANNOUNCEMENT_IDS.has(ann.id);
       const isExpired = Boolean(ann.deadlineDate && ann.deadlineDate < todayIso);
+      const isUnverifiedLegacyRg =
+        ann.id.startsWith('rg-') && !(ann.amendmentNote || '').includes('Resmî PDF şartları doğrulandı');
       const staleAuto =
         autoPrefixes.some((pfx) => ann.id.startsWith(pfx) && activeAutoPrefixes.has(pfx)) &&
         !freshIds.has(ann.id);
-      if (isDemo || isExpired || staleAuto) {
+      if (isDemo || isExpired || isUnverifiedLegacyRg || staleAuto) {
         if (this.deleteAnnouncement(ann.id)) {
           removedCount += 1;
         }

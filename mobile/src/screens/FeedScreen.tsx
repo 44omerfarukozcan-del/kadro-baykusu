@@ -79,9 +79,19 @@ function matchesScoreChip(
   savedIds: string[]
 ): boolean {
   if (chip === 'all') return true;
-  if (chip === 'p94') return a.eduReq === 'ortaogretim';
-  if (chip === 'p93') return a.eduReq === 'onlisans' || (a.eduReq === 'ortaogretim' && a.allowsHigherEdu);
-  if (chip === 'p3') return a.eduReq === 'lisans' || a.allowsHigherEdu;
+  const hasEduCodes = a.qualCodes.some((c) => c === '2001' || c === '3001' || c === '4001');
+  if (chip === 'p94') {
+    if (a.scoreType === 'KPSS_SIZ' || a.statusCode === 'iskur') return false;
+    return hasEduCodes ? a.qualCodes.includes('2001') : a.eduReq === 'ortaogretim';
+  }
+  if (chip === 'p93') {
+    if (a.scoreType === 'KPSS_SIZ' || a.statusCode === 'iskur') return false;
+    return hasEduCodes ? a.qualCodes.includes('3001') : a.eduReq === 'onlisans';
+  }
+  if (chip === 'p3') {
+    if (a.scoreType === 'KPSS_SIZ' || a.statusCode === 'iskur') return false;
+    return hasEduCodes ? a.qualCodes.includes('4001') : a.eduReq === 'lisans';
+  }
   if (chip === 'kpsssiz') return a.scoreType === 'KPSS_SIZ' || a.statusCode === 'iskur';
   if (chip === 'city') {
     return (

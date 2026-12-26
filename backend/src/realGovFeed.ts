@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { Announcement, InstitutionCategory, ScoreType, StatusCode } from './types.ts';
+import { analyzeOfficialPdfBuffer } from './pdfAnalyzer.ts';
 
 const TURKISH_MONTHS: Record<string, number> = {
   ocak: 1,
@@ -379,17 +380,18 @@ function classifyAnnouncementDetails(inst: string, rawTitle: string): {
     };
   }
 
-  // 4) İtfaiye Eri / Zabıta Memuru / Zabıt Katibi / Mübaşir / İKM (Çoklu Mezuniyet: Lise-Önlisans-Lisans)
+  // 4) İtfaiye Eri / Zabıta Memuru / Zabıt Katibi / Mübaşir / İKM (PDF okunamazsa muhafazakâr varsayılan: Önlisans/Lisans)
   if (/itfaiye|zabıta|zabıt k[aâ]tib|mübaşir|infaz ve koruma/.test(hay)) {
+    const isAdliye = /zabıt k[aâ]tib|mübaşir|infaz/.test(hay);
     return {
-      statusType: /zabıt k[aâ]tib|mübaşir|infaz/.test(hay) ? '4/B Adliye / CTE Personeli' : '4/A Belediye Memuru',
-      statusCode: /zabıt k[aâ]tib|mübaşir|infaz/.test(hay) ? '4b' : '4a',
-      eduReq: 'ortaogretim',
+      statusType: isAdliye ? '4/B Adliye / CTE Personeli' : '4/A Belediye Memuru',
+      statusCode: isAdliye ? '4b' : '4a',
+      eduReq: isAdliye ? 'ortaogretim' : 'onlisans',
       allowsHigherEdu: true,
-      acceptedDeptCodes: ['ANY'],
-      qualCodes: ['2001', '3001', '4001'],
+      acceptedDeptCodes: isAdliye ? ['2001', '3001', '4001'] : ['3001', '4001'],
+      qualCodes: isAdliye ? ['2001', '3001', '4001'] : ['3001', '4001'],
       scoreType: 'P3',
-      minScore: 60,
+      minScore: isAdliye ? 70 : 60,
       interview: true,
       maxAge: /itfaiye|zabıta/.test(hay) ? 30 : 35,
       officialApplyUrl: 'https://kariyerkapisi.gov.tr',
@@ -419,18 +421,18 @@ function classifyAnnouncementDetails(inst: string, rawTitle: string): {
     };
   }
 
-  // 6) Belediye / Kurum 4-A Memur / VHKİ / Tahsildar / Muhasebeci (Lise/Önlisans/Lisans karması olabilir)
+  // 6) Belediye / Kurum 4-A Memur / VHKİ / Tahsildar / Muhasebeci (PDF doğrulanana kadar güvenli varsayılan: Lisans)
   if (/veri hazırlama|vhki|muhasebeci|memur|tahsildar/.test(hay)) {
     const isBelediye = /belediye/.test(hay);
     return {
       statusType: isBelediye ? '4/A Belediye Memuru' : '4/A Kadrolu Memur',
       statusCode: '4a',
-      eduReq: isBelediye ? 'ortaogretim' : 'lisans',
-      allowsHigherEdu: isBelediye,
-      acceptedDeptCodes: isBelediye ? ['ANY'] : ['4001', '4431', '4421', '4459', '4429'],
-      qualCodes: isBelediye ? ['2001', '3001', '4001'] : ['4001'],
+      eduReq: 'lisans',
+      allowsHigherEdu: false,
+      acceptedDeptCodes: ['4001', '4431', '4421', '4459', '4429'],
+      qualCodes: ['4001'],
       scoreType: 'P3',
-      minScore: isBelediye ? 60 : 70,
+      minScore: isBelediye ? 65 : 70,
       interview: true,
       maxAge: 35,
       officialApplyUrl: 'https://kariyerkapisi.gov.tr',
@@ -439,17 +441,17 @@ function classifyAnnouncementDetails(inst: string, rawTitle: string): {
     };
   }
 
-  // 7) Çoklu Kadrolu Sözleşmeli Personel (Üniversiteler, Bakanlıklar, Belediyeler, DHMİ, OGM vb.)
+  // 7) Genel Sözleşmeli Personel (PDF okunamazsa asla körü körüne Lise'ye açma — güvenli varsayılan Lisans)
   const isKit = /dhmi|devlet hava|tcdd|teiaş|botaş/.test(hay);
   return {
-    statusType: isKit ? '399 KİT / Sözleşmeli' : '4/B Sözleşmeli (Çoklu Kadro)',
+    statusType: isKit ? '399 KİT / Sözleşmeli' : '4/B Sözleşmeli Personel',
     statusCode: isKit ? '4a' : '4b',
-    eduReq: 'ortaogretim',
-    allowsHigherEdu: true,
-    acceptedDeptCodes: ['ANY'],
-    qualCodes: ['2001', '3001', '4001'],
+    eduReq: 'lisans',
+    allowsHigherEdu: false,
+    acceptedDeptCodes: ['4001'],
+    qualCodes: ['4001'],
     scoreType: 'P3',
-    minScore: 60,
+    minScore: 65,
     interview: false,
     maxAge: 35,
     officialApplyUrl: 'https://kariyerkapisi.gov.tr',
@@ -634,7 +636,10 @@ function isDuplicateInstitution(candidateInst: string, existingKeys: Set<string>
  *    Resmî Kamu İlanları Portalından CANLI, BUGÜN AÇIK gerçek ilanları çeker
  *    (Manşet + Belediyeler + Bakanlıklar + Üniversiteler + KİT + Adalet + 1 kontenjanlı yerel alımlar!).
  */
-export async function fetchLiveSbbAnnouncements(limit = 110): Promise<Announcement[]> {
+export async function fetchLiveSbbAnnouncements(
+  limit = 110,
+  cachedById?: Map<string, Announcement>
+): Promise<Announcement[]> {
   const todayIso = getTodayTurkeyIso();
   const res = await fetch('https://kamuilan.sbb.gov.tr/', {
     headers: {
@@ -647,12 +652,29 @@ export async function fetchLiveSbbAnnouncements(limit = 110): Promise<Announceme
   if (!res.ok) {
     throw new Error(`kamuilan.sbb.gov.tr HTTP ${res.status}`);
   }
+  const sessionCookie = res.headers.get('set-cookie')?.split(';')[0] || '';
   const html = await res.text();
 
   const cardRegex =
     /<a[^>]*href=['"](ilanDetay\.aspx\?kod=[^'"]+)['"][^>]*>([\s\S]*?)<\/a>/gi;
 
-  const results: Announcement[] = [];
+  interface SbbCandidate {
+    id: string;
+    idHash: string;
+    encodedKod: string;
+    rawInst: string;
+    rawTitle: string;
+    rawDateRange: string;
+    instClean: string;
+    titleClean: string;
+    lowTitleCheck: string;
+    quota: number;
+    category: InstitutionCategory;
+    cities: string[];
+    parsedDates: { publishDate: string; deadlineDate: string };
+  }
+
+  const candidates: SbbCandidate[] = [];
   const seenKeys = new Set<string>();
 
   for (const m of html.matchAll(cardRegex)) {
@@ -690,10 +712,8 @@ export async function fetchLiveSbbAnnouncements(limit = 110): Promise<Announceme
     }
 
     const lowTitleCheck = rawTitle.toLocaleLowerCase('tr-TR');
-    // İptal ve tek başına düzeltme duyurularını aktif alım listesinden ayıkla
     if (/\biptal\b|iptali|iptal edilmiştir|düzeltme ilanı/.test(lowTitleCheck)) continue;
 
-    // Slider ve düz metin arasında kurum/başlık bölünme farkı olsa da aynı ilanı tekilleştir
     const dedupKey = `${rawInst} ${rawTitle}|${rawDateRange}`
       .toLocaleLowerCase('tr-TR')
       .replace(/[^a-zçğıöşü0-9|]+/g, ' ')
@@ -720,7 +740,6 @@ export async function fetchLiveSbbAnnouncements(limit = 110): Promise<Announceme
     const quota = extractQuota(rawTitle);
     const category = inferCategory(rawInst, rawTitle);
     const cities = detectCities(`${rawInst} ${rawTitle}`, category);
-    const details = classifyAnnouncementDetails(rawInst, rawTitle);
 
     const idHash = crypto
       .createHash('sha1')
@@ -728,102 +747,183 @@ export async function fetchLiveSbbAnnouncements(limit = 110): Promise<Announceme
       .digest('hex')
       .slice(0, 12);
 
-    const siteBase = (process.env.SITE_URL?.trim() || 'https://kadrobaykusu.com').replace(/\/$/, '');
-    const officialPdfUrl = encodedKod
-      ? `${siteBase}/api/official-pdf/sbb?kod=${encodedKod}`
-      : 'https://kamuilan.sbb.gov.tr/';
-
-    const isMultiLevel = details.qualCodes.includes('2001') && details.qualCodes.includes('4001');
-
-    results.push({
+    candidates.push({
       id: `sbb-${idHash}`,
-      institution: instClean,
-      institutionShort: shortenInstitution(rawInst),
-      institutionCategory: category,
-      title: titleClean,
-      positionCode: `SBB-${idHash.slice(0, 6).toUpperCase()}`,
-      statusType: details.statusType,
-      statusCode: details.statusCode,
-      isCentralAtama: false,
-      isEkpss: /ekpss|engelli/.test(lowTitleCheck),
-      eduReq: details.eduReq,
-      allowsHigherEdu: details.allowsHigherEdu,
-      acceptedDeptCodes: details.acceptedDeptCodes,
-      qualCodes: details.qualCodes,
-      scoreType: details.scoreType,
-      minScore: details.minScore,
+      idHash,
+      encodedKod,
+      rawInst,
+      rawTitle,
+      rawDateRange,
+      instClean,
+      titleClean,
+      lowTitleCheck,
       quota,
-      interview: details.interview,
-      interviewMultiplier: details.interview ? 4 : 0,
-      maxAge: details.maxAge,
-      ageCutoffMode: 'deadline_date',
-      ageCutoffLabel: details.maxAge
-        ? `Resmî ilanda belirtilen yaş şartı (genellikle ${details.maxAge} yaş)`
-        : 'Resmî ilan metnindeki yaş şartını kontrol ediniz',
-      needs6225: false,
-      allowsTranscriptFor6225: true,
-      requiredLicenses: [],
-      minYds: /yds|yabancı dil/.test(lowTitleCheck) ? 70 : null,
-      genderReq: 'any',
-      requiresMilitaryDoneOrExempt: false,
-      residenceCityReq: null,
+      category,
       cities,
-      publishDate: parsedDates.publishDate,
-      deadlineDate: parsedDates.deadlineDate,
-      deadlineTime: '23:59',
-      salaryMinNet: details.salaryMinNet,
-      salaryMaxNet: details.salaryMaxNet,
-      salaryNote:
-        'Tahmini 2026 kamu net maaş aralığıdır; kesin unvan ve ek ödemeler resmi ilan PDF metninde yer alır.',
-      workMode: `${cities.join(', ')} • Resmî Başvuru Tarihleri: ${rawDateRange}`,
-      sourceLabel: 'T.C. SBB Kamu İlan',
-      sourceDomain: 'kamuilan.sbb.gov.tr',
-      officialApplyUrl: details.officialApplyUrl,
-      officialPdfUrl,
-      verifiedAtIso: new Date().toISOString(),
-      amendmentNote: `Resmî başvuru takvimi: ${rawDateRange} (T.C. Cumhurbaşkanlığı SBB)`,
-      hasTekzip: false,
-      summary: `${instClean} tarafından yayımlanan güncel resmî ${titleClean} ilanı (${quota} kadro). Başvuru tarihleri: ${rawDateRange}.${
-        isMultiLevel
-          ? ' Lise, Önlisans ve Lisans kadro dağılımı için resmî ilan PDF dosyasını inceleyin.'
-          : ''
-      }`,
-      fullDescription: `${instClean} bünyesinde "${rawTitle}" başlıklı resmî personel alımı T.C. Cumhurbaşkanlığı Strateji ve Bütçe Başkanlığı Kamu İlan Portalında yayımlanmıştır.\n\n• Resmî Başvuru Tarihleri: ${rawDateRange}\n• Kontenjan: ${quota} kişi\n• Şehir: ${cities.join(', ')}\n• Kaynak: kamuilan.sbb.gov.tr\n\nTüm unvan bazlı özel şartlar, bölüm kodları ve başvuru belgeleri için "Resmî İlan Metni (PDF)" butonuna tıklayarak kurumun yayımladığı orijinal PDF belgesini doğrudan görüntüleyebilirsiniz.`,
-      generalConditions: [
-        '657 sayılı Devlet Memurları Kanunu’nun 48. maddesindeki genel şartları taşımak.',
-        `Başvurular ${rawDateRange} tarihleri arasında resmî portal üzerinden kabul edilmektedir.`,
-      ],
-      specialConditions: [
-        isMultiLevel
-          ? 'Bu alım birden fazla unvan içerebilir; mezuniyet ve KPSS taban puanı için resmî PDF metnini kontrol ediniz.'
-          : 'Unvana özel mezuniyet, KPSS puan türü ve belge şartları resmî PDF ilan metninde belirtilmiştir.',
-      ],
-      documents: buildOfficialDocumentChecklist(idHash, details.statusCode, officialPdfUrl, category === 'belediye'),
-      historicalCutoffs: [],
-      poolScores: [],
-      clauses: [
-        {
-          clauseRef: 'T.C. SBB Resmî İlan Kaydı',
-          keywords: ['başvuru', 'tarih', 'şart', 'pdf', 'kontenjan'],
-          text: `${instClean} — ${rawTitle}. Resmî başvuru tarihleri: ${rawDateRange}. Ayrıntılı şartlar orijinal PDF metninde yer alır.`,
-        },
-      ],
-      institutionRating: 4.3,
-      perks: [
-        'Resmî SBB Doğrulamalı',
-        `Tarih: ${rawDateRange}`,
-        quota <= 5 ? `💎 ${quota} Kontenjan` : `${quota} Kadro`,
-      ],
-      sampleInterviewQuestions: details.interview
-        ? [
-            '657 sayılı Devlet Memurları Kanunu’na göre memurların ödev ve sorumlulukları nelerdir?',
-            `${instClean} görev alanları ve kuruma katkınız hakkında ne söyleyebilirsiniz?`,
-          ]
-        : ['Bu ilanın sözlü sınav/mülakat şartı için resmî PDF metnini kontrol ediniz.'],
-      communityNotes: [],
+      parsedDates,
     });
+    if (candidates.length >= limit) break;
+  }
 
-    if (results.length >= limit) break;
+  const siteBase = (process.env.SITE_URL?.trim() || 'https://kadrobaykusu.com').replace(/\/$/, '');
+  const results: Announcement[] = [];
+
+  // 12'li paralel gruplarla her yeni SBB ilanının orijinal PDF'ini okuyup kesin eğitim/puan/yaş şartlarını doğrula
+  // (Daha önce PDF doğrulaması yapılıp veritabanına yazılan ilanlar 0 ms önbellekten gelir!)
+  for (let i = 0; i < candidates.length; i += 12) {
+    const batch = candidates.slice(i, i + 12);
+    const settled = await Promise.allSettled(
+      batch.map(async (c): Promise<Announcement | null> => {
+        const cached = cachedById?.get(c.id);
+        if (cached && cached.amendmentNote?.includes('Resmî PDF şartları doğrulandı')) {
+          return cached;
+        }
+
+        const details = classifyAnnouncementDetails(c.rawInst, c.rawTitle);
+        const officialPdfUrl = c.encodedKod
+          ? `${siteBase}/api/official-pdf/sbb?kod=${c.encodedKod}`
+          : 'https://kamuilan.sbb.gov.tr/';
+
+        let pdfInfo = null;
+        if (c.encodedKod) {
+          try {
+            const pdfRes = await fetch(`https://kamuilan.sbb.gov.tr/ilanDetay.aspx?kod=${c.encodedKod}`, {
+              headers: {
+                'User-Agent': 'Mozilla/5.0',
+                Referer: 'https://kamuilan.sbb.gov.tr/',
+                ...(sessionCookie ? { Cookie: sessionCookie } : {}),
+              },
+              signal: AbortSignal.timeout(9000),
+            });
+            if (pdfRes.ok) {
+              const buf = Buffer.from(await pdfRes.arrayBuffer());
+              pdfInfo = await analyzeOfficialPdfBuffer(buf, c.rawInst, c.rawTitle);
+            }
+          } catch {
+            // PDF indirilemezse güvenli başlık sınıflandırmasıyla devam et
+          }
+        }
+
+        // PDF gerçekte akademik / ihale / iptal ise listeden çıkar!
+        if (pdfInfo?.isNonPersonnelJunk) {
+          return null;
+        }
+
+        const eduReq = pdfInfo ? pdfInfo.eduReq : details.eduReq;
+        const allowsHigherEdu = pdfInfo ? pdfInfo.allowsHigherEdu : details.allowsHigherEdu;
+        const scoreType = pdfInfo ? pdfInfo.scoreType : details.scoreType;
+        const minScore = pdfInfo ? pdfInfo.minScore : details.minScore;
+        const maxAge = pdfInfo && pdfInfo.maxAge !== null ? pdfInfo.maxAge : details.maxAge;
+        const interview = pdfInfo ? pdfInfo.interview : details.interview;
+        const genderReq = pdfInfo ? pdfInfo.genderReq : 'any';
+        const needs6225 = pdfInfo ? pdfInfo.needs6225 : false;
+        const requiredLicenses = pdfInfo ? pdfInfo.requiredLicenses : [];
+        const acceptedDeptCodes = pdfInfo ? pdfInfo.acceptedDeptCodes : details.acceptedDeptCodes;
+        const qualCodes = pdfInfo ? pdfInfo.qualCodes : details.qualCodes;
+        const isMultiLevel = qualCodes.filter((q) => q === '2001' || q === '3001' || q === '4001').length >= 2;
+        const statusCode: StatusCode =
+          pdfInfo?.isKpssSiz && /işçi|işkur/.test(c.lowTitleCheck) ? 'iskur' : details.statusCode;
+
+        const levelBadges = qualCodes
+          .filter((q) => q === '2001' || q === '3001' || q === '4001')
+          .map((q) => (q === '2001' ? 'Lise P94' : q === '3001' ? 'Önlisans P93' : 'Lisans P3'))
+          .join(' / ');
+
+        return {
+          id: c.id,
+          institution: c.instClean,
+          institutionShort: shortenInstitution(c.rawInst),
+          institutionCategory: c.category,
+          title: c.titleClean,
+          positionCode: `SBB-${c.idHash.slice(0, 6).toUpperCase()}`,
+          statusType: details.statusType,
+          statusCode,
+          isCentralAtama: false,
+          isEkpss: /ekpss|engelli/.test(c.lowTitleCheck),
+          eduReq,
+          allowsHigherEdu,
+          acceptedDeptCodes,
+          qualCodes,
+          scoreType,
+          minScore,
+          quota: c.quota,
+          interview,
+          interviewMultiplier: interview ? 4 : 0,
+          maxAge,
+          ageCutoffMode: 'deadline_date',
+          ageCutoffLabel: maxAge
+            ? `Resmî PDF şartı: ${maxAge} yaşını doldurmamış olmak`
+            : 'Resmî ilan metnindeki yaş şartını kontrol ediniz',
+          needs6225,
+          allowsTranscriptFor6225: true,
+          requiredLicenses,
+          minYds: /yds|yabancı dil/.test(c.lowTitleCheck) ? 70 : null,
+          genderReq,
+          requiresMilitaryDoneOrExempt: false,
+          residenceCityReq: null,
+          cities: c.cities,
+          publishDate: c.parsedDates.publishDate,
+          deadlineDate: c.parsedDates.deadlineDate,
+          deadlineTime: '23:59',
+          salaryMinNet: details.salaryMinNet,
+          salaryMaxNet: details.salaryMaxNet,
+          salaryNote:
+            'Tahmini 2026 kamu net maaş aralığıdır; kesin unvan ve ek ödemeler resmi ilan PDF metninde yer alır.',
+          workMode: `${c.cities.join(', ')} • Başvuru: ${c.rawDateRange}`,
+          sourceLabel: 'T.C. SBB Kamu İlan',
+          sourceDomain: 'kamuilan.sbb.gov.tr',
+          officialApplyUrl: details.officialApplyUrl,
+          officialPdfUrl,
+          verifiedAtIso: new Date().toISOString(),
+          amendmentNote: pdfInfo
+            ? `${pdfInfo.pdfSummaryLine} · Başvuru: ${c.rawDateRange}`
+            : `Resmî başvuru takvimi: ${c.rawDateRange} (T.C. Cumhurbaşkanlığı SBB)`,
+          hasTekzip: false,
+          summary: `${c.instClean} tarafından yayımlanan güncel resmî ${c.titleClean} (${c.quota} kadro). Başvuru tarihleri: ${c.rawDateRange}.${
+            levelBadges ? ` Eğitim düzeyi: ${levelBadges}.` : ''
+          }`,
+          fullDescription: `${c.instClean} bünyesinde "${c.rawTitle}" başlıklı resmî personel alımı T.C. Cumhurbaşkanlığı Strateji ve Bütçe Başkanlığı Kamu İlan Portalında yayımlanmıştır.\n\n• Resmî Başvuru Tarihleri: ${c.rawDateRange}\n• Kontenjan: ${c.quota} kişi\n• Eğitim Düzeyi: ${levelBadges || (scoreType === 'KPSS_SIZ' ? "KPSS'siz" : scoreType)}\n• Şehir: ${c.cities.join(', ')}\n• Kaynak: kamuilan.sbb.gov.tr\n\nTüm unvan bazlı özel şartlar, bölüm kodları ve başvuru belgeleri için "Resmî İlan Metni (PDF)" butonuna tıklayarak kurumun yayımladığı orijinal PDF belgesini doğrudan görüntüleyebilirsiniz.`,
+          generalConditions: [
+            '657 sayılı Devlet Memurları Kanunu’nun 48. maddesindeki genel şartları taşımak.',
+            `Başvurular ${c.rawDateRange} tarihleri arasında resmî portal üzerinden kabul edilmektedir.`,
+          ],
+          specialConditions: [
+            isMultiLevel
+              ? `Bu alımda ${levelBadges} düzeyleri yer alır; unvan bazlı özel bölüm şartları için resmî PDF metnini kontrol ediniz.`
+              : `Resmî PDF şartı: ${levelBadges || (scoreType === 'KPSS_SIZ' ? "KPSS'siz" : scoreType)}${minScore > 0 ? ` · En az ${minScore} puan` : ''}${requiredLicenses.length > 0 ? ` · Belge/Ehliyet: ${requiredLicenses.join(', ')}` : ''}.`,
+          ],
+          documents: buildOfficialDocumentChecklist(c.idHash, statusCode, officialPdfUrl, c.category === 'belediye'),
+          historicalCutoffs: [],
+          poolScores: [],
+          clauses: [
+            {
+              clauseRef: 'T.C. SBB Resmî PDF Doğrulaması',
+              keywords: ['başvuru', 'tarih', 'şart', 'pdf', 'kontenjan'],
+              text: `${c.instClean} — ${c.rawTitle}. ${pdfInfo?.pdfSummaryLine || `Başvuru: ${c.rawDateRange}`}.`,
+            },
+          ],
+          institutionRating: 4.3,
+          perks: [
+            pdfInfo ? 'Resmî PDF Doğrulamalı' : 'Resmî SBB Kaydı',
+            `Tarih: ${c.rawDateRange}`,
+            c.quota <= 5 ? `💎 ${c.quota} Kontenjan` : `${c.quota} Kadro`,
+          ],
+          sampleInterviewQuestions: interview
+            ? [
+                '657 sayılı Devlet Memurları Kanunu’na göre memurların ödev ve sorumlulukları nelerdir?',
+                `${c.instClean} görev alanları ve kuruma katkınız hakkında ne söyleyebilirsiniz?`,
+              ]
+            : ['Bu ilanın sözlü sınav/mülakat şartı için resmî PDF metnini kontrol ediniz.'],
+          communityNotes: [],
+        };
+      })
+    );
+
+    for (const item of settled) {
+      if (item.status === 'fulfilled' && item.value) {
+        results.push(item.value);
+      }
+    }
   }
 
   return results;
@@ -1155,13 +1255,29 @@ export async function fetchLiveAdaletPgmCteAnnouncements(
  */
 export async function fetchLiveResmiGazeteAnnouncements(
   existingInstKeys: Set<string>,
-  limit = 16
+  limit = 16,
+  cachedById?: Map<string, Announcement>
 ): Promise<Announcement[]> {
   const todayIso = getTodayTurkeyIso();
-  const results: Announcement[] = [];
   const seen = new Set<string>();
 
-  for (let daysAgo = 0; daysAgo < 3 && results.length < limit; daysAgo++) {
+  interface RgCandidate {
+    id: string;
+    idHash: string;
+    instClean: string;
+    rawLabel: string;
+    fullPdfUrl: string;
+    category: InstitutionCategory;
+    cities: string[];
+    targetIso: string;
+    deadlineDate: string;
+    yyyy: string;
+    mm: string;
+    dd: string;
+  }
+  const candidates: RgCandidate[] = [];
+
+  for (let daysAgo = 0; daysAgo < 3 && candidates.length < 30; daysAgo++) {
     const targetIso = new Date(Date.parse(`${todayIso}T00:00:00Z`) - daysAgo * 86400 * 1000)
       .toISOString()
       .slice(0, 10);
@@ -1200,9 +1316,8 @@ export async function fetchLiveResmiGazeteAnnouncements(
       ) {
         continue;
       }
-      // İhale, emlak satışı, yatırım/yapı işleri ve vakıf üniversitesi ilanlarını ele
       if (
-        /ihale|satış|artırma|kiralama|mahkeme ilanı|icra|milli emlak|yapı işleri|sağlık yatırımları|destek hizmetleri|yatırım ve işletmeler|strateji geliştirme|koç üniversite|bilkent üniversite|avrasya üniversite|sabancı üniversite|yeditepe üniversite|başkent üniversite|bahçeşehir üniversite|bilgi üniversite/.test(
+        /ihale|satış|artırma|kiralama|mahkeme ilanı|icra|milli emlak|yapı işleri|sağlık yatırımları|destek hizmetleri|yatırım ve işletmeler|strateji geliştirme|koç üniversite|bilkent üniversite|avrasya üniversite|sabancı üniversite|yeditepe üniversite|başkent üniversite|bahçeşehir üniversite|bilgi üniversite|kültür üniversite|beykent üniversite|maltepe üniversite|medipol üniversite|istinye üniversite|fenerbahçe üniversite|altınbaş üniversite|arel üniversite|aydın üniversite|gelişim üniversite|kadir has|okan üniversite|özyeğin|tobb ekonomi|ted üniversite|acıbadem|haliç üniversite|nişantaşı üniversite|üsküdar üniversite|yaşar üniversite|izmir ekonomi|lokman hekim|ufuk üniversite|atılım üniversite|çankaya üniversite|toros üniversite/.test(
           lowLabel
         )
       ) {
@@ -1225,91 +1340,146 @@ export async function fetchLiveResmiGazeteAnnouncements(
           .trim()
       );
 
-      // SBB veya ÇŞİDB Yerel Yönetimler'de zaten varsa Resmî Gazete'den çift ekleme
       if (isDuplicateInstitution(instClean, existingInstKeys)) continue;
 
       const category = inferCategory(rawLabel, rawLabel);
       const cities = detectCities(rawLabel, category);
       const idHash = crypto.createHash('sha1').update(fullPdfUrl).digest('hex').slice(0, 12);
-
-      results.push({
+      candidates.push({
         id: `rg-${idHash}`,
-        institution: instClean,
-        institutionShort: shortenInstitution(instClean),
-        institutionCategory: category,
-        title: `Resmî Gazete Güncel İlanı (${dd}.${mm}.${yyyy})`,
-        positionCode: `RG-${yyyy}${mm}${dd}-${results.length + 1}`,
-        statusType:
-          category === 'belediye'
-            ? 'Belediye Resmî İlanı'
-            : category === 'valilik'
-              ? 'Valilik / Kaymakamlık İlanı'
-              : category === 'il_ozel_idare'
-                ? 'İl Özel İdaresi İlanı'
-                : 'Resmî Gazete İlanı',
-        statusCode: category === 'belediye' ? '4a' : '4b',
-        isCentralAtama: false,
-        isEkpss: false,
-        eduReq: 'ortaogretim',
-        allowsHigherEdu: true,
-        acceptedDeptCodes: ['ANY'],
-        qualCodes: ['2001', '3001', '4001'],
-        scoreType: 'P3',
-        minScore: 60,
-        quota: 1,
-        interview: false,
-        interviewMultiplier: 0,
-        maxAge: 35,
-        ageCutoffMode: 'deadline_date',
-        ageCutoffLabel: 'Resmî Gazete PDF ilan metnindeki şartlar geçerlidir',
-        needs6225: false,
-        allowsTranscriptFor6225: true,
-        requiredLicenses: [],
-        minYds: null,
-        genderReq: 'any',
-        requiresMilitaryDoneOrExempt: false,
-        residenceCityReq: null,
+        idHash,
+        instClean,
+        rawLabel,
+        fullPdfUrl,
+        category,
         cities,
-        publishDate: targetIso,
+        targetIso,
         deadlineDate,
-        deadlineTime: '17:00',
-        salaryMinNet: 48000,
-        salaryMaxNet: 60000,
-        salaryNote: 'Kadro unvanı ve başvuru şartları doğrudan Resmî Gazete PDF dosyasında yer alır.',
-        workMode: `${cities.join(', ')} • Resmî Gazete (${dd}.${mm}.${yyyy})`,
-        sourceLabel: 'T.C. Resmî Gazete',
-        sourceDomain: 'resmigazete.gov.tr',
-        officialApplyUrl: fullPdfUrl,
-        officialPdfUrl: fullPdfUrl,
-        verifiedAtIso: new Date().toISOString(),
-        amendmentNote: `Resmî Gazete (${dd}.${mm}.${yyyy}) Çeşitli İlanlar sayısından otomatik eklendi`,
-        hasTekzip: false,
-        summary: `${instClean} tarafından ${dd}.${mm}.${yyyy} tarihli Resmî Gazete'de yayımlanan güncel resmî ilan. Detaylar ve başvuru şartları için orijinal PDF belgesini açabilirsiniz.`,
-        fullDescription: `${instClean} kurumunun ${dd}.${mm}.${yyyy} tarihli T.C. Resmî Gazete Çeşitli İlanlar bölümünde yayımlanan orijinal ilanıdır.\n\nDoğrudan Resmî Gazete PDF belgesini açarak tüm kadro, kontenjan, KPSS puanı ve son başvuru tarihi bilgilerini inceleyebilirsiniz.`,
-        generalConditions: ['Resmî Gazete ilan metninde belirtilen genel ve özel şartları taşımak.'],
-        specialConditions: ['Orijinal Resmî Gazete PDF belgesindeki başvuru adresi ve belgeler geçerlidir.'],
-        documents: buildOfficialDocumentChecklist(
-          idHash,
-          category === 'belediye' ? '4a' : '4b',
-          fullPdfUrl,
-          category === 'belediye'
-        ),
-        historicalCutoffs: [],
-        poolScores: [],
-        clauses: [
-          {
-            clauseRef: `Resmî Gazete ${dd}.${mm}.${yyyy}`,
-            keywords: ['resmi gazete', 'başvuru', 'pdf', 'şart'],
-            text: `${instClean} tarafından ${dd}.${mm}.${yyyy} tarihli Resmî Gazete'de yayımlanmıştır.`,
-          },
-        ],
-        institutionRating: 4.2,
-        perks: [`Resmî Gazete ${dd}.${mm}.${yyyy}`, 'Doğrudan Orijinal PDF'],
-        sampleInterviewQuestions: [],
-        communityNotes: [],
+        yyyy,
+        mm,
+        dd,
       });
+    }
+  }
 
-      if (results.length >= limit) break;
+  const results: Announcement[] = [];
+  // Her Resmî Gazete PDF'ini gerçekten okuyup İhale Yasaklama / Zayi / Profesör-Doçent ilanlarını %100 ele!
+  for (let i = 0; i < candidates.length && results.length < limit; i += 8) {
+    const batch = candidates.slice(i, i + 8);
+    const settled = await Promise.allSettled(
+      batch.map(async (c): Promise<Announcement | null> => {
+        const cached = cachedById?.get(c.id);
+        if (cached && cached.amendmentNote?.includes('Resmî PDF şartları doğrulandı')) {
+          return cached;
+        }
+
+        let pdfInfo = null;
+        try {
+          const pdfRes = await fetch(c.fullPdfUrl, {
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (pdfRes.ok) {
+            const buf = Buffer.from(await pdfRes.arrayBuffer());
+            pdfInfo = await analyzeOfficialPdfBuffer(buf, c.instClean, c.rawLabel);
+          }
+        } catch {
+          return null;
+        }
+
+        // YALNIZCA gerçek kamu personel alımı olduğu PDF'ten kanıtlanan ilanları al!
+        if (!pdfInfo || pdfInfo.isNonPersonnelJunk) {
+          return null;
+        }
+
+        const realTitle = pdfInfo.extractedTitleHint
+          ? toTitleCaseTr(pdfInfo.extractedTitleHint)
+          : `Personel Alım İlanı (Resmî Gazete ${c.dd}.${c.mm}.${c.yyyy})`;
+        const statusCode: StatusCode = pdfInfo.isKpssSiz
+          ? 'iskur'
+          : c.category === 'belediye'
+            ? '4a'
+            : '4b';
+
+        return {
+          id: c.id,
+          institution: c.instClean,
+          institutionShort: shortenInstitution(c.instClean),
+          institutionCategory: c.category,
+          title: realTitle,
+          positionCode: `RG-${c.yyyy}${c.mm}${c.dd}-${c.idHash.slice(0, 4).toUpperCase()}`,
+          statusType:
+            statusCode === 'iskur'
+              ? 'Kamu İşçisi (Resmî Gazete)'
+              : c.category === 'belediye'
+                ? '4/A Belediye Memuru'
+                : '4/B Sözleşmeli Personel',
+          statusCode,
+          isCentralAtama: false,
+          isEkpss: false,
+          eduReq: pdfInfo.eduReq,
+          allowsHigherEdu: pdfInfo.allowsHigherEdu,
+          acceptedDeptCodes: pdfInfo.acceptedDeptCodes,
+          qualCodes: pdfInfo.qualCodes,
+          scoreType: pdfInfo.scoreType,
+          minScore: pdfInfo.minScore,
+          quota: extractQuota(realTitle),
+          interview: pdfInfo.interview,
+          interviewMultiplier: pdfInfo.interview ? 4 : 0,
+          maxAge: pdfInfo.maxAge,
+          ageCutoffMode: 'deadline_date',
+          ageCutoffLabel: pdfInfo.maxAge
+            ? `Resmî Gazete PDF şartı: ${pdfInfo.maxAge} yaşını doldurmamış olmak`
+            : 'Resmî Gazete PDF ilan metnindeki şartlar geçerlidir',
+          needs6225: pdfInfo.needs6225,
+          allowsTranscriptFor6225: true,
+          requiredLicenses: pdfInfo.requiredLicenses,
+          minYds: null,
+          genderReq: pdfInfo.genderReq,
+          requiresMilitaryDoneOrExempt: false,
+          residenceCityReq: null,
+          cities: c.cities,
+          publishDate: c.targetIso,
+          deadlineDate: c.deadlineDate,
+          deadlineTime: '17:00',
+          salaryMinNet: 48000,
+          salaryMaxNet: 60000,
+          salaryNote: 'Kadro unvanı ve başvuru şartları doğrudan Resmî Gazete PDF dosyasında yer alır.',
+          workMode: `${c.cities.join(', ')} • Resmî Gazete (${c.dd}.${c.mm}.${c.yyyy})`,
+          sourceLabel: 'T.C. Resmî Gazete',
+          sourceDomain: 'resmigazete.gov.tr',
+          officialApplyUrl: c.fullPdfUrl,
+          officialPdfUrl: c.fullPdfUrl,
+          verifiedAtIso: new Date().toISOString(),
+          amendmentNote: `${pdfInfo.pdfSummaryLine} · Resmî Gazete (${c.dd}.${c.mm}.${c.yyyy})`,
+          hasTekzip: false,
+          summary: `${c.instClean} tarafından ${c.dd}.${c.mm}.${c.yyyy} tarihli Resmî Gazete'de yayımlanan gerçek personel alımı (${pdfInfo.pdfSummaryLine}).`,
+          fullDescription: `${c.instClean} kurumunun ${c.dd}.${c.mm}.${c.yyyy} tarihli T.C. Resmî Gazete sayısında yayımlanan doğrulanmış personel alım ilanıdır.\n\n• ${pdfInfo.pdfSummaryLine}\n• Orijinal PDF üzerinden şartları inceleyip başvuru yapabilirsiniz.`,
+          generalConditions: ['Resmî Gazete ilan metninde belirtilen genel ve özel şartları taşımak.'],
+          specialConditions: [pdfInfo.pdfSummaryLine],
+          documents: buildOfficialDocumentChecklist(c.idHash, statusCode, c.fullPdfUrl, c.category === 'belediye'),
+          historicalCutoffs: [],
+          poolScores: [],
+          clauses: [
+            {
+              clauseRef: `Resmî Gazete ${c.dd}.${c.mm}.${c.yyyy}`,
+              keywords: ['resmi gazete', 'başvuru', 'pdf', 'şart'],
+              text: `${c.instClean} — ${realTitle} (${pdfInfo.pdfSummaryLine}).`,
+            },
+          ],
+          institutionRating: 4.2,
+          perks: [`Resmî Gazete ${c.dd}.${c.mm}.${c.yyyy}`, 'Resmî PDF Doğrulamalı'],
+          sampleInterviewQuestions: [],
+          communityNotes: [],
+        };
+      })
+    );
+
+    for (const item of settled) {
+      if (item.status === 'fulfilled' && item.value) {
+        results.push(item.value);
+        if (results.length >= limit) break;
+      }
     }
   }
 
@@ -1535,7 +1705,9 @@ export async function fetchLive81ValilikAnnouncements(limit = 35): Promise<Annou
  * 4) T.C. Adalet Bakanlığı PGM & CTE — Adliye & Cezaevi Alımları (pgm/cte.adalet.gov.tr)
  * 5) T.C. Resmî Gazete — Son 3 günün Çeşitli İlanları (resmigazete.gov.tr)
  */
-export async function fetchAllLiveOfficialAnnouncements(): Promise<{
+export async function fetchAllLiveOfficialAnnouncements(
+  cachedById?: Map<string, Announcement>
+): Promise<{
   announcements: Announcement[];
   sbbCount: number;
   valilikCount: number;
@@ -1549,7 +1721,7 @@ export async function fetchAllLiveOfficialAnnouncements(): Promise<{
 
   let sbb: Announcement[] = [];
   try {
-    sbb = await fetchLiveSbbAnnouncements(110);
+    sbb = await fetchLiveSbbAnnouncements(110, cachedById);
   } catch (err) {
     errors.push(`SBB: ${String(err)}`);
   }
@@ -1573,7 +1745,7 @@ export async function fetchAllLiveOfficialAnnouncements(): Promise<{
     fetchLive81ValilikAnnouncements(35),
     fetchLiveCsbYerelYonetimlerAnnouncements(seenInstKeys, 20),
     fetchLiveAdaletPgmCteAnnouncements(seenAdaletKeys, 10),
-    fetchLiveResmiGazeteAnnouncements(seenInstKeys, 16),
+    fetchLiveResmiGazeteAnnouncements(seenInstKeys, 16, cachedById),
   ]);
 
   const valilik = valilikRes.status === 'fulfilled' ? valilikRes.value : [];

@@ -197,7 +197,8 @@ async function syncRealGovernmentAnnouncements(): Promise<{
   totalActive: number;
 }> {
   const todayIso = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const fetched = await fetchAllLiveOfficialAnnouncements();
+  const cachedById = new Map(db.listAnnouncements().map((a) => [a.id, a]));
+  const fetched = await fetchAllLiveOfficialAnnouncements(cachedById);
   if (fetched.announcements.length > 0) {
     const summary = await db.syncRealOfficialAnnouncements(fetched.announcements, todayIso);
     realFeedStatus = {
@@ -926,19 +927,18 @@ bgScanner.unref?.();
 const PORT = Number(process.env.PORT) || 4000;
 async function startServer() {
   await db.initCloudPersistence();
-  try {
-    await syncRealGovernmentAnnouncements();
-  } catch (err) {
-    console.error('[Canlı Resmî İlan İlk Tarama Uyarısı]', (err as Error).message);
-  }
+  // Portu hemen aç (Render sağlık kontrolü anında yanıt versin); canlı PDF tarama arka planda aksın
   app.listen(PORT, () => {
     const modeLabel =
       db.getDbMode() === 'postgres-cloud' ? 'PostgreSQL Bulut Kalıcı' : 'SQLite Yerel';
     console.log(
-      `[Kadro Baykuşu API] http://localhost:${PORT} (${modeLabel}: ${db.getStats().announcementsCount} gerçek resmî ilan • Admin: /admin • KVKK: /privacy • AI: ${
+      `[Kadro Baykuşu API] http://localhost:${PORT} (${modeLabel}: ${db.getStats().announcementsCount} kayıtlı ilan • Admin: /admin • KVKK: /privacy • AI: ${
         process.env.GEMINI_API_KEY?.trim() ? 'Baykuş AI Bulut' : 'Baykuş AI Yerel Motor'
       })`
     );
+  });
+  syncRealGovernmentAnnouncements().catch((err) => {
+    console.error('[Canlı Resmî İlan İlk Tarama Uyarısı]', (err as Error).message);
   });
 }
 startServer();
