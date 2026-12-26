@@ -16,3 +16,5 @@ Ekran*.png
 *.jks
 *.keystore
 *.mobileprovision
+*service-account*.json
+*revenuecat*.json

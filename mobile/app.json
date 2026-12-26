@@ -22,6 +22,9 @@
     },
     "android": {
       "package": "com.kadrobaykusu.app",
+      "permissions": [
+        "com.android.vending.BILLING"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#0B2545",
         "foregroundImage": "./assets/android-icon-foreground.png"
