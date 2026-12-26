@@ -73,6 +73,22 @@ app.get('/privacy', (_req, res) => {
 app.get('/owl-icon.png', (_req, res) => {
   res.sendFile(path.join(publicDir, 'owl-icon.png'));
 });
+app.get(['/apple-touch-icon.png', '/apple-touch-icon-precomposed.png'], (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(publicDir, 'apple-touch-icon.png'));
+});
+app.get('/icon-192.png', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(publicDir, 'icon-192.png'));
+});
+app.get('/icon-512.png', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(publicDir, 'icon-512.png'));
+});
+app.get('/favicon-64.png', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(publicDir, 'favicon-64.png'));
+});
 app.get('/google95c2aa29a42083d0.html', (_req, res) => {
   res.sendFile(path.join(publicDir, 'google95c2aa29a42083d0.html'));
 });
@@ -116,7 +132,21 @@ app.get('/sitemap.xml', (req, res) => {
 // Web Uygulaması Üretim Statik Dosyaları (backend/web-dist varsa tüm alan adında canlı web uygulaması çalışır)
 const webDistDir = path.resolve(process.cwd(), 'web-dist');
 if (fs.existsSync(webDistDir)) {
-  app.use(express.static(webDistDir, { index: 'index.html', maxAge: '1h' }));
+  app.use(
+    express.static(webDistDir, {
+      index: 'index.html',
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        } else if (filePath.endsWith('.ttf') || filePath.includes(`${path.sep}_expo${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+        }
+      },
+    })
+  );
 }
 
 // AI günlük kota koruyucu (maliyet & hız güvenliği)
@@ -744,11 +774,16 @@ app.post('/api/admin/subscriptions/grant', requireAdminAuth, (req, res) => {
   res.json({ ok: true, email: user.email, subscription });
 });
 
-// SPA Fallback: /api, /admin, /privacy dışındaki tüm web rotalarını web-dist/index.html'e yönlendir
+// SPA Fallback: /api, /admin, /privacy ve eksik statik dosyalar dışındaki web rotalarını index.html'e yönlendir
+const STATIC_ASSET_EXT = /\.(?:ttf|otf|woff2?|png|jpe?g|gif|webp|svg|ico|js|css|map|json|txt|xml)$/i;
 app.use((req, res, next) => {
   if (
     req.method === 'GET' &&
     !req.path.startsWith('/api/') &&
+    !req.path.startsWith('/assets/') &&
+    !req.path.startsWith('/fonts/') &&
+    !req.path.startsWith('/_expo/') &&
+    !STATIC_ASSET_EXT.test(req.path) &&
     fs.existsSync(path.join(webDistDir, 'index.html'))
   ) {
     res.sendFile(path.join(webDistDir, 'index.html'));
