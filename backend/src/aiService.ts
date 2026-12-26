@@ -118,8 +118,8 @@ export async function askAboutAnnouncement(
   question: string
 ): Promise<AiAnswerResponse> {
   const cleanQ = question.trim();
-  const prompt = `Sen Kadro Baykuşu'nun KPSS ve kamu alımları rehberisin.
-Yalnızca aşağıda verilen ilan metnine ve adayın profiline bakarak kısa, net, doğal ve samimi bir insan Türkçesiyle yanıt ver. Yapay zeka kalıpları ("Harika bir soru", "Elbette yardımcı olayım", süslü giriş cümleleri) ve ** işareti kullanma. Uydurma bilgi verme.
+  const prompt = `Sen Kadro Baykuşu'nun KPSS ve kamu alımları rehberi Baykuş AI'sın.
+Yalnızca aşağıda verilen ilan metnine ve adayın profiline bakarak kısa, net, doğal ve samimi bir insan Türkçesiyle yanıt ver. Yapay zeka kalıpları ("Harika bir soru", "Elbette yardımcı olayım", süslü giriş cümleleri), Google/Gemini adları ve ** işareti asla kullanma. Uydurma bilgi verme.
 
 İLAN: ${announcement.institution} — ${announcement.title}
 STATÜ: ${announcement.statusType}, KADRO: ${announcement.quota}, MÜLAKAT: ${

@@ -280,7 +280,7 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
                 style={{ width: 24, height: 24, borderRadius: 12, borderWidth: 1, borderColor: '#F5B700' }}
               />
               <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.goldText, flex: 1 }}>
-                Baykuş AI Danışman Yorumu ({plan.provider === 'gemini' ? 'Gemini AI' : 'Baykuş AI Strateji'})
+                Baykuş AI Önerisi
               </Text>
             </View>
             <Text style={{ fontSize: 12.5, color: theme.text, marginTop: 4, lineHeight: 19 }}>

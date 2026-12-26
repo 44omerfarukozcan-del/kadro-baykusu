@@ -207,8 +207,8 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
             </Text>
             <Text style={styles.headerSub}>
               {aiModeLabel === 'gemini'
-                ? 'Canlı yapay zeka bağlı • İlan ve tercih desteği'
-                : 'Yerel destek aktif • İlan maddelerine göre yanıtlar'}
+                ? 'Baykuş AI aktif • İlan ve tercih desteği'
+                : 'Baykuş AI hazır • İlan maddelerine göre yanıtlar'}
             </Text>
           </View>
         </View>

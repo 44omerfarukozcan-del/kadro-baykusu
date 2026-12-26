@@ -635,7 +635,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                 <Text style={[styles.aiAnswer, { color: theme.text }]}>{m.res.answer}</Text>
                 {m.res.citations.length > 0 && (
                   <Text style={[styles.aiCitation, { color: theme.textMuted }]}>
-                    Kaynak: {m.res.citations.join(' • ')} ({m.res.provider === 'gemini' ? 'Gemini AI' : 'Baykuş AI Yerel Motor'})
+                    Kaynak: {m.res.citations.join(' • ')}
                   </Text>
                 )}
               </View>
