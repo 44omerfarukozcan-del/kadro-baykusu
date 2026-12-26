@@ -34,6 +34,8 @@ export interface UserProfile {
   preferredCities: string[];
   hasCert6225: boolean;
   hasTranscriptComputerCourse: boolean;
+  certificates?: string[];
+  customCertificates?: string[];
   driverLicenses: string[];
   ydsScore: number;
   currentlyWorking4B: boolean;

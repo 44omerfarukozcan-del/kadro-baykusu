@@ -18,6 +18,13 @@ import { AuthSession, EducationLevel, UserProfile } from '../types';
 import { ThemePalette } from '../theme';
 import { TURKISH_CITIES } from '../data/announcements';
 import { FULL_DEPARTMENT_OPTIONS } from '../data/departmentsCatalog';
+import {
+  CERTIFICATE_CATEGORIES,
+  CERTIFICATES_CATALOG,
+  CertificateCategory,
+  DRIVER_LICENSE_OPTIONS,
+  getEffectiveCertificateIds,
+} from '../data/certificatesCatalog';
 import { DepartmentPickerField } from '../components/DepartmentPickerField';
 import { PRIVACY_POLICY_URL } from '../config';
 import { SUBSCRIPTION_PLANS, SubscriptionState } from '../components/PaywallModal';
@@ -79,6 +86,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 }) => {
   const [openSection, setOpenSection] = useState<EditableSection>(null);
   const [cityQuery, setCityQuery] = useState('');
+  const [certQuery, setCertQuery] = useState('');
+  const [certCategory, setCertCategory] = useState<CertificateCategory>('all');
+  const [customCertInput, setCustomCertInput] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [scoreInputs, setScoreInputs] = useState({
     primary: '',
@@ -203,14 +213,65 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     .filter(Boolean)
     .join(' · ');
 
-  const certSummary =
-    profile.hasCert6225 && profile.hasTranscriptComputerCourse
-      ? '6225 Sertifika + Transkript bilgisayar dersi'
-      : profile.hasCert6225
-        ? 'MEB Onaylı 6225 Bilgisayar Sertifikası'
-        : profile.hasTranscriptComputerCourse
-          ? 'Transkriptte bilgisayar dersi (6225 eşdeğeri)'
-          : 'Henüz belge/sertifika eklenmedi';
+  const effectiveCertIds = useMemo(() => getEffectiveCertificateIds(profile), [profile]);
+  const customCerts = profile.customCertificates || [];
+
+  const toggleCertificate = (certId: string) => {
+    const exists = effectiveCertIds.includes(certId);
+    const nextIds = exists
+      ? effectiveCertIds.filter((id) => id !== certId)
+      : [...effectiveCertIds, certId];
+    onUpdateProfile({
+      ...profile,
+      certificates: nextIds,
+      hasCert6225: nextIds.includes('cert_6225'),
+      hasTranscriptComputerCourse: nextIds.includes('cert_6225_transkript'),
+    });
+  };
+
+  const handleAddCustomCert = () => {
+    const clean = customCertInput.trim();
+    if (clean.length < 2) return;
+    if (customCerts.some((c) => c.toLocaleLowerCase('tr-TR') === clean.toLocaleLowerCase('tr-TR'))) {
+      setCustomCertInput('');
+      return;
+    }
+    onUpdateProfile({
+      ...profile,
+      customCertificates: [...customCerts, clean],
+    });
+    setCustomCertInput('');
+  };
+
+  const handleRemoveCustomCert = (label: string) => {
+    onUpdateProfile({
+      ...profile,
+      customCertificates: customCerts.filter((c) => c !== label),
+    });
+  };
+
+  const filteredCertCatalog = useMemo(() => {
+    const q = certQuery.trim().toLocaleLowerCase('tr-TR');
+    return CERTIFICATES_CATALOG.filter((item) => {
+      if (certCategory !== 'all' && item.category !== certCategory) return false;
+      if (!q) return true;
+      return `${item.title} ${item.shortTitle} ${item.codeHint} ${item.description}`
+        .toLocaleLowerCase('tr-TR')
+        .includes(q);
+    });
+  }, [certQuery, certCategory]);
+
+  const certSummary = useMemo(() => {
+    const labels: string[] = [];
+    for (const id of effectiveCertIds) {
+      const found = CERTIFICATES_CATALOG.find((c) => c.id === id);
+      if (found) labels.push(found.shortTitle);
+    }
+    for (const c of customCerts) labels.push(c);
+    if (labels.length === 0) return '28+ kamu belgesi içinden seç veya özel belge ekle';
+    if (labels.length <= 2) return labels.join(' · ');
+    return `${labels.slice(0, 2).join(' · ')} (+${labels.length - 2} belge daha)`;
+  }, [effectiveCertIds, customCerts]);
 
   const specialSummary = [
     profile.currentlyWorking4B ? '4/B çalışan' : '4/B değil',
@@ -661,14 +722,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
       {openSection === 'licenses' && (
         <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
-          <Text style={[styles.label, { color: theme.textMuted }]}>Sahip Olduğun Sürücü Belgeleri</Text>
+          <Text style={[styles.label, { color: theme.textMuted }]}>
+            Sahip Olduğun Sürücü Belgeleri (Tüm Resmî Sınıflar)
+          </Text>
           <View style={styles.chipsWrap}>
-            {['B', 'C', 'D', 'E', 'A2'].map((lic) => {
-              const active = profile.driverLicenses.includes(lic);
+            {DRIVER_LICENSE_OPTIONS.map((opt) => {
+              const active = profile.driverLicenses.includes(opt.code);
               return (
                 <Pressable
-                  key={lic}
-                  onPress={() => toggleDriverLicense(lic)}
+                  key={opt.code}
+                  onPress={() => toggleDriverLicense(opt.code)}
                   style={[
                     styles.chip,
                     {
@@ -678,7 +741,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   ]}
                 >
                   <Text style={{ fontSize: 12.5, fontWeight: '800', color: active ? '#FFFFFF' : theme.textMuted }}>
-                    {lic} Sınıfı
+                    {opt.label} {opt.hint ? `(${opt.hint})` : 'Sınıfı'}
                   </Text>
                 </Pressable>
               );
@@ -698,7 +761,23 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <Ionicons name="document-attach-outline" size={20} color={theme.goldText} />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.rowTitle, { color: theme.text }]}>Belgeler ve sertifikalar</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={[styles.rowTitle, { color: theme.text }]}>Belgeler ve sertifikalar</Text>
+            {effectiveCertIds.length + customCerts.length > 0 && (
+              <View
+                style={{
+                  backgroundColor: theme.successSoft,
+                  paddingHorizontal: 7,
+                  paddingVertical: 1.5,
+                  borderRadius: 999,
+                }}
+              >
+                <Text style={{ fontSize: 10.5, fontWeight: '800', color: theme.success }}>
+                  {effectiveCertIds.length + customCerts.length} Seçili
+                </Text>
+              </View>
+            )}
+          </View>
           <Text style={[styles.rowSub, { color: theme.textMuted }]} numberOfLines={2}>
             {certSummary}
           </Text>
@@ -712,35 +791,173 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
       {openSection === 'certs' && (
         <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.switchTitle, { color: theme.text }]}>
-                MEB Onaylı 6225 Bilgisayar Sertifikam Var
-              </Text>
-              <Text style={[styles.switchSub, { color: theme.textMuted }]}>
-                VHKİ ve Büro Personeli ilanlarında tam onay verir.
-              </Text>
-            </View>
-            <Switch
-              value={profile.hasCert6225}
-              onValueChange={(v) => onUpdateProfile({ ...profile, hasCert6225: v })}
-              trackColor={{ true: theme.success }}
-            />
+          <Text style={[styles.editorTitle, { color: theme.text }]}>
+            Kamu Sertifikaları & Özel Belgeler ({effectiveCertIds.length + customCerts.length} Seçili)
+          </Text>
+          <Text style={{ fontSize: 12, color: theme.textMuted, lineHeight: 17 }}>
+            Sahip olduğun tüm belgeleri işaretle; Özel Güvenlik (5188), SRC, Psikoteknik, Hijyen, Kalorifer,
+            Gemi Adamı, 6225 veya özel sertifika isteyen ilanlar profilinle birebir eşleşsin.
+          </Text>
+
+          {/* Canlı Sertifika Arama */}
+          <TextInput
+            value={certQuery}
+            onChangeText={setCertQuery}
+            placeholder="Belge veya sertifika ara (örn. SRC, 5188, Hijyen, 6225, Kalorifer, MYK)..."
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+          />
+
+          {/* 7 Kategori Sekmesi */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {CERTIFICATE_CATEGORIES.map((cat) => {
+              const active = certCategory === cat.key;
+              return (
+                <Pressable
+                  key={cat.key}
+                  onPress={() => setCertCategory(cat.key)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? theme.primary : theme.surfaceAlt,
+                      borderColor: active ? theme.primary : theme.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: active ? '800' : '600',
+                      color: active ? '#FFFFFF' : theme.textMuted,
+                    }}
+                  >
+                    {cat.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {/* Seçilebilir Belge Listesi */}
+          <View style={{ gap: 7, maxHeight: 340 }}>
+            <ScrollView nestedScrollEnabled showsVerticalScrollIndicator contentContainerStyle={{ gap: 7 }}>
+              {filteredCertCatalog.map((item) => {
+                const selected = effectiveCertIds.includes(item.id);
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => toggleCertificate(item.id)}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      padding: 10,
+                      borderRadius: 12,
+                      borderWidth: 1.2,
+                      borderColor: selected ? theme.success : theme.border,
+                      backgroundColor: selected ? theme.successSoft : theme.bg,
+                    }}
+                  >
+                    <Ionicons
+                      name={selected ? 'checkbox' : 'square-outline'}
+                      size={20}
+                      color={selected ? theme.success : theme.textMuted}
+                      style={{ marginTop: 1 }}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.text }}>
+                          {item.title}
+                        </Text>
+                        <View
+                          style={{
+                            backgroundColor: selected ? theme.surface : theme.goldSoft,
+                            paddingHorizontal: 6,
+                            paddingVertical: 1.5,
+                            borderRadius: 6,
+                          }}
+                        >
+                          <Text style={{ fontSize: 10, fontWeight: '800', color: theme.goldText }}>
+                            {item.codeHint}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 2, lineHeight: 16 }}>
+                        {item.description}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+              {filteredCertCatalog.length === 0 && (
+                <Text style={{ fontSize: 12, color: theme.textMuted, textAlign: 'center', paddingVertical: 10 }}>
+                  Aramana uyan katalog belgesi yok — hemen aşağıdan kendi özel sertifikanı ekleyebilirsin.
+                </Text>
+              )}
+            </ScrollView>
           </View>
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.switchTitle, { color: theme.text }]}>
-                Transkriptte Bilgisayar Dersi Aldım (6225 Eşdeğeri)
-              </Text>
-              <Text style={[styles.switchSub, { color: theme.textMuted }]}>
-                Sertifika olmadan 6225 şartını eşdeğerlikle geçmeni sağlar.
-              </Text>
+
+          {/* Listede Olmayan Özel Sertifika / Belge Ekleme */}
+          <View
+            style={{
+              borderTopWidth: 1,
+              borderTopColor: theme.border,
+              paddingTop: 10,
+              gap: 8,
+            }}
+          >
+            <Text style={[styles.label, { color: theme.textMuted }]}>
+              Listede Olmayan Farklı Bir Sertifikan mı Var? Ekle:
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput
+                value={customCertInput}
+                onChangeText={setCustomCertInput}
+                onSubmitEditing={handleAddCustomCert}
+                placeholder="Örn: Osmanlıca Arşiv, İHA-1 Drone, Yangın Eğitici, Dalgıç..."
+                placeholderTextColor={theme.textMuted}
+                style={[
+                  styles.input,
+                  { flex: 1, backgroundColor: theme.bg, borderColor: theme.border, color: theme.text },
+                ]}
+              />
+              <Pressable
+                onPress={handleAddCustomCert}
+                style={{
+                  backgroundColor: theme.navy,
+                  borderRadius: 11,
+                  paddingHorizontal: 14,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ color: '#FFD966', fontSize: 12.5, fontWeight: '900' }}>+ Ekle</Text>
+              </Pressable>
             </View>
-            <Switch
-              value={profile.hasTranscriptComputerCourse}
-              onValueChange={(v) => onUpdateProfile({ ...profile, hasTranscriptComputerCourse: v })}
-              trackColor={{ true: theme.warning }}
-            />
+
+            {customCerts.length > 0 && (
+              <View style={styles.chipsWrap}>
+                {customCerts.map((c) => (
+                  <Pressable
+                    key={c}
+                    onPress={() => handleRemoveCustomCert(c)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: theme.goldSoft,
+                        borderColor: theme.gold,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 5,
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: theme.goldText }}>{c}</Text>
+                    <Ionicons name="close-circle" size={15} color={theme.goldText} />
+                  </Pressable>
+                ))}
+              </View>
+            )}
           </View>
         </View>
       )}

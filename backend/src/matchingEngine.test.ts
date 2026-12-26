@@ -563,4 +563,36 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.ok(db.getAnnouncementById('rg-fresh-today-3'));
     assert.equal(db.getAnnouncementById('rg-expired-clean-2'), null);
   });
+
+  it('Özel Güvenlik (5188), Gemi Adamı/STCW ve kullanıcı özel sertifikalarını ilan eşleştirmesinde doğru kontrol eder', () => {
+    const gemiJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'tarim-gemi-test',
+      title: '2 Sözleşmeli Gemi Adamı Alımı',
+      summary: 'Gemi Adamı Cüzdanı ve STCW sertifikası şartıyla personel alımı.',
+      needs6225: false,
+    };
+
+    const withoutCert = evaluateAnnouncementMatch(gemiJob, {
+      ...baseProfile,
+      certificates: [],
+      customCertificates: [],
+    });
+    const gemiCheckFail = withoutCert.checks.find((c) => c.id === 'cert_gemi');
+    assert.ok(gemiCheckFail);
+    assert.equal(gemiCheckFail.status, 'fail');
+
+    const withCatalogCert = evaluateAnnouncementMatch(gemiJob, {
+      ...baseProfile,
+      certificates: ['cert_gemi_adami'],
+    });
+    assert.equal(withCatalogCert.checks.find((c) => c.id === 'cert_gemi')?.status, 'pass');
+
+    const withCustomCert = evaluateAnnouncementMatch(gemiJob, {
+      ...baseProfile,
+      certificates: [],
+      customCertificates: ['STCW Gemi Adamı Cüzdanı'],
+    });
+    assert.equal(withCustomCert.checks.find((c) => c.id === 'cert_gemi')?.status, 'pass');
+  });
 });

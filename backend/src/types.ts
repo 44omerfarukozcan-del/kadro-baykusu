@@ -44,6 +44,8 @@ export interface UserProfile {
   preferredCities: string[];
   hasCert6225: boolean;
   hasTranscriptComputerCourse: boolean;
+  certificates?: string[];
+  customCertificates?: string[];
   driverLicenses: string[]; // ['B', 'C', ...]
   ydsScore: number;
   currentlyWorking4B: boolean; // 4/B 1 yıl bekleme cezası kalkanı!

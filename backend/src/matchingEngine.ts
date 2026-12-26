@@ -243,6 +243,129 @@ export function evaluateAnnouncementMatch(
     }
   }
 
+  // 6b. Özel Belge & Sertifika Şartları (5188 Güvenlik, SRC, Psikoteknik, Gemi Adamı, Avukatlık, Hijyen, Kalorifer vb.)
+  const annCertText = [
+    announcement.title,
+    announcement.summary,
+    ...(announcement.specialConditions || []),
+    ...(announcement.documents || []).map((d) => d.name),
+  ]
+    .join(' ')
+    .toLocaleLowerCase('tr-TR');
+  const userCertSet = new Set<string>(profile.certificates || []);
+  const customCertList = (profile.customCertificates || []).map((c) => c.toLocaleLowerCase('tr-TR'));
+  const hasProfileCert = (ids: string[], customRe?: RegExp) =>
+    ids.some((id) => userCertSet.has(id)) ||
+    (customRe ? customCertList.some((c) => customRe.test(c)) : false);
+
+  const specialCertRules: Array<{
+    id: string;
+    label: string;
+    detect: RegExp;
+    matched: () => boolean;
+    tip: string;
+  }> = [
+    {
+      id: 'cert_ogg',
+      label: /silahlı\s+özel\s+güvenlik|5188.*silahlı/i.test(annCertText)
+        ? 'Özel Güvenlik Kimlik Kartı (Silahlı — 5188)'
+        : 'Özel Güvenlik Kimlik Kartı (5188)',
+      detect: /5188 sayılı|özel güvenlik kimlik|silahlı\s+özel\s+güvenlik|silahsız\s+özel\s+güvenlik/i,
+      matched: () =>
+        /silahlı\s+özel\s+güvenlik|5188.*silahlı/i.test(annCertText)
+          ? hasProfileCert(['cert_ogg_silahli'], /silahlı.*güvenlik|5188.*silahlı/i)
+          : hasProfileCert(['cert_ogg_silahli', 'cert_ogg_silahsiz'], /özel güvenlik|5188/i),
+      tip: 'Profilim > Belgeler ve sertifikalar bölümünden Özel Güvenlik (5188) kartını işaretleyebilirsin.',
+    },
+    {
+      id: 'cert_src',
+      label: 'SRC Mesleki Yeterlilik Belgesi',
+      detect: /\bsrc\s*[1-5]?\s*(?:belge|sertifika|sahip)/i,
+      matched: () =>
+        hasProfileCert(['cert_src1_2', 'cert_src3_4', 'cert_src5_adr'], /\bsrc\b/i),
+      tip: 'Profilim > Belgeler ve sertifikalar > SRC & Ulaşım bölümünden SRC belgeni ekle.',
+    },
+    {
+      id: 'cert_psikoteknik',
+      label: 'Psikoteknik Değerlendirme Belgesi',
+      detect: /psikoteknik/i,
+      matched: () => hasProfileCert(['cert_psikoteknik'], /psikoteknik/i),
+      tip: 'Şoför ilanlarında SRC yanında Psikoteknik belgesi istenir; Profilim > Belgeler bölümünden ekle.',
+    },
+    {
+      id: 'cert_gemi',
+      label: 'Gemi Adamı Cüzdanı / STCW Sertifikası',
+      detect: /gemi adam|stcw/i,
+      matched: () => hasProfileCert(['cert_gemi_adami'], /gemi|stcw/i),
+      tip: 'Profilim > Belgeler ve sertifikalar > SRC & Ulaşım bölümünden Gemi Adamı / STCW belgeni ekle.',
+    },
+    {
+      id: 'cert_avukat',
+      label: 'Avukatlık Ruhsatnamesi (Baro Kaydı)',
+      detect: /avukatlık ruhsat|\bavukat\s+alımı\b/i,
+      matched: () => hasProfileCert(['cert_avukatlik'], /avukat/i),
+      tip: 'Profilim > Belgeler ve sertifikalar > Uzmanlık bölümünden Avukatlık Ruhsatını işaretle.',
+    },
+    {
+      id: 'cert_kalorifer',
+      label: 'Kalorifer Ateşçiliği Sertifikası',
+      detect: /kalorifer ateşçi|doğalgaz yakıcı/i,
+      matched: () => hasProfileCert(['cert_kalorifer'], /kalorifer/i),
+      tip: 'Profilim > Belgeler ve sertifikalar > Destek & MYK bölümünden Kalorifer Ateşçiliği belgeni ekle.',
+    },
+    {
+      id: 'cert_hijyen',
+      label: 'MEB Onaylı Hijyen Belgesi',
+      detect: /hijyen belge|hijyen sertifika/i,
+      matched: () => hasProfileCert(['cert_hijyen'], /hijyen/i),
+      tip: 'Profilim > Belgeler ve sertifikalar > Destek & MYK bölümünden Hijyen belgeni ekle.',
+    },
+    {
+      id: 'cert_operator',
+      label: 'İş Makinesi Operatörlük Belgesi',
+      detect: /operatörlük belgesi|forklift.*belge|ekskavatör.*belge/i,
+      matched: () =>
+        hasProfileCert(['cert_operator_g'], /operatör|forklift|ekskavatör/i) ||
+        profile.driverLicenses.includes('G'),
+      tip: 'Profilim > Belgeler ve sertifikalar veya Ehliyet (G) bölümünden ekleyebilirsin.',
+    },
+    {
+      id: 'cert_ascilik',
+      label: 'Aşçılık Kalfalık / Ustalık veya MYK Belgesi',
+      detect: /aşçılık.*(?:belge|sertifika|ustalık|kalfalık|myk)|aşçı.*(?:ustalık|kalfalık)/i,
+      matched: () => hasProfileCert(['cert_ascilik', 'cert_myk_ustalik'], /aşçı/i),
+      tip: 'Profilim > Belgeler ve sertifikalar > Destek & MYK bölümünden Aşçılık belgeni ekle.',
+    },
+    {
+      id: 'cert_isg',
+      label: 'İş Sağlığı ve Güvenliği (İSG) Uzmanlığı',
+      detect: /iş güvenliği uzmanı\s*(?:alımı|sertifika|belge)/i,
+      matched: () => hasProfileCert(['cert_isg'], /isg|iş güvenliği/i),
+      tip: 'Profilim > Belgeler ve sertifikalar > Destek & MYK bölümünden İSG belgeni ekle.',
+    },
+    {
+      id: 'cert_hasta_yasli',
+      label: 'Hasta ve Yaşlı Bakım Sertifikası',
+      detect: /hasta ve yaşlı bakım.*(?:sertifika|belge)|yaşlı bakım.*(?:sertifika|belge)/i,
+      matched: () => hasProfileCert(['cert_hasta_yasli'], /bakım/i),
+      tip: 'Profilim > Belgeler ve sertifikalar > Uzmanlık bölümünden Hasta & Yaşlı Bakım belgeni ekle.',
+    },
+  ];
+
+  for (const rule of specialCertRules) {
+    if (!rule.detect.test(annCertText)) continue;
+    const ok = rule.matched();
+    checks.push({
+      id: rule.id,
+      label: rule.label,
+      status: ok ? 'pass' : 'fail',
+      detail: ok
+        ? `${rule.label} profilinde kayıtlı — şartı sağlıyorsun.`
+        : `Bu ilanda ${rule.label} isteniyor; profilinde kayıtlı görünmüyor.`,
+      actionTip: ok ? undefined : rule.tip,
+    });
+  }
+
   // 7. Sürücü Belgesi Şartı
   if (announcement.requiredLicenses.length > 0) {
     const missingLicenses = announcement.requiredLicenses.filter(
