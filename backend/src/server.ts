@@ -238,7 +238,7 @@ app.post(
         error?: string;
       };
       if (body.error || !body.id_token) {
-        res.redirect('/#auth_error=apple_cancelled');
+        res.redirect(303, '/#auth_error=apple_cancelled');
         return;
       }
       let parsedName: string | undefined;
@@ -267,10 +267,10 @@ app.post(
         provider: 'apple',
         is_new: result.isNewUser ? '1' : '0',
       });
-      res.redirect(`/#${frag.toString()}`);
+      res.redirect(303, `/#${frag.toString()}`);
     } catch (err) {
       const msg = encodeURIComponent((err as Error).message || 'Apple ile giriş başarısız.');
-      res.redirect(`/#auth_error=${msg}`);
+      res.redirect(303, `/#auth_error=${msg}`);
     }
   }
 );

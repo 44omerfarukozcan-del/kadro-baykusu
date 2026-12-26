@@ -161,6 +161,8 @@ if (fs.existsSync(indexPath)) {
   <meta name="twitter:title" content="Kadro Baykuşu — KPSS İlanları, Klavye Testi ve Mülakat Hazırlık" />
   <meta name="twitter:description" content="81 il kamu ilanları, puanına göre eşleştirme, zabıt katibi klavye testi ve mülakat soruları." />
   <meta name="twitter:image" content="/owl-icon.png" />${fontPreloadAndCss}
+  <script src="https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js" async></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",

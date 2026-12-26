@@ -39,6 +39,56 @@ interface AuthModalProps {
 
 type AuthStep = 'choose' | 'email-enter' | 'email-otp' | 'social-preview';
 
+interface AppleIdSignInResponse {
+  authorization?: {
+    code?: string;
+    id_token?: string;
+    state?: string;
+  };
+  user?: {
+    email?: string;
+    name?: { firstName?: string; lastName?: string };
+  };
+}
+
+interface GsiPromptNotification {
+  isDisplayed?: () => boolean;
+  isNotDisplayed?: () => boolean;
+  isSkippedMoment?: () => boolean;
+  isDismissedMoment?: () => boolean;
+  getDismissedReason?: () => string;
+}
+
+interface WebAuthWindow {
+  AppleID?: {
+    auth?: {
+      init: (config: {
+        clientId: string;
+        scope: string;
+        redirectURI: string;
+        state: string;
+        nonce?: string;
+        usePopup: boolean;
+      }) => void;
+      signIn: () => Promise<AppleIdSignInResponse>;
+    };
+  };
+  google?: {
+    accounts?: {
+      id?: {
+        initialize: (config: {
+          client_id: string;
+          use_fedcm_for_prompt?: boolean;
+          auto_select?: boolean;
+          cancel_on_tap_outside?: boolean;
+          callback: (resp: { credential?: string }) => void;
+        }) => void;
+        prompt: (cb?: (notification: GsiPromptNotification) => void) => void;
+      };
+    };
+  };
+}
+
 export const AuthModal: React.FC<AuthModalProps> = ({
   visible,
   theme,
@@ -62,6 +112,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [socialEmail, setSocialEmail] = useState('');
   const [socialName, setSocialName] = useState('');
   const [serverProviders, setServerProviders] = useState<AuthProvidersConfig | null>(null);
+
+  // Açılışta sunucu OAuth yapılandırmasını önceden yükle (iOS Safari user-gesture korunumu için)
+  useEffect(() => {
+    fetchAuthProvidersConfig().then(setServerProviders).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!visible) {
@@ -114,11 +169,49 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
       }
 
-      // Web'de Apple Services ID tanımlıysa gerçek Apple form_post OAuth sayfasına yönlendir
+      // Web'de Apple Services ID tanımlıysa önce Apple JS SDK (usePopup: true — iOS Safari & PWA'da
+      // Face ID doğrudan sayfa içinde tamamlanır, iCloud web girişine atmaz), yoksa form_post fallback
       const appleServiceId =
         serverProviders?.appleServiceId || process.env.EXPO_PUBLIC_APPLE_SERVICE_ID;
       if (Platform.OS === 'web' && appleServiceId && typeof window !== 'undefined') {
         const redirectUri = `${window.location.origin}/api/auth/apple/callback`;
+        const nonce = String(Date.now());
+        const appleSdk = (window as unknown as WebAuthWindow).AppleID?.auth;
+        if (appleSdk) {
+          try {
+            appleSdk.init({
+              clientId: appleServiceId,
+              scope: 'name email',
+              redirectURI: redirectUri,
+              state: 'apple_oauth',
+              nonce,
+              usePopup: true,
+            });
+            const data = await appleSdk.signIn();
+            const idToken = data?.authorization?.id_token;
+            if (!idToken) {
+              throw new Error('Apple kimlik belirteci alınamadı.');
+            }
+            const assembledName = [data.user?.name?.firstName, data.user?.name?.lastName]
+              .filter(Boolean)
+              .join(' ')
+              .trim();
+            const res = await loginWithOAuthProvider({
+              provider: 'apple',
+              identityToken: idToken,
+              email: data.user?.email || undefined,
+              fullName: assembledName || undefined,
+            });
+            onAuthSuccess({ token: res.token, user: res.user }, res.isNewUser);
+            return;
+          } catch (appleErr) {
+            const errCode = (appleErr as { error?: string })?.error;
+            if (errCode === 'popup_closed_by_user' || errCode === 'user_cancelled_authorize') {
+              return;
+            }
+            // Tarayıcı popup'ı desteklemezse form_post yönlendirmesine geç
+          }
+        }
         const appleUrl =
           `https://appleid.apple.com/auth/authorize` +
           `?client_id=${encodeURIComponent(appleServiceId)}` +
@@ -126,7 +219,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           `&response_type=${encodeURIComponent('code id_token')}` +
           `&scope=${encodeURIComponent('name email')}` +
           `&response_mode=form_post` +
-          `&state=apple_oauth`;
+          `&state=apple_oauth` +
+          `&nonce=${encodeURIComponent(nonce)}`;
         window.location.href = appleUrl;
         return;
       }
@@ -177,19 +271,84 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (googleClientId) {
         const nonce = String(Date.now());
 
-        // WEB: Doğrudan gerçek Google Hesap Seçici (prompt=select_account) akışına git
+        // WEB: Önce Google Identity Services (Chrome / Android'de kayıtlı hesapları tek tıkla açar),
+        // desteklenmezse standart accounts.google.com hesap seçiciye yönlendir
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
           const redirectUri = window.location.origin;
-          const authUrl =
-            `https://accounts.google.com/o/oauth2/v2/auth` +
-            `?client_id=${encodeURIComponent(googleClientId)}` +
-            `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-            `&response_type=id_token` +
-            `&scope=${encodeURIComponent('openid email profile')}` +
-            `&prompt=select_account` +
-            `&state=google_oauth` +
-            `&nonce=${encodeURIComponent(nonce)}`;
-          window.location.href = authUrl;
+          const fallbackToRedirect = () => {
+            const authUrl =
+              `https://accounts.google.com/o/oauth2/v2/auth` +
+              `?client_id=${encodeURIComponent(googleClientId)}` +
+              `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+              `&response_type=id_token` +
+              `&scope=${encodeURIComponent('openid email profile')}` +
+              `&prompt=select_account` +
+              `&state=google_oauth` +
+              `&nonce=${encodeURIComponent(nonce)}`;
+            window.location.href = authUrl;
+          };
+
+          const gsi = (window as unknown as WebAuthWindow).google?.accounts?.id;
+          if (gsi) {
+            const handledByPopup = await new Promise<boolean>((resolve) => {
+              let settled = false;
+              const finish = (ok: boolean) => {
+                if (!settled) {
+                  settled = true;
+                  resolve(ok);
+                }
+              };
+              const safetyTimer = setTimeout(() => finish(false), 1800);
+              try {
+                gsi.initialize({
+                  client_id: googleClientId,
+                  use_fedcm_for_prompt: true,
+                  auto_select: false,
+                  cancel_on_tap_outside: true,
+                  callback: async (resp: { credential?: string }) => {
+                    clearTimeout(safetyTimer);
+                    if (!resp?.credential) {
+                      finish(false);
+                      return;
+                    }
+                    try {
+                      const res = await loginWithOAuthProvider({
+                        provider: 'google',
+                        idToken: resp.credential,
+                      });
+                      onAuthSuccess({ token: res.token, user: res.user }, res.isNewUser);
+                      finish(true);
+                    } catch (e) {
+                      setErrorMsg((e as Error).message || 'Google ile giriş yapılamadı.');
+                      finish(true);
+                    }
+                  },
+                });
+                gsi.prompt((notification: GsiPromptNotification) => {
+                  if (notification.isDisplayed?.()) {
+                    clearTimeout(safetyTimer);
+                    return;
+                  }
+                  if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
+                    clearTimeout(safetyTimer);
+                    finish(false);
+                  } else if (notification.isDismissedMoment?.()) {
+                    clearTimeout(safetyTimer);
+                    if (notification.getDismissedReason?.() !== 'credential_returned') {
+                      finish(true);
+                    }
+                  }
+                });
+              } catch {
+                clearTimeout(safetyTimer);
+                finish(false);
+              }
+            });
+            if (handledByPopup) {
+              return;
+            }
+          }
+          fallbackToRedirect();
           return;
         }
 
