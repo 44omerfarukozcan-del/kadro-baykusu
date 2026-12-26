@@ -114,27 +114,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
       }
 
-      // Web'de Apple Services ID tanımlıysa gerçek Apple OAuth sayfasına yönlendir
+      // Web'de Apple Services ID tanımlıysa gerçek Apple form_post OAuth sayfasına yönlendir
       const appleServiceId =
         serverProviders?.appleServiceId || process.env.EXPO_PUBLIC_APPLE_SERVICE_ID;
       if (Platform.OS === 'web' && appleServiceId && typeof window !== 'undefined') {
-        const redirectUri = window.location.origin;
+        const redirectUri = `${window.location.origin}/api/auth/apple/callback`;
         const appleUrl =
           `https://appleid.apple.com/auth/authorize` +
           `?client_id=${encodeURIComponent(appleServiceId)}` +
           `&redirect_uri=${encodeURIComponent(redirectUri)}` +
           `&response_type=${encodeURIComponent('code id_token')}` +
           `&scope=${encodeURIComponent('name email')}` +
-          `&response_mode=fragment` +
+          `&response_mode=form_post` +
           `&state=apple_oauth`;
         window.location.href = appleUrl;
         return;
       }
 
-      // iOS dışındaki platformlar (Web / Android): Apple hesabı doğrulama önizlemesi
+      // Yerel geliştirme ortamında (localhost) test önizlemesi; canlı web'de açık bilgilendirme
+      const isLocalWeb =
+        Platform.OS === 'web' &&
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+      if (Platform.OS === 'web' && !isLocalWeb) {
+        setErrorMsg(
+          'Web tarayıcısında Apple ile giriş için Apple Services ID ayarı bekleniyor. Aynı e-posta adresinle Google Hesabı veya 6 haneli e-posta kodu kullanarak hesabına anında girebilirsin.'
+        );
+        return;
+      }
+
+      // Yerel geliştirme önizlemesi
       setSocialPreviewProvider('apple');
       setSocialEmail('aday@icloud.com');
-      setSocialName('Apple Kullanıcısı');
+      setSocialName('');
       setStep('social-preview');
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -470,7 +482,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <TextInput
                 value={fullName}
                 onChangeText={setFullName}
-                placeholder="Örn. Ömer Yılmaz"
+                placeholder="Adın Soyadın"
                 placeholderTextColor={theme.textMuted}
                 style={[
                   styles.input,

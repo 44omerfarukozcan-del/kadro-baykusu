@@ -383,4 +383,54 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.equal(me?.user.subscription.active, true);
     assert.equal(me?.user.subscription.planId, 'semiannual');
   });
+
+  it('Aynı e-posta ile E-posta Kodu, Google ve Apple girişleri tek hesapta birleşir', async () => {
+    const db = new KadroDatabase(':memory:');
+    // 1) İlk giriş: E-posta 6 haneli doğrulama kodu
+    const otpReq = await requestEmailOtp(db, 'ortak.hesap@gmail.com', 'Ömer Faruk', {
+      skipCooldown: true,
+      skipEmailDispatch: true,
+    });
+    const emailLogin = verifyEmailOtp(db, 'ortak.hesap@gmail.com', otpReq.devCode || '', 'Ömer Faruk');
+    assert.equal(emailLogin.user.fullName, 'Ömer Faruk');
+    db.updateUserProfile(emailLogin.user.id, {
+      ...baseProfile,
+      fullName: 'Ömer Faruk',
+      departmentCode: '4419',
+      departmentName: 'Hukuk',
+    });
+    createWebCheckoutOrActivate(db, emailLogin.user, 'yearly');
+
+    // 2) Aynı maille Google girişi → birebir aynı hesap, profil ve Pro üyelik
+    const googleLogin = await authenticateWithOAuth(db, {
+      provider: 'google',
+      email: 'ORTAK.HESAP@gmail.com',
+      fullName: 'Ömer Faruk Özcan',
+      providerSub: 'g-same-mail',
+    });
+    assert.equal(googleLogin.user.id, emailLogin.user.id);
+    assert.equal(googleLogin.user.profile?.departmentName, 'Hukuk');
+    assert.equal(googleLogin.user.subscription.active, true);
+    assert.equal(googleLogin.user.subscription.planId, 'yearly');
+
+    // 3) Aynı maille Apple girişi → yine birebir aynı hesap ve isim korunur
+    const appleLogin = await authenticateWithOAuth(db, {
+      provider: 'apple',
+      email: 'ortak.hesap@gmail.com',
+      providerSub: 'a-same-mail',
+    });
+    assert.equal(appleLogin.user.id, emailLogin.user.id);
+    assert.equal(appleLogin.user.fullName, 'Ömer Faruk Özcan');
+    assert.equal(appleLogin.user.subscription.planId, 'yearly');
+
+    // 4) Tekrar E-posta 6 haneli kodla giriş → yine aynı hesap ve tek kullanıcı kaydı
+    const otpReq2 = await requestEmailOtp(db, 'ortak.hesap@gmail.com', undefined, {
+      skipCooldown: true,
+      skipEmailDispatch: true,
+    });
+    const emailLogin2 = verifyEmailOtp(db, 'ortak.hesap@gmail.com', otpReq2.devCode || '');
+    assert.equal(emailLogin2.user.id, emailLogin.user.id);
+    assert.equal(emailLogin2.user.fullName, 'Ömer Faruk Özcan');
+    assert.equal(db.getStats().usersCount, 1);
+  });
 });

@@ -142,6 +142,38 @@ const DEFAULT_NOTIF_PREFS: NotificationPrefs = {
   quietEnd: '08:00',
 };
 
+const PLACEHOLDER_NAMES = new Set([
+  'Ömer Yılmaz',
+  'Apple Kullanıcısı',
+  'Google Kullanıcısı',
+  'Misafir Aday',
+]);
+
+function isRealUserName(name?: string | null): boolean {
+  const trimmed = (name || '').trim();
+  return trimmed.length > 0 && !PLACEHOLDER_NAMES.has(trimmed);
+}
+
+function sanitizeStoredProfile(p: UserProfile): UserProfile {
+  return isRealUserName(p.fullName) ? p : { ...p, fullName: '' };
+}
+
+function mergeProfileWithAuthUser(
+  baseProfile: UserProfile,
+  user: AuthSession['user']
+): UserProfile {
+  const base = user.profile
+    ? sanitizeStoredProfile(user.profile)
+    : sanitizeStoredProfile(baseProfile);
+  if (isRealUserName(base.fullName)) {
+    return base;
+  }
+  if (isRealUserName(user.fullName)) {
+    return { ...base, fullName: user.fullName.trim() };
+  }
+  return base;
+}
+
 function KadroBaykusuApp() {
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>('light');
   const [activeTab, setActiveTab] = useState<MainTab>('feed');
@@ -203,7 +235,15 @@ function KadroBaykusuApp() {
   useEffect(() => {
     (async () => {
       const saved = await loadPersistedData();
-      if (saved.profile) setProfile(saved.profile);
+      const loadedProfile = saved.profile
+        ? sanitizeStoredProfile(saved.profile)
+        : { ...DEFAULT_USER_PROFILE, onboardingCompleted: true };
+      if (saved.profile) {
+        setProfile(loadedProfile);
+        if (loadedProfile.fullName !== saved.profile.fullName) {
+          saveProfile(loadedProfile);
+        }
+      }
       if (saved.trackedApps) setTrackedApps(saved.trackedApps);
       if (saved.savedIds) setSavedIds(saved.savedIds);
       if (saved.notifications) setNotifications(saved.notifications);
@@ -211,13 +251,53 @@ function KadroBaykusuApp() {
       if (saved.preferences) setPreferences(saved.preferences);
       if (saved.themeMode) setThemeMode(saved.themeMode);
       if (saved.subscription) setSubscription(saved.subscription);
-      // Web OAuth dönüş yakalayıcı: Google veya Apple yönlendirmesi sonrası #id_token=... işle
+      // Web OAuth dönüş yakalayıcı: Google (#id_token) veya Apple form_post (#session_token)
       let oauthHandled = false;
       if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location.hash) {
         const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
         const returnedIdToken = hashParams.get('id_token');
+        const returnedSessionToken = hashParams.get('session_token');
+        const returnedAuthError = hashParams.get('auth_error');
         const oauthState = hashParams.get('state');
-        if (returnedIdToken) {
+        if (returnedSessionToken) {
+          try {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            const liveUser = await fetchCurrentAuthUser(returnedSessionToken);
+            if (liveUser) {
+              const newSess: AuthSession = { token: returnedSessionToken, user: liveUser };
+              setAuthSession(newSess);
+              saveAuthSession(newSess);
+              saveGuestAcknowledged(true);
+              setAuthModalVisible(false);
+              oauthHandled = true;
+              const syncedProfile = mergeProfileWithAuthUser(loadedProfile, liveUser);
+              setProfile(syncedProfile);
+              saveProfile(syncedProfile);
+              if (!liveUser.profile || !isRealUserName(liveUser.profile.fullName)) {
+                syncProfileToAccount(newSess, syncedProfile);
+              }
+              if (liveUser.subscription) {
+                setSubscription(liveUser.subscription);
+                saveSubscription(liveUser.subscription);
+              }
+              showInAppBanner(
+                hashParams.get('is_new') === '1'
+                  ? 'Kadro Baykuşu’na hoş geldin'
+                  : 'Tekrar hoş geldin',
+                `${syncedProfile.fullName || liveUser.email} ile giriş yapıldı.`,
+                'success'
+              );
+            }
+          } catch {
+            // Doğrulama başarısız olursa standart akışa devam et
+          }
+        } else if (returnedAuthError) {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          if (returnedAuthError !== 'apple_cancelled') {
+            setAuthReasonMessage(decodeURIComponent(returnedAuthError));
+            setAuthModalVisible(true);
+          }
+        } else if (returnedIdToken) {
           try {
             window.history.replaceState(null, '', window.location.pathname + window.location.search);
             const provider = oauthState === 'apple_oauth' ? 'apple' : 'google';
@@ -233,17 +313,19 @@ function KadroBaykusuApp() {
             saveGuestAcknowledged(true);
             setAuthModalVisible(false);
             oauthHandled = true;
-            if (res.user.profile) {
-              setProfile(res.user.profile);
-              saveProfile(res.user.profile);
+            const syncedProfile = mergeProfileWithAuthUser(loadedProfile, res.user);
+            setProfile(syncedProfile);
+            saveProfile(syncedProfile);
+            if (!res.user.profile || !isRealUserName(res.user.profile.fullName)) {
+              syncProfileToAccount(newSess, syncedProfile);
             }
             if (res.user.subscription) {
               setSubscription(res.user.subscription);
               saveSubscription(res.user.subscription);
             }
             showInAppBanner(
-              res.isNewUser ? '🦉 Kadro Baykuşu’na Hoş Geldin!' : '🦉 Tekrar Hoş Geldin!',
-              `${res.user.email} ile tek dokunuşla giriş yapıldı.`,
+              res.isNewUser ? 'Kadro Baykuşu’na hoş geldin' : 'Tekrar hoş geldin',
+              `${syncedProfile.fullName || res.user.email} ile giriş yapıldı.`,
               'success'
             );
           } catch {
@@ -260,9 +342,11 @@ function KadroBaykusuApp() {
           const refreshed: AuthSession = { token: saved.authSession.token, user: liveUser };
           setAuthSession(refreshed);
           saveAuthSession(refreshed);
-          if (liveUser.profile) {
-            setProfile(liveUser.profile);
-            saveProfile(liveUser.profile);
+          const syncedProfile = mergeProfileWithAuthUser(loadedProfile, liveUser);
+          setProfile(syncedProfile);
+          saveProfile(syncedProfile);
+          if (!liveUser.profile || !isRealUserName(liveUser.profile.fullName)) {
+            syncProfileToAccount(refreshed, syncedProfile);
           }
           if (liveUser.subscription) {
             setSubscription(liveUser.subscription);
@@ -378,27 +462,16 @@ function KadroBaykusuApp() {
       saveSubscription(session.user.subscription);
     }
 
-    if (session.user.profile) {
-      setProfile(session.user.profile);
-      saveProfile(session.user.profile);
-    } else {
-      const mergedProfile: UserProfile = {
-        ...profile,
-        fullName:
-          session.user.fullName &&
-          session.user.fullName !== 'Apple Kullanıcısı' &&
-          session.user.fullName !== 'Google Kullanıcısı'
-            ? session.user.fullName
-            : profile.fullName,
-      };
-      setProfile(mergedProfile);
-      saveProfile(mergedProfile);
-      syncProfileToAccount(session, mergedProfile);
+    const syncedProfile = mergeProfileWithAuthUser(profile, session.user);
+    setProfile(syncedProfile);
+    saveProfile(syncedProfile);
+    if (!session.user.profile || !isRealUserName(session.user.profile.fullName)) {
+      syncProfileToAccount(session, syncedProfile);
     }
 
     showInAppBanner(
       isNewUser ? 'Kadro Baykuşu’na hoş geldin' : 'Tekrar hoş geldin',
-      `${session.user.email} ile giriş yapıldı. Bilgilerin kaydedildi.`,
+      `${syncedProfile.fullName || session.user.email} ile giriş yapıldı. Bilgilerin kaydedildi.`,
       'success'
     );
   };
@@ -511,6 +584,13 @@ function KadroBaykusuApp() {
     }
     setAuthSession(null);
     await saveAuthSession(null);
+    setSubscription({ planId: 'free', active: false });
+    saveSubscription({ planId: 'free', active: false });
+    setProfile((prev) => {
+      const cleared = { ...prev, fullName: '' };
+      saveProfile(cleared);
+      return cleared;
+    });
     setAuthReasonMessage(
       'Hesaptan çıkış yaptın. İstediğin yöntemle tekrar giriş yapabilirsin.'
     );
@@ -523,6 +603,13 @@ function KadroBaykusuApp() {
     }
     setAuthSession(null);
     await saveAuthSession(null);
+    setSubscription({ planId: 'free', active: false });
+    saveSubscription({ planId: 'free', active: false });
+    setProfile((prev) => {
+      const cleared = { ...prev, fullName: '' };
+      saveProfile(cleared);
+      return cleared;
+    });
     setAuthReasonMessage('Hesabınız ve bulut kaydınız kalıcı olarak silindi.');
     setAuthModalVisible(true);
   };
@@ -727,7 +814,7 @@ function KadroBaykusuApp() {
           communityNotes: [
             {
               id: `cn-${Date.now()}`,
-              author: profile.fullName,
+              author: profile.fullName.trim() || authSession?.user.fullName || 'KPSS Adayı',
               verifiedRole: 'Doğrulanmış KPSS Adayı',
               date: 'Az önce',
               category,

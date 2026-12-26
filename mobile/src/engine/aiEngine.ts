@@ -194,9 +194,10 @@ export async function getKadroAiCareerCoach(
     );
   }
 
+  const candidateName = profile.fullName.trim();
   return {
     provider: 'baykus-ai-local',
-    headline: `${profile.fullName}, profilinle %100 uyumlu ${perfect.length} resmi kamu ilanı bulduk! Önceliğini mülakatsız ve kapanmasına az kalan yüksek şanslı kadrolara vermelisin.`,
+    headline: `${candidateName ? `${candidateName}, p` : 'P'}rofilinle %100 uyumlu ${perfect.length} resmi kamu ilanı bulduk! Önceliğini mülakatsız ve kapanmasına az kalan yüksek şanslı kadrolara vermelisin.`,
     topPicks,
     strategicAdvice,
     missingSkillSummary:

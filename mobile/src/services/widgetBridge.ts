@@ -99,7 +99,7 @@ export function buildWidgetSnapshot(
 
   return {
     updatedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
-    userName: profile.fullName,
+    userName: profile.fullName.trim() || 'KPSS Adayı',
     primaryScoreLabel,
     matchingCount: matching.length,
     microQuotaCount,

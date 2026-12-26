@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { EducationLevel, UserProfile } from '../types';
 import { ThemePalette } from '../theme';
-import { DEPARTMENT_OPTIONS, TURKISH_CITIES } from '../data/announcements';
+import { TURKISH_CITIES } from '../data/announcements';
+import { FULL_DEPARTMENT_OPTIONS } from '../data/departmentsCatalog';
+import { DepartmentPickerField } from './DepartmentPickerField';
 
 interface OnboardingModalProps {
   visible: boolean;
@@ -21,7 +23,13 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [draft, setDraft] = useState<UserProfile>(initialProfile);
 
-  const deptChoices = DEPARTMENT_OPTIONS.filter((d) => d.edu === draft.educationLevel);
+  useEffect(() => {
+    if (visible) {
+      setDraft(initialProfile);
+      setStep(1);
+    }
+  }, [visible, initialProfile]);
+
   const scoreKey =
     draft.educationLevel === 'lisans'
       ? 'P3'
@@ -91,7 +99,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <Pressable
                       key={lvl}
                       onPress={() => {
-                        const first = DEPARTMENT_OPTIONS.find((d) => d.edu === lvl)!;
+                        const defaultByLevel: Record<EducationLevel, { code: string; name: string }> = {
+                          lisans: { code: '4431', name: 'İşletme' },
+                          onlisans: { code: '3179', name: 'Büro Yönetimi ve Yönetici Asistanlığı' },
+                          ortaogretim: { code: '2001', name: 'Anadolu Lisesi' },
+                        };
+                        const first =
+                          defaultByLevel[lvl] ||
+                          FULL_DEPARTMENT_OPTIONS.find((d) => d.edu === lvl)!;
                         setDraft({
                           ...draft,
                           educationLevel: lvl,
@@ -117,30 +132,15 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   ))}
                 </View>
 
-                <View style={styles.chipsWrap}>
-                  {deptChoices.map((d) => {
-                    const active = draft.departmentCode === d.code;
-                    return (
-                      <Pressable
-                        key={d.code}
-                        onPress={() =>
-                          setDraft({ ...draft, departmentCode: d.code, departmentName: d.name })
-                        }
-                        style={[
-                          styles.chip,
-                          {
-                            backgroundColor: active ? theme.primarySoft : theme.surfaceAlt,
-                            borderColor: active ? theme.primary : theme.border,
-                          },
-                        ]}
-                      >
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: active ? theme.primary : theme.textMuted }}>
-                          {d.code} • {d.name}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                <DepartmentPickerField
+                  educationLevel={draft.educationLevel}
+                  selectedCode={draft.departmentCode}
+                  selectedName={draft.departmentName}
+                  theme={theme}
+                  onSelect={(dept) =>
+                    setDraft({ ...draft, departmentCode: dept.code, departmentName: dept.name })
+                  }
+                />
               </View>
             )}
 

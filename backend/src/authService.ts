@@ -214,9 +214,12 @@ async function verifyAppleIdentityToken(identityToken: string): Promise<{
     throw new Error('Apple oturum belirtecinin süresi dolmuş.');
   }
 
-  const expectedAud = process.env.APPLE_BUNDLE_ID?.trim();
-  if (expectedAud && payload.aud !== expectedAud) {
-    throw new Error('Apple uygulama kimliği (Bundle ID) eşleşmiyor.');
+  const allowedAuds = [
+    process.env.APPLE_BUNDLE_ID?.trim(),
+    process.env.APPLE_SERVICE_ID?.trim(),
+  ].filter(Boolean) as string[];
+  if (allowedAuds.length > 0 && (!payload.aud || !allowedAuds.includes(payload.aud))) {
+    throw new Error('Apple uygulama kimliği (Bundle/Service ID) eşleşmiyor.');
   }
 
   const jwksRes = await fetch('https://appleid.apple.com/auth/keys');
@@ -259,6 +262,8 @@ async function verifyGoogleIdToken(idToken: string): Promise<{
     sub?: string;
     email?: string;
     name?: string;
+    given_name?: string;
+    family_name?: string;
     aud?: string;
     email_verified?: string;
   };
@@ -269,7 +274,11 @@ async function verifyGoogleIdToken(idToken: string): Promise<{
   if (expectedClient && data.aud !== expectedClient) {
     throw new Error('Google istemci kimliği (Client ID) uyuşmuyor.');
   }
-  return { sub: data.sub, email: normalizeEmail(data.email), name: data.name };
+  const resolvedName =
+    data.name?.trim() ||
+    [data.given_name, data.family_name].filter(Boolean).join(' ').trim() ||
+    undefined;
+  return { sub: data.sub, email: normalizeEmail(data.email), name: resolvedName };
 }
 
 /**
@@ -322,22 +331,30 @@ export async function authenticateWithOAuth(
     }
   }
 
-  const existingBySub = verifiedSub ? db.findUserByProviderSub(provider, verifiedSub) : null;
+  // Aynı e-posta ile E-posta Kodu, Google ve Apple girişlerini tek hesapta birleştir
   const existingByEmail = verifiedEmail ? db.findUserByEmail(verifiedEmail) : null;
-  const existing = existingBySub || existingByEmail;
+  const existingBySub = verifiedSub ? db.findUserByProviderSub(provider, verifiedSub) : null;
+  const existing = existingByEmail || existingBySub;
 
   const finalEmail =
     verifiedEmail ||
     existing?.email ||
     `${verifiedSub.slice(0, 12)}@privaterelay.appleid.com`;
 
+  const isPlaceholder = (n?: string | null) =>
+    !n ||
+    ['Ömer Yılmaz', 'Apple Kullanıcısı', 'Google Kullanıcısı', 'Aday', 'Misafir Aday'].includes(
+      n.trim()
+    );
+  const resolvedFullName =
+    (!isPlaceholder(verifiedName) ? verifiedName : '') ||
+    (!isPlaceholder(existing?.fullName) ? existing!.fullName : '') ||
+    finalEmail.split('@')[0].replace(/[._-]+/g, ' ');
+
   const user = db.upsertUser({
     id: existing?.id || `usr_${crypto.randomBytes(10).toString('hex')}`,
     email: finalEmail,
-    fullName:
-      verifiedName ||
-      existing?.fullName ||
-      (provider === 'apple' ? 'Apple Kullanıcısı' : 'Google Kullanıcısı'),
+    fullName: resolvedFullName,
     provider,
     providerSub: verifiedSub || existing?.providerSub || null,
     profile: existing?.profile || null,

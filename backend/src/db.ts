@@ -476,9 +476,18 @@ export class KadroDatabase {
   }
 
   updateUserProfile(userId: string, profile: UserProfile): UserRecord | null {
+    const cleanName = (profile.fullName || '').trim();
+    const usableName =
+      cleanName &&
+      cleanName !== 'Ömer Yılmaz' &&
+      cleanName !== 'Misafir Aday' &&
+      cleanName !== 'Apple Kullanıcısı' &&
+      cleanName !== 'Google Kullanıcısı'
+        ? cleanName
+        : '';
     this.db
-      .prepare('UPDATE users SET profile_json = ?, full_name = ? WHERE id = ?')
-      .run(JSON.stringify(profile), profile.fullName || 'Aday', userId);
+      .prepare("UPDATE users SET profile_json = ?, full_name = COALESCE(NULLIF(?, ''), full_name) WHERE id = ?")
+      .run(JSON.stringify(profile), usableName, userId);
     return this.findUserById(userId);
   }
 

@@ -196,6 +196,55 @@ app.post('/api/auth/oauth', async (req, res) => {
   }
 });
 
+// Web "Apple ile Giriş Yap" form_post dönüş ucu (https://kadrobaykusu.com/api/auth/apple/callback)
+app.post(
+  '/api/auth/apple/callback',
+  express.urlencoded({ extended: false }),
+  async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        id_token?: string;
+        user?: string;
+        error?: string;
+      };
+      if (body.error || !body.id_token) {
+        res.redirect('/#auth_error=apple_cancelled');
+        return;
+      }
+      let parsedName: string | undefined;
+      let parsedEmail: string | undefined;
+      if (body.user) {
+        try {
+          const u = JSON.parse(body.user) as {
+            email?: string;
+            name?: { firstName?: string; lastName?: string };
+          };
+          parsedEmail = u.email;
+          const assembled = [u.name?.firstName, u.name?.lastName].filter(Boolean).join(' ').trim();
+          if (assembled) parsedName = assembled;
+        } catch {
+          // Apple user JSON yalnızca ilk girişte gönderilir
+        }
+      }
+      const result = await authenticateWithOAuth(db, {
+        provider: 'apple',
+        identityToken: body.id_token,
+        email: parsedEmail,
+        fullName: parsedName,
+      });
+      const frag = new URLSearchParams({
+        session_token: result.token,
+        provider: 'apple',
+        is_new: result.isNewUser ? '1' : '0',
+      });
+      res.redirect(`/#${frag.toString()}`);
+    } catch (err) {
+      const msg = encodeURIComponent((err as Error).message || 'Apple ile giriş başarısız.');
+      res.redirect(`/#auth_error=${msg}`);
+    }
+  }
+);
+
 app.get('/api/auth/me', (req, res) => {
   const auth = getAuthenticatedUser(db, req.header('authorization'));
   if (!auth) {

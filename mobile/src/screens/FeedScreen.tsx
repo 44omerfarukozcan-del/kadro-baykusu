@@ -193,7 +193,9 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
               style={styles.heroOwlAvatar}
             />
             <View style={{ flex: 1 }}>
-              <Text style={styles.heroGreeting}>Hoş geldin, {profile.fullName}</Text>
+              <Text style={styles.heroGreeting}>
+                {profile.fullName.trim() ? `Hoş geldin, ${profile.fullName.trim()}` : 'Hoş geldin'}
+              </Text>
               <Text style={styles.heroSub}>
                 {profile.departmentCode} • {primaryScoreLabel} • {profile.residenceCity}
               </Text>

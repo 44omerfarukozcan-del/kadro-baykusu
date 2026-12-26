@@ -31,7 +31,7 @@ export const DEPARTMENT_OPTIONS = [
 ];
 
 export const DEFAULT_USER_PROFILE: UserProfile = {
-  fullName: 'Ömer Yılmaz',
+  fullName: '',
   educationLevel: 'lisans',
   departmentCode: '4431',
   departmentName: 'İşletme / Yönetim Bilimleri (İİBF)',

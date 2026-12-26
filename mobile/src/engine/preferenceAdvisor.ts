@@ -327,10 +327,11 @@ export function buildLocalDraftPreferencePlan(
         ? `P93 ${profile.scores.P93.toFixed(2)}`
         : `P94 ${profile.scores.P94.toFixed(2)}`;
 
+  const candidateName = profile.fullName.trim();
   const advisorIntro =
     slots.length === 0
       ? `Seçili kapsamda (${SCOPE_LABELS[scope]}) profilinle %100 uyumlu kadro bulunamadı. Kapsamı "Tüm Uygun Alımlar" yapabilir veya Profilim sekmesinden bilgini kontrol edebilirsin.`
-      : `${profile.fullName}, ${primaryScore} puanın, ${profile.departmentCode} bölüm kodun ve ${profile.residenceCity} şehir önceliğine göre ${slots.length} sıralık akıllı taslak tercih listeni hazırladım (${dreamCount} Hayal, ${targetCount} Hedef, ${safetyCount} Emniyet Kemeri). ÖSYM mantığı gereği en yüksek değerli kadroları üste, garanti kadroları en alta yerleştirdim.`;
+      : `${candidateName ? `${candidateName}, ` : ''}${primaryScore} puanın, ${profile.departmentCode} bölüm kodun ve ${profile.residenceCity} şehir önceliğine göre ${slots.length} sıralık taslak tercih listeni hazırladım (${dreamCount} Hayal, ${targetCount} Hedef, ${safetyCount} Emniyet Kemeri). ÖSYM mantığı gereği en yüksek değerli kadroları üste, garanti kadroları en alta yerleştirdim.`;
 
   const keyRules = [
     'ÖSYM 1. sıradan başlar: Gelme ihtimali düşük ama maaşı yüksek 399 KİT kadrosunu üste yazmak puanını yakmaz; gelmezse sırayla alttakini dener.',

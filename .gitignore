@@ -8,3 +8,6 @@ mobile/dist/
 mobile/dist-web/
 mobile/google-services.json
 *.log
+
+Ekran*.png
+*.jpg

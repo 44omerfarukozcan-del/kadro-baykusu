@@ -14,7 +14,9 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { AuthSession, EducationLevel, UserProfile } from '../types';
 import { ThemePalette } from '../theme';
-import { DEPARTMENT_OPTIONS, TURKISH_CITIES } from '../data/announcements';
+import { TURKISH_CITIES } from '../data/announcements';
+import { FULL_DEPARTMENT_OPTIONS } from '../data/departmentsCatalog';
+import { DepartmentPickerField } from '../components/DepartmentPickerField';
 import { PRIVACY_POLICY_URL } from '../config';
 import { SUBSCRIPTION_PLANS, SubscriptionState } from '../components/PaywallModal';
 
@@ -46,7 +48,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onDeleteAccount,
 }) => {
   const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
-  const deptChoices = DEPARTMENT_OPTIONS.filter((d) => d.edu === profile.educationLevel);
 
   const updateScore = (key: keyof UserProfile['scores'], val: string) => {
     const cleaned = val.replace(',', '.');
@@ -281,8 +282,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       >
         <View style={[styles.avatar, { borderWidth: 1.8, borderColor: '#F5B700', backgroundColor: 'rgba(245, 183, 0, 0.16)' }]}>
           <Text style={[styles.avatarText, { color: '#FFD966' }]}>
-            {profile.fullName
-              .split(' ')
+            {(profile.fullName.trim() || authSession?.user.fullName || 'KB')
+              .split(/\s+/)
+              .filter(Boolean)
               .map((w) => w[0])
               .join('')
               .slice(0, 2)
@@ -290,7 +292,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </Text>
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.headerName}>{profile.fullName}</Text>
+          <Text style={styles.headerName}>
+            {profile.fullName.trim() || authSession?.user.fullName || 'Misafir Aday'}
+          </Text>
           <Text style={styles.headerMeta}>
             {profile.departmentCode} • {profile.departmentName}
           </Text>
@@ -328,6 +332,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <TextInput
           value={profile.fullName}
           onChangeText={(v) => onUpdateProfile({ ...profile, fullName: v })}
+          placeholder="Adın Soyadın"
+          placeholderTextColor={theme.textMuted}
           style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
         />
 
@@ -345,7 +351,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               <Pressable
                 key={lvl}
                 onPress={() => {
-                  const firstDept = DEPARTMENT_OPTIONS.find((d) => d.edu === lvl)!;
+                  const defaultByLevel: Record<EducationLevel, { code: string; name: string }> = {
+                    lisans: { code: '4431', name: 'İşletme' },
+                    onlisans: { code: '3179', name: 'Büro Yönetimi ve Yönetici Asistanlığı' },
+                    ortaogretim: { code: '2001', name: 'Anadolu Lisesi' },
+                  };
+                  const firstDept =
+                    defaultByLevel[lvl] ||
+                    FULL_DEPARTMENT_OPTIONS.find((d) => d.edu === lvl)!;
                   onUpdateProfile({
                     ...profile,
                     educationLevel: lvl,
@@ -373,42 +386,21 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </View>
 
         <Text style={[styles.label, { color: theme.textMuted }]}>
-          Bölüm & Otomatik ÖSYM Nitelik Kodu
+          Bölüm / Lise Alanı (YÖK & MEB Tam Liste)
         </Text>
-        <View style={styles.chipsWrap}>
-          {deptChoices.map((d) => {
-            const active = profile.departmentCode === d.code;
-            return (
-              <Pressable
-                key={d.code}
-                onPress={() =>
-                  onUpdateProfile({
-                    ...profile,
-                    departmentCode: d.code,
-                    departmentName: d.name,
-                  })
-                }
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: active ? theme.primarySoft : theme.surfaceAlt,
-                    borderColor: active ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '700',
-                    color: active ? theme.primary : theme.textMuted,
-                  }}
-                >
-                  {d.code} • {d.name}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <DepartmentPickerField
+          educationLevel={profile.educationLevel}
+          selectedCode={profile.departmentCode}
+          selectedName={profile.departmentName}
+          theme={theme}
+          onSelect={(dept) =>
+            onUpdateProfile({
+              ...profile,
+              departmentCode: dept.code,
+              departmentName: dept.name,
+            })
+          }
+        />
 
         {/* Puan Girişleri */}
         <View style={styles.grid2}>
