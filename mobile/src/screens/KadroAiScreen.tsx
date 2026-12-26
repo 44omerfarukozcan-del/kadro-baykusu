@@ -27,7 +27,10 @@ import {
   parseAnnouncementFileWithAi,
   parseRawAnnouncementWithAi,
 } from '../engine/aiEngine';
-import { getCommissionQuestionsForAnnouncement } from '../engine/interviewQuestions';
+import {
+  getCommissionQuestionsForAnnouncement,
+  getCompactRoleLabel,
+} from '../engine/interviewQuestions';
 import { PreferenceAdvisorPanel } from '../components/PreferenceAdvisorPanel';
 
 type AiSubTab = 'draft_pref' | 'coach' | 'interview' | 'parser';
@@ -474,11 +477,11 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
             </View>
           )}
 
-          {/* Kurum Seçici */}
+          {/* Kurum & Kadro Seçici */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
             {visibleInterviewJobs.map((j) => {
               const active = selectedInterviewJob ? j.id === selectedInterviewJob.id : false;
-              const cityTag = j.cities[0] ? ` · ${j.cities[0]}` : '';
+              const roleTag = getCompactRoleLabel(j.title);
               return (
                 <Pressable
                   key={j.id}
@@ -502,8 +505,7 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
                       color: active ? '#FFFFFF' : theme.textMuted,
                     }}
                   >
-                    {j.institutionShort}
-                    {cityTag}
+                    {j.institutionShort} · {roleTag}
                   </Text>
                 </Pressable>
               );
@@ -511,10 +513,23 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
           </ScrollView>
 
           {selectedInterviewJob && (
-            <Text style={{ fontSize: 11.5, color: theme.textMuted, fontWeight: '600' }}>
-              Seçili: {selectedInterviewJob.institution} ({selectedInterviewJob.cities.join(', ')}) ·{' '}
-              {selectedInterviewJob.title}
-            </Text>
+            <View
+              style={{
+                backgroundColor: theme.surfaceAlt,
+                borderRadius: 10,
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+                borderWidth: 1,
+                borderColor: theme.border,
+              }}
+            >
+              <Text style={{ fontSize: 11.5, color: theme.text, fontWeight: '800' }}>
+                🏛️ {selectedInterviewJob.institution}
+              </Text>
+              <Text style={{ fontSize: 11, color: theme.textMuted, fontWeight: '600', marginTop: 1 }}>
+                Kadro: {selectedInterviewJob.title} • {selectedInterviewJob.cities.join(', ')}
+              </Text>
+            </View>
           )}
 
           {/* Aktif Komisyon Sorusu */}
