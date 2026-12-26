@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
+  BackHandler,
   Image,
   Linking,
   Platform,
@@ -97,6 +98,34 @@ import { AuthModal } from './src/components/AuthModal';
 import { PaywallModal, PlanOption, SubscriptionState } from './src/components/PaywallModal';
 
 type MainTab = 'feed' | 'matched' | 'track' | 'tools' | 'profile' | 'ai';
+type NavModalKey = 'notif' | 'compare' | 'radar' | 'paywall' | 'auth' | 'onboarding' | null;
+
+const TAB_TO_PATH: Record<MainTab, string> = {
+  feed: '/',
+  matched: '/eslesenler',
+  track: '/basvurular',
+  tools: '/araclar',
+  profile: '/profil',
+  ai: '/ai',
+};
+
+function parseWebInitialRoute(): { tab: MainTab; jobId: string | null } {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return { tab: 'feed', jobId: null };
+  }
+  const pathname = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  if (pathname.startsWith('/ilan/')) {
+    const id = decodeURIComponent(pathname.slice('/ilan/'.length)).trim();
+    if (id) return { tab: 'feed', jobId: id };
+  }
+  const matchedEntry = (Object.entries(TAB_TO_PATH) as Array<[MainTab, string]>).find(
+    ([, p]) => p === pathname
+  );
+  if (matchedEntry) {
+    return { tab: matchedEntry[0], jobId: null };
+  }
+  return { tab: 'feed', jobId: null };
+}
 
 const DEMO_IDS_TO_CLEAN = new Set(INITIAL_ANNOUNCEMENTS.map((a) => a.id));
 const INITIAL_NOTIFICATIONS: AppNotification[] = [];
@@ -169,9 +198,10 @@ function mergeProfileWithAuthUser(
 }
 
 function KadroBaykusuApp() {
+  const initialWebRoute = useMemo(() => parseWebInitialRoute(), []);
   const [themeMode, setThemeMode] = useState<'light' | 'dark'>('light');
-  const [activeTab, setActiveTab] = useState<MainTab>('feed');
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<MainTab>(initialWebRoute.tab);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(initialWebRoute.jobId);
   const [aiInitialMode, setAiInitialMode] = useState<'draft_pref' | 'coach' | 'interview' | 'parser'>('draft_pref');
   const [aiInterviewJobId, setAiInterviewJobId] = useState<string | null>(null);
   const [toolsInitialTab, setToolsInitialTab] = useState<ToolTab>('interview_prep');
@@ -219,11 +249,39 @@ function KadroBaykusuApp() {
   profileRef.current = profile;
   notifPrefsRef.current = notifPrefs;
 
+  // Tarayıcı geri tuşu (Web/Safari/Chrome) & Android donanım geri tuşu yönetimi
+  const isRestoringHistoryRef = useRef(false);
+  const historyReadyRef = useRef(false);
+  const lastNavKeyRef = useRef<string>(
+    `${initialWebRoute.tab}|${initialWebRoute.jobId || ''}|`
+  );
+
   const [backendConnected, setBackendConnected] = useState(false);
   const [aiModeLabel, setAiModeLabel] = useState<'gemini' | 'baykus-ai-local'>('baykus-ai-local');
   const [lastSyncedAt, setLastSyncedAt] = useState('Yükleniyor…');
   const [crawlerSnapshot, setCrawlerSnapshot] = useState<LiveCrawlerSnapshot | null>(null);
   const [radarModalVisible, setRadarModalVisible] = useState(false);
+
+  const navStateRef = useRef({
+    activeTab,
+    selectedJobId,
+    notifModalVisible,
+    compareModalVisible,
+    radarModalVisible,
+    paywallVisible,
+    authModalVisible,
+    onboardingVisible,
+  });
+  navStateRef.current = {
+    activeTab,
+    selectedJobId,
+    notifModalVisible,
+    compareModalVisible,
+    radarModalVisible,
+    paywallVisible,
+    authModalVisible,
+    onboardingVisible,
+  };
 
   // Uygulama içi canlı push bildirim bandı (Toast)
   const [toast, setToast] = useState<{
@@ -410,6 +468,174 @@ function KadroBaykusuApp() {
       handleSyncBackend(false);
     })();
   }, []);
+
+  // Web tarayıcı geçmişi (geri kaydırma / geri tuşu siteden atmasın!) & Android donanım geri tuşu
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const hasOAuthHash =
+        window.location.hash.includes('id_token=') ||
+        window.location.hash.includes('session_token=') ||
+        window.location.hash.includes('auth_error=');
+      if (!hasOAuthHash) {
+        const initPath = initialWebRoute.jobId
+          ? `/ilan/${encodeURIComponent(initialWebRoute.jobId)}`
+          : TAB_TO_PATH[initialWebRoute.tab];
+        window.history.replaceState(
+          { kbNav: true, tab: initialWebRoute.tab, jobId: initialWebRoute.jobId, modal: null },
+          '',
+          initPath
+        );
+      }
+      historyReadyRef.current = true;
+
+      const handlePopState = (ev: PopStateEvent) => {
+        isRestoringHistoryRef.current = true;
+        const st = ev.state as
+          | { kbNav?: boolean; tab?: MainTab; jobId?: string | null; modal?: NavModalKey }
+          | null;
+        if (st && st.kbNav) {
+          const nextTab: MainTab = st.tab || 'feed';
+          const nextJobId = st.jobId || null;
+          const nextModal: NavModalKey = st.modal || null;
+          lastNavKeyRef.current = `${nextTab}|${nextJobId || ''}|${nextModal || ''}`;
+          setNotifModalVisible(nextModal === 'notif');
+          setCompareModalVisible(nextModal === 'compare');
+          setRadarModalVisible(nextModal === 'radar');
+          setPaywallVisible(nextModal === 'paywall');
+          setAuthModalVisible(nextModal === 'auth');
+          setOnboardingVisible(nextModal === 'onboarding');
+          setSelectedJobId(nextJobId);
+          setActiveTab(nextTab);
+        } else {
+          // URL'den oku (örn. kullanıcı doğrudan /ilan/... sonrası geri bastı)
+          const parsed = parseWebInitialRoute();
+          lastNavKeyRef.current = `${parsed.tab}|${parsed.jobId || ''}|`;
+          setNotifModalVisible(false);
+          setCompareModalVisible(false);
+          setRadarModalVisible(false);
+          setPaywallVisible(false);
+          setAuthModalVisible(false);
+          setOnboardingVisible(false);
+          setSelectedJobId(parsed.jobId);
+          setActiveTab(parsed.tab);
+        }
+      };
+
+      window.addEventListener('popstate', handlePopState);
+      return () => window.removeEventListener('popstate', handlePopState);
+    }
+
+    if (Platform.OS === 'android') {
+      const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
+        const s = navStateRef.current;
+        if (s.authModalVisible) {
+          setAuthModalVisible(false);
+          return true;
+        }
+        if (s.paywallVisible) {
+          setPaywallVisible(false);
+          return true;
+        }
+        if (s.notifModalVisible) {
+          setNotifModalVisible(false);
+          return true;
+        }
+        if (s.compareModalVisible) {
+          setCompareModalVisible(false);
+          return true;
+        }
+        if (s.radarModalVisible) {
+          setRadarModalVisible(false);
+          return true;
+        }
+        if (s.onboardingVisible) {
+          setOnboardingVisible(false);
+          return true;
+        }
+        if (s.selectedJobId) {
+          setSelectedJobId(null);
+          return true;
+        }
+        if (s.activeTab !== 'feed') {
+          setActiveTab('feed');
+          return true;
+        }
+        return false;
+      });
+      return () => backSub.remove();
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !historyReadyRef.current) return;
+    // OAuth hash henüz işlenmediyse URL'yi bozma
+    if (
+      window.location.hash.includes('id_token=') ||
+      window.location.hash.includes('session_token=')
+    ) {
+      return;
+    }
+
+    const activeModal: NavModalKey = paywallVisible
+      ? 'paywall'
+      : notifModalVisible
+        ? 'notif'
+        : compareModalVisible
+          ? 'compare'
+          : radarModalVisible
+            ? 'radar'
+            : onboardingVisible
+              ? 'onboarding'
+              : null;
+    const prevParts = lastNavKeyRef.current.split('|');
+    const prevTabJob = `${prevParts[0] || ''}|${prevParts[1] || ''}`;
+    const currTabJob = `${activeTab}|${selectedJobId || ''}`;
+    const navKey = `${currTabJob}|${activeModal || ''}`;
+
+    if (isRestoringHistoryRef.current) {
+      isRestoringHistoryRef.current = false;
+      lastNavKeyRef.current = navKey;
+      return;
+    }
+
+    if (navKey !== lastNavKeyRef.current) {
+      lastNavKeyRef.current = navKey;
+      const targetPath = selectedJobId
+        ? `/ilan/${encodeURIComponent(selectedJobId)}`
+        : TAB_TO_PATH[activeTab];
+      const stateObj = { kbNav: true, tab: activeTab, jobId: selectedJobId, modal: activeModal };
+      // Sadece bir modal X tuşuyla kapandıysa yeni ileri kayıt ekleme (replaceState ile temiz tut)
+      if (prevTabJob === currTabJob && activeModal === null) {
+        window.history.replaceState(stateObj, '', targetPath);
+      } else {
+        window.history.pushState(stateObj, '', targetPath);
+      }
+    }
+  }, [
+    activeTab,
+    selectedJobId,
+    notifModalVisible,
+    compareModalVisible,
+    radarModalVisible,
+    paywallVisible,
+    authModalVisible,
+    onboardingVisible,
+  ]);
+
+  const handleBackFromDetail = () => {
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      window.history.state?.kbNav &&
+      window.history.state?.jobId &&
+      window.history.length > 1
+    ) {
+      window.history.back();
+      return;
+    }
+    setSelectedJobId(null);
+  };
 
   // Bildirime dokunulduğunda ilgili ilanı aç + 5 dakikada bir ve uygulamaya dönüldüğünde otomatik yenile
   useEffect(() => {
@@ -1424,7 +1650,7 @@ function KadroBaykusuApp() {
               isSaved={savedIds.includes(selectedAnnouncement.id)}
               isInPreferences={preferences.some((p) => p.announcementId === selectedAnnouncement.id)}
               theme={theme}
-              onBack={() => setSelectedJobId(null)}
+              onBack={handleBackFromDetail}
               onToggleSave={() => handleToggleSave(selectedAnnouncement.id)}
               onTogglePreference={() => handleTogglePreference(selectedAnnouncement.id)}
               onToggleDocCheck={(docId) => handleToggleDocCheck(selectedAnnouncement.id, docId)}

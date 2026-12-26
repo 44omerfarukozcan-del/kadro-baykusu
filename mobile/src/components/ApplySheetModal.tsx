@@ -35,10 +35,18 @@ export const ApplySheetModal: React.FC<ApplySheetModalProps> = ({
     announcement.officialApplyUrl.trim() === announcement.officialPdfUrl.trim();
   const applyIsPdf = announcement.officialApplyUrl.toLowerCase().endsWith('.pdf');
 
+  const applyIsDirectKariyer = announcement.officialApplyUrl.toLowerCase().includes('ilandetay?i=');
+  const applyIsPortalSearch =
+    !applyIsDirectKariyer &&
+    (announcement.officialApplyUrl.toLowerCase().includes('kariyerkapisi.gov.tr') ||
+      announcement.officialApplyUrl.toLowerCase().includes('iskur.gov.tr') ||
+      announcement.officialApplyUrl.toLowerCase().includes('vakifilan.aile.gov.tr'));
+
   const applyButtonLabel = (() => {
     const u = announcement.officialApplyUrl.toLowerCase();
-    if (u.includes('kariyerkapisi')) return 'Kariyer Kapısı Başvuru Sayfasını Aç';
-    if (u.includes('iskur.gov.tr')) return 'İŞKUR e-Şube Başvuru Sayfasını Aç';
+    if (applyIsDirectKariyer) return 'Doğrudan İlan Başvuru Sayfasını Aç';
+    if (u.includes('kariyerkapisi')) return 'Kariyer Kapısı İlan Listesini Aç';
+    if (u.includes('iskur.gov.tr')) return 'İŞKUR e-Şube İlan Listesini Aç';
     if (u.includes('personeltemin.msb.gov.tr')) return 'MSB Personel Temin Sayfasını Aç';
     if (u.includes('vakifilan.aile.gov.tr')) return 'SYDV Resmî Başvuru Portalını Aç';
     if (u.includes('ais.osym.gov.tr')) return 'ÖSYM AİS Başvuru Sayfasını Aç';
@@ -87,12 +95,17 @@ export const ApplySheetModal: React.FC<ApplySheetModalProps> = ({
               <View style={styles.boxRow}>
                 <Ionicons name="lock-closed" size={16} color={theme.success} />
                 <Text style={[styles.boxTitle, { color: theme.success }]}>
-                  Resmi Başvuru Adresi
+                  {applyIsDirectKariyer ? 'Doğrudan İlan Başvuru Linki' : 'Resmi Başvuru Adresi'}
                 </Text>
               </View>
-              <Text style={[styles.boxText, { color: theme.text }]}>
+              <Text style={[styles.boxText, { color: theme.text }]} numberOfLines={2}>
                 Adres: <Text style={{ fontWeight: '700' }}>{announcement.officialApplyUrl}</Text>
               </Text>
+              {applyIsPortalSearch && (
+                <Text style={[styles.boxSub, { color: theme.primary, fontWeight: '700' }]}>
+                  İpucu: Açılan sayfada arama kutusuna “{announcement.institutionShort}” yazarak doğrudan bu ilana ulaşabilirsin.
+                </Text>
+              )}
               <Text style={[styles.boxSub, { color: theme.textMuted }]}>
                 Kadro Baykuşu bağımsız bir uygulamadır; senden T.C. kimlik, şifre veya başvuru ücreti istemez. Başvurunu doğrudan resmi {announcement.sourceLabel} sayfasından yaparsın.
               </Text>

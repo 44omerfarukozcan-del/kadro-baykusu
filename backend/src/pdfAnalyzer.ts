@@ -380,8 +380,17 @@ export async function analyzeOfficialPdfBuffer(
   let extractedApplyUrl: string | null = null;
   let extractedApplyChannel: string | null = null;
 
-  if (/isealimkariyerkapisi\.cbiko\.gov\.tr|kariyerkapisi\.gov\.tr|kariyer\s+kapısı/.test(low)) {
-    extractedApplyUrl = 'https://kariyerkapisi.gov.tr';
+  const directKkMatch = cleanText.match(
+    /https?:\/\/(?:isealimkariyerkapisi\.cbiko\.gov\.tr|kariyerkapisi\.gov\.tr)\/IlanDetay\?i=[0-9a-f-]{32,40}/i
+  );
+  if (directKkMatch) {
+    extractedApplyUrl = directKkMatch[0].replace(
+      /isealimkariyerkapisi\.cbiko\.gov\.tr/i,
+      'kariyerkapisi.gov.tr'
+    );
+    extractedApplyChannel = 'Kariyer Kapısı (Doğrudan İlan)';
+  } else if (/isealimkariyerkapisi\.cbiko\.gov\.tr|kariyerkapisi\.gov\.tr|kariyer\s+kapısı/.test(low)) {
+    extractedApplyUrl = 'https://kariyerkapisi.gov.tr/isealim';
     extractedApplyChannel = 'Kariyer Kapısı (e-Devlet)';
   } else if (/esube\.iskur\.gov\.tr|iskur\.gov\.tr|türkiye iş kurumu/.test(low) && isIskurWorker) {
     extractedApplyUrl = 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx';

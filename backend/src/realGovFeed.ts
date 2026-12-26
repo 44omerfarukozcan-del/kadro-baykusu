@@ -1440,7 +1440,7 @@ export async function fetchLiveResmiGazeteAnnouncements(
             ? 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx'
             : c.category === 'valilik'
               ? 'https://vakifilan.aile.gov.tr'
-              : 'https://kariyerkapisi.gov.tr';
+              : 'https://kariyerkapisi.gov.tr/isealim';
         const resolvedApplyUrl = pdfInfo.extractedApplyUrl || fallbackApplyUrl;
         const resolvedApplyLabel =
           pdfInfo.extractedApplyChannel ||
@@ -1751,13 +1751,142 @@ export async function fetchLive81ValilikAnnouncements(limit = 35): Promise<Annou
   return results;
 }
 
+interface KariyerKapisiRssItem {
+  link: string;
+  category: string;
+  title: string;
+  normInst: string;
+  normAll: string;
+  tokens: Set<string>;
+}
+
+const RSS_STOP_WORDS = new Set([
+  't.c', 'tc', 've', 'ile', 'icin', 'için', 'alım', 'alimi', 'alımı', 'ilani', 'ilanı',
+  'personel', 'sozlesmeli', 'sözleşmeli', 'kamu', 'genel', 'mudurlugu', 'müdürlüğü',
+  'baskanligi', 'başkanlığı', 'rektorlugu', 'rektörlüğü', 'bakanligi', 'bakanlığı',
+  'duyurusu', 'yili', 'yılı', 'adet', '2026', '2027', '4/b', '4b', 'sinav', 'sınav',
+]);
+
+function tokenizeTr(text: string): Set<string> {
+  const clean = text
+    .toLocaleLowerCase('tr-TR')
+    .replace(/[^a-zçğıöşü0-9]+/g, ' ')
+    .trim();
+  const out = new Set<string>();
+  for (const w of clean.split(/\s+/)) {
+    if (w.length >= 3 && !RSS_STOP_WORDS.has(w)) out.add(w);
+  }
+  return out;
+}
+
+/**
+ * T.C. Cumhurbaşkanlığı Kariyer Kapısı resmî açık RSS akışından (kariyerkapisi.gov.tr/RSS)
+ * her aktif ilanın doğrudan `IlanDetay?i=<GUID>` başvuru linkini çeker.
+ */
+export async function fetchKariyerKapisiDirectLinks(): Promise<KariyerKapisiRssItem[]> {
+  try {
+    const res = await fetch('https://kariyerkapisi.gov.tr/RSS', {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'application/rss+xml, application/xml, text/xml, */*',
+      },
+      signal: AbortSignal.timeout(14000),
+    });
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const items: KariyerKapisiRssItem[] = [];
+    for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)) {
+      const body = m[1];
+      const getTag = (tag: string) =>
+        decodeHtmlEntities(
+          body.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'))?.[1] || ''
+        );
+      const link = getTag('link');
+      const title = getTag('title');
+      const category = getTag('category');
+      if (!link || !link.includes('IlanDetay?i=') || !title) continue;
+      const instPart = title.split(' - ')[0] || title;
+      items.push({
+        link,
+        category,
+        title,
+        normInst: normalizeInstKey(instPart),
+        normAll: title.toLocaleLowerCase('tr-TR'),
+        tokens: tokenizeTr(title),
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+function findDirectKariyerKapisiUrl(
+  ann: Announcement,
+  rssItems: KariyerKapisiRssItem[]
+): KariyerKapisiRssItem | null {
+  if (rssItems.length === 0) return null;
+  const annInstNorm = normalizeInstKey(ann.institution);
+  if (!annInstNorm) return null;
+  const annInstTokens = annInstNorm.split(' ').filter((w) => w.length >= 3);
+  const annAllTokens = tokenizeTr(`${ann.institution} ${ann.title} ${ann.summary}`);
+
+  let best: KariyerKapisiRssItem | null = null;
+  let bestScore = 0;
+
+  for (const item of rssItems) {
+    // 1) Kurum adı (veya bağlı genel müdürlük adı, örn. "Doğa Koruma ve Milli Parklar") mutlaka uyuşmalı!
+    const exactInst = item.normInst === annInstNorm;
+    const prefixInst =
+      item.normInst.length >= 5 &&
+      annInstNorm.length >= 5 &&
+      (item.normInst.includes(annInstNorm) || annInstNorm.includes(item.normInst));
+    const fullTitleInstMatch =
+      annInstNorm.length >= 8 && normalizeInstKey(item.title).includes(annInstNorm);
+    const instOverlap = annInstTokens.filter(
+      (t) => item.normInst.includes(t) || item.normAll.includes(t)
+    ).length;
+    const strongTokenInst =
+      annInstTokens.length >= 2 &&
+      instOverlap >= Math.min(2, annInstTokens.length) &&
+      instOverlap / annInstTokens.length >= 0.75;
+
+    if (!exactInst && !prefixInst && !fullTitleInstMatch && !strongTokenInst) continue;
+
+    let score = exactInst ? 10 : prefixInst || fullTitleInstMatch ? 8 : 6;
+
+    // 2) Aynı kurumda birden fazla ilan varsa (örn. Adalet Bilişim vs Mühendis, Tarım DKMP vs Gemi Adamı vs Uzman Yard.) en yüksek kelime örtüşmesini seç!
+    let roleOverlap = 0;
+    for (const tok of annAllTokens) {
+      if (item.tokens.has(tok)) roleOverlap += 1;
+    }
+    score += roleOverlap * 3;
+
+    // A Grubu / Müfettiş / Uzman / İşçi özel uyumu
+    if (ann.scoreType === 'P48' && /a grubu|müfettiş|uzman yard/i.test(`${item.category} ${item.title}`)) {
+      score += 8;
+    }
+    if (ann.statusCode === 'iskur' && /işçi/i.test(`${item.category} ${item.title}`)) {
+      score += 8;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+
+  return bestScore >= 6 ? best : null;
+}
+
 /**
  * Tüm canlı resmi kaynakları tek seferde çeker ve çift kayıtları temizler:
  * 1) T.C. SBB Kamu İlan (kamuilan.sbb.gov.tr — Bakanlık, Belediye, Adalet, Üniversite, KİT, İŞKUR Sürekli İşçi)
- * 2) 81 İl Valiliği Duyuruları (www.<il>.gov.tr/duyurular — Valilik, SYDV, İŞKUR İUP/TYP)
- * 3) T.C. ÇŞİDB Yerel Yönetimler GM — 81 İl Belediye & İl Özel İdaresi (yerelyonetimler.csb.gov.tr)
- * 4) T.C. Adalet Bakanlığı PGM & CTE — Adliye & Cezaevi Alımları (pgm/cte.adalet.gov.tr)
- * 5) T.C. Resmî Gazete — Son 3 günün Çeşitli İlanları (resmigazete.gov.tr)
+ * 2) T.C. Cumhurbaşkanlığı Kariyer Kapısı Resmî RSS (kariyerkapisi.gov.tr/RSS — Doğrudan IlanDetay başvuru linkleri!)
+ * 3) 81 İl Valiliği Duyuruları (www.<il>.gov.tr/duyurular — Valilik, SYDV, İŞKUR İUP/TYP)
+ * 4) T.C. ÇŞİDB Yerel Yönetimler GM — 81 İl Belediye & İl Özel İdaresi (yerelyonetimler.csb.gov.tr)
+ * 5) T.C. Adalet Bakanlığı PGM & CTE — Adliye & Cezaevi Alımları (pgm/cte.adalet.gov.tr)
+ * 6) T.C. Resmî Gazete — Tüm açık ilanlar (resmigazete.gov.tr)
  */
 export async function fetchAllLiveOfficialAnnouncements(
   cachedById?: Map<string, Announcement>
@@ -1769,16 +1898,19 @@ export async function fetchAllLiveOfficialAnnouncements(
   adaletCount: number;
   rgCount: number;
   iskurCount: number;
+  kariyerDirectLinkedCount: number;
   errors: string[];
 }> {
   const errors: string[] = [];
 
-  let sbb: Announcement[] = [];
-  try {
-    sbb = await fetchLiveSbbAnnouncements(110, cachedById);
-  } catch (err) {
-    errors.push(`SBB: ${String(err)}`);
-  }
+  const [sbbRes, kkRssRes] = await Promise.allSettled([
+    fetchLiveSbbAnnouncements(110, cachedById),
+    fetchKariyerKapisiDirectLinks(),
+  ]);
+
+  const sbb = sbbRes.status === 'fulfilled' ? sbbRes.value : [];
+  if (sbbRes.status === 'rejected') errors.push(`SBB: ${String(sbbRes.reason)}`);
+  const kkRssItems = kkRssRes.status === 'fulfilled' ? kkRssRes.value : [];
 
   // SBB'de zaten bulunan kurumları ve Adalet Bakanlığı anahtarlarını çıkar (çift kayıt önleme)
   const seenInstKeys = new Set<string>();
@@ -1818,7 +1950,34 @@ export async function fetchAllLiveOfficialAnnouncements(
   const rg = rgRes.status === 'fulfilled' ? rgRes.value : [];
   if (rgRes.status === 'rejected') errors.push(`Resmî Gazete: ${String(rgRes.reason)}`);
 
-  const combined = [...sbb, ...valilik, ...csb, ...adalet, ...rg];
+  let kariyerDirectLinkedCount = 0;
+  const combinedRaw = [...sbb, ...valilik, ...csb, ...adalet, ...rg];
+  const combined = combinedRaw.map((ann) => {
+    // Zaten doğrudan Kariyer Kapısı IlanDetay?i=... linki varsa koru
+    if (ann.officialApplyUrl.includes('IlanDetay?i=')) {
+      kariyerDirectLinkedCount += 1;
+      return ann;
+    }
+    // Kariyer Kapısı kullanan veya genel portal linki olan ilanları doğrudan Kariyer Kapısı IlanDetay?i=... sayfasına bağla!
+    const direct = findDirectKariyerKapisiUrl(ann, kkRssItems);
+    if (direct) {
+      kariyerDirectLinkedCount += 1;
+      return {
+        ...ann,
+        officialApplyUrl: direct.link,
+        sourceLabel: 'Kariyer Kapısı (Doğrudan İlan)',
+      };
+    }
+    // Genel kariyerkapisi.gov.tr ana sayfası yerine doğrudan Kamu İşe Alım ilan listesine yönlendir
+    if (ann.officialApplyUrl === 'https://kariyerkapisi.gov.tr' || ann.officialApplyUrl === 'https://kariyerkapisi.gov.tr/') {
+      return {
+        ...ann,
+        officialApplyUrl: 'https://kariyerkapisi.gov.tr/isealim',
+      };
+    }
+    return ann;
+  });
+
   const iskurCount = combined.filter((a) => a.statusCode === 'iskur').length;
 
   return {
@@ -1829,6 +1988,7 @@ export async function fetchAllLiveOfficialAnnouncements(
     adaletCount: adalet.length,
     rgCount: rg.length,
     iskurCount,
+    kariyerDirectLinkedCount,
     errors,
   };
 }
