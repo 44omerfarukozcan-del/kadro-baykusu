@@ -402,9 +402,23 @@ export function evaluateAnnouncementMatch(
     {
       id: 'cert_hijyen',
       label: 'MEB Onaylı Hijyen Belgesi',
-      detect: /hijyen belge|hijyen sertifika/i,
+      detect: /hijyen(?:\s+eğitimi)?\s*(?:belge|sertifika)/i,
       matched: () => hasProfileCert(['cert_hijyen'], /hijyen/i),
       tip: 'Profilim > Belgeler ve sertifikalar > Destek & MYK bölümünden Hijyen belgeni ekle.',
+    },
+    {
+      id: 'cert_ustalik',
+      label: 'MEB / MYK Ustalık veya Kalfalık Belgesi',
+      detect: /ustalık(?:\s+yeterlilik)?\s+belge|kalfalık\s+belge|myk\s+onaylı\s+ustalık/i,
+      matched: () => hasProfileCert(['cert_myk_ustalik', 'cert_ascilik'], /ustalık|kalfalık|myk/i),
+      tip: 'Bu ilanda mesleki ustalık/MYK belgesi isteniyor; belgen varsa Profilim > Belgeler bölümünden ekle.',
+    },
+    {
+      id: 'cert_sgk_tecrube',
+      label: 'Zorunlu SGK Mesleki Tecrübe Şartı',
+      detect: /barkodlu\s+sgk\s+mesleki\s+tecrübe\s+şartı/i,
+      matched: () => hasProfileCert([], /sgk|tecrübe|deneyim/i),
+      tip: 'Bu ilanda ilgili alanda 1–5 yıl arası barkodlu SGK hizmet dökümüyle belgelenen mesleki deneyim şartı aranmaktadır; resmî PDF detayını kontrol et.',
     },
     {
       id: 'cert_operator',

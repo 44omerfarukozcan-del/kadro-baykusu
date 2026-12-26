@@ -116,6 +116,7 @@ export interface Announcement {
   officialApplyUrl: string;
   officialPdfUrl: string;
   verifiedAtIso: string;
+  pdfSchemaVersion?: string;
   amendmentNote: string;
   hasTekzip: boolean;
   summary: string;

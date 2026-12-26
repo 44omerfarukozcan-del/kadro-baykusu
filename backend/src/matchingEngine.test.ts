@@ -768,4 +768,37 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.ok(badEval.overallScore <= 35, `Expected low score for gibberish, got ${badEval.overallScore}`);
     assert.ok(badEval.provider === 'baykus-ai-cloud' || badEval.provider === 'baykus-ai-local');
   });
+
+  it('Ustalık Belgesi, Hijyen Eğitimi Belgesi ve Zorunlu SGK Mesleki Tecrübe şartları eksik adaya %100 uygun gösterilmez', () => {
+    const plainLise: UserProfile = {
+      ...baseProfile,
+      educationLevel: 'ortaogretim',
+      departmentCode: '2001',
+      departmentName: 'Anadolu Lisesi',
+      scores: { P3: 0, P93: 0, P94: 75, P48: 0, EKPSS: 0 },
+      certificates: [],
+      customCertificates: [],
+    };
+    const craftsmanJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'mardin-tespih-test',
+      eduReq: 'ortaogretim' as const,
+      allowsHigherEdu: false,
+      scoreType: 'P94' as const,
+      minScore: 70,
+      needs6225: false,
+      qualCodes: ['2001'],
+      acceptedDeptCodes: ['2001'],
+      specialConditions: [
+        'MEB / MYK onaylı Ustalık Yeterlilik Belgesi şartı aranmaktadır.',
+        'MEB onaylı Hijyen Eğitimi Belgesi şartı aranmaktadır.',
+        'İlgili alanda barkodlu SGK mesleki tecrübe şartı aranmaktadır.',
+      ],
+    };
+    const ev = evaluateAnnouncementMatch(craftsmanJob, plainLise);
+    assert.equal(ev.tier, 'ineligible');
+    assert.equal(ev.checks.find((c) => c.id === 'cert_ustalik')?.status, 'fail');
+    assert.equal(ev.checks.find((c) => c.id === 'cert_hijyen')?.status, 'fail');
+    assert.equal(ev.checks.find((c) => c.id === 'cert_sgk_tecrube')?.status, 'fail');
+  });
 });

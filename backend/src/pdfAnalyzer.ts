@@ -1,6 +1,8 @@
 import { extractText } from 'unpdf';
 import type { EducationLevel, ScoreType } from './types.ts';
 
+export const PDF_ANALYZER_VERSION = 'v3';
+
 export interface ParsedPdfRequirements {
   isNonPersonnelJunk: boolean;
   hasP94: boolean;
@@ -63,10 +65,13 @@ export async function analyzeOfficialPdfBuffer(
       low
     ) && !/(?:personel alım|memur alım|işçi alım|sözleşmeli personel|itfaiye eri|zabıta memuru)/.test(low);
 
+  const headerLow = low.slice(0, 1200);
   const isPureAcademic =
-    /(?:öğretim üyesi|profesör|doçent|doktor öğretim üyesi|2547 sayılı kanun)/.test(low) &&
-    !/(?:657 sayılı|sözleşmeli personel|memur alım|işçi alım|destek personeli|büro personeli|itfaiye|zabıta)/.test(
-      low
+    /(?:öğretim üyesi|öğretim elemanı|öğretim görevlisi|araştırma görevlisi|akademik personel|akademik atama ve yükseltme|öğretim üyeliğine yükseltilme|2547 sayılı yükseköğretim|profesör|doçent|dr\.\s*öğr\.\s*üyesi)/.test(
+      headerLow
+    ) &&
+    !/(?:4\/b\s*sözleşmeli\s*personel|sözleşmeli\s*personel\s*(?:\([^)]+\)\s*)?alım|sürekli\s*işçi\s*alım|daimi\s*işçi\s*alım|memur\s*alım|destek\s*personeli|büro\s*personeli|hemşire|tekniker|koruma\s*ve\s*güvenlik|itfaiye|zabıta)/.test(
+      headerLow
     );
 
   const isOnlyAmendmentOrCancel =
@@ -133,6 +138,7 @@ export async function analyzeOfficialPdfBuffer(
     );
 
   const isIskurWorker =
+    !/(?:2547 sayılı|öğretim üyesi|öğretim elemanı|öğretim görevlisi|araştırma görevlisi)/.test(headerLow) &&
     /(?:sürekli işçi|daimi işçi|4857 sayılı iş kanunu|türkiye iş kurumu|işkur)/.test(low) &&
     !/\bkpss\s*p\s*(?:3|93|94|48)\b|\bp\s*(?:3|93|94)\b/.test(low);
   const isMilitaryNoKpss =
@@ -280,13 +286,14 @@ export async function analyzeOfficialPdfBuffer(
   } else {
     // --- A) ORTAÖĞRETİM (LİSE • P94) BÖLÜM & MESLEK ALANI ANALİZİ ---
     if (allowedEduLevels.includes('ortaogretim')) {
-      const hasOpenAnyLiseClause =
-        /herhangi bir\s+(?:ortaöğretim|lise)|(?:^|[^a-zçğıöşü])lise ve dengi(?:\s+okul)?\s+mezunu\s+olmak|ortaöğretim\s*\(\s*lise ve dengi\s*\)\s*mezunu\s+olmak|ortaöğretim kurumlarından\s*\(\s*lise ve dengi\s*\)\s*mezun\s+olmak|(?:herhangi bir\s+)?ortaöğretim\s+mezunu\s+olmak|en az\s*(?:lise|ortaöğretim)\s*(?:ve dengi\s*)?mezunu/.test(
+      const hasMtalOnlyClause =
+        /mesleki ve teknik anadolu liseleri(?:nin)?\s+(?:ya da\s+teknik ve endüstri meslek liselerinin\s+)?herhangi bir alan|teknik ve endüstri meslek liselerinin herhangi bir alan|mesleki ve teknik anadolu lisesi(?:\s+veya\s+[^.]{0,80})?\s+mezun|mesleki ve teknik ortaöğretim\s+(?:kurumlarından\s+)?mezun/.test(
           low
         );
 
-      const hasMtalOnlyClause =
-        /mesleki ve teknik anadolu liseleri(?:nin)?\s+(?:ya da\s+teknik ve endüstri meslek liselerinin\s+)?herhangi bir alan|teknik ve endüstri meslek liselerinin herhangi bir alan/.test(
+      const hasOpenAnyLiseClause =
+        !hasMtalOnlyClause &&
+        /herhangi bir\s+(?:ortaöğretim|lise)|(?:^|[^a-zçğıöşü])lise ve dengi(?:\s+okul)?\s+mezunu\s+olmak|ortaöğretim\s*\(\s*lise ve dengi\s*\)\s*mezunu\s+olmak|ortaöğretim kurumlarından\s*\(\s*lise ve dengi\s*\)\s*mezun\s+olmak|(?:herhangi bir\s+)?ortaöğretim\s+mezunu\s+olmak|en az\s*(?:lise|ortaöğretim)\s*(?:ve dengi\s*)?mezunu/.test(
           low
         );
 
@@ -361,6 +368,49 @@ export async function analyzeOfficialPdfBuffer(
         } else {
           // PDF'de hiçbir özel meslek alanı kısıtı yok, genel KPSSP94/ortaöğretim şartı var
           acceptedDeptSet.add('2001');
+        }
+      }
+      // Lise (P94) pozisyon bloklarının TAMAMI özel sertifika / ustalık / hijyen / SGK tecrübe gerektiriyorsa mutlaka yakala!
+      // (Örn: Mardin Artuklu Tespihçi -> Ustalık + 3 yıl SGK; Devlet Tiyatroları -> 5188 / Hijyen + SGK; Kapadokya -> D ehliyet / Aşçı Ustalık + Hijyen + 3 yıl SGK)
+      const liseWindows: string[] = [];
+      for (const m of low.matchAll(/kpss\s*\/?\s*p\s*94|ortaöğretim\s*\(\s*lise ve dengi\s*\)|lise ve dengi\s+okul\s+mezunu\s+olmak|herhangi bir ortaöğretim mezunu/g)) {
+        const idx = m.index ?? 0;
+        // Genel şartlar özeti ("ortaöğretim mezuniyeti gerektiren pozisyonlar için KPSS P94") bloğunu atla
+        const prevSlice = low.slice(Math.max(0, idx - 80), idx + 120);
+        if (/mezuniyeti gerektiren pozisyonlar için|puan türlerinden ilgili pozisyon/.test(prevSlice)) continue;
+        const win = low.slice(Math.max(0, idx - 180), Math.min(low.length, idx + 900));
+        if (liseWindows.every((existing) => !existing.includes(win.slice(40, 140)))) {
+          liseWindows.push(win);
+        }
+      }
+      if (liseWindows.length > 0 && acceptedDeptSet.has('2001')) {
+        const blockHasBarrier = (w: string) =>
+          /ustalık(?:\s+yeterlilik)?\s+belge|kalfalık\s+belge|mesleki yeterlilik kurumu|hijyen(?:\s+eğitimi)?\s*(?:belge|sertifika)|5188 sayılı|özel güvenlik görevlisi kimlik|barkodlu sgk(?:\s+tescil\s+ve)?\s+hizmet dökümü|en az\s*(?:fiilen\s*)?(?:\d+|bir|iki|üç|dört|beş)\s*(?:\([^)]+\)\s*)?yıl(?:lık)?\s*(?:\([^)]+\)\s*)?(?:mesleki\s*)?(?:tecrübe|deneyim|güvenlik|[bcde]\s+sınıfı\s+sürücü)/.test(
+            w
+          );
+        const expandedWindows = liseWindows.map((w) => {
+          const start = low.indexOf(w);
+          return start >= 0 ? low.slice(start, Math.min(low.length, start + 1450)) : w;
+        });
+        const allLiseBlocksHaveBarrier = expandedWindows.every(blockHasBarrier);
+        if (allLiseBlocksHaveBarrier) {
+          const allText = expandedWindows.join(' ');
+          if (/ustalık(?:\s+yeterlilik)?\s+belge|kalfalık\s+belge/.test(allText)) {
+            branchNotes.push('MEB / MYK onaylı Ustalık Yeterlilik Belgesi şartı aranmaktadır.');
+          }
+          if (/hijyen(?:\s+eğitimi)?\s*(?:belge|sertifika)/.test(allText)) {
+            branchNotes.push('MEB onaylı Hijyen Eğitimi Belgesi şartı aranmaktadır.');
+          }
+          if (/5188 sayılı|özel güvenlik görevlisi kimlik/.test(allText) && !extractedSpecialConditions.some((s) => s.includes('5188'))) {
+            branchNotes.push('5188 sayılı Kanun kapsamında Özel Güvenlik Görevlisi Kimlik Kartı şartı aranmaktadır.');
+          }
+          if (
+            /barkodlu sgk(?:\s+tescil\s+ve)?\s+hizmet dökümü|en az\s*(?:fiilen\s*)?(?:\d+|bir|iki|üç|dört|beş)\s*(?:\([^)]+\)\s*)?yıl(?:lık)?\s*(?:\([^)]+\)\s*)?(?:mesleki\s*)?(?:tecrübe|deneyim)/.test(
+              allText
+            )
+          ) {
+            branchNotes.push('İlgili alanda barkodlu SGK mesleki tecrübe şartı aranmaktadır (resmî PDF detayını inceleyiniz).');
+          }
         }
       }
     }
@@ -566,6 +616,45 @@ export async function analyzeOfficialPdfBuffer(
       deadlineCandidates.push(iso);
     }
   };
+  const primaryApplyDeadlines: string[] = [];
+  const pushPrimaryDate = (d: number, mo: number, y: number) => {
+    if (y < 2026 || y > 2028 || mo < 1 || mo > 12 || d < 1 || d > 31) return;
+    const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const ms = Date.parse(`${iso}T00:00:00Z`);
+    if (Number.isNaN(ms)) return;
+    const diffDays = (ms - todayMs) / 86400000;
+    if (diffDays >= -14 && diffDays <= 120) {
+      primaryApplyDeadlines.push(iso);
+      deadlineCandidates.push(iso);
+    }
+  };
+  // Öncelik 1: Açık "Son Başvuru Tarihi: DD.MM.YYYY" veya başvuru tarih aralığının BİTİŞ tarihi ("21.12.2026-25.12.2026")
+  for (const m of low.matchAll(
+    /son\s+başvuru\s+tarihi[^\n.]{0,30}?(\d{1,2})[./](\d{1,2})[./](202[6-8])/g
+  )) {
+    pushPrimaryDate(Number(m[1]), Number(m[2]), Number(m[3]));
+  }
+  for (const m of low.matchAll(
+    /(?:iş\s+gücü\s+taleplerimiz|başvurular(?:ımız)?|başvuru\s+tarihleri)[^\n.]{0,120}?(\d{1,2})[./](\d{1,2})[./](202[6-8])\s*[-–—]\s*(\d{1,2})[./](\d{1,2})[./](202[6-8])/g
+  )) {
+    pushPrimaryDate(Number(m[4]), Number(m[5]), Number(m[6]));
+  }
+  for (const m of low.matchAll(
+    /(?:iş\s+gücü\s+taleplerimiz|başvurular(?:ımız)?|başvuru\s+tarihleri)[^\n.]{0,120}?(\d{1,2})\s+(ocak|şubat|subat|mart|nisan|mayıs|mayis|haziran|temmuz|ağustos|agustos|eylül|eylul|ekim|kasım|kasim|aralık|aralik)\s+(202[6-8])\s*[-–—]\s*(\d{1,2})\s+(ocak|şubat|subat|mart|nisan|mayıs|mayis|haziran|temmuz|ağustos|agustos|eylül|eylul|ekim|kasım|kasim|aralık|aralik)\s+(202[6-8])/g
+  )) {
+    pushPrimaryDate(Number(m[4]), trMonths[m[5]], Number(m[6]));
+  }
+  // Tarih aralıklarını doğrudan yakala ("21.12.2026-25.12.2026 tarihleri arasında", "22 Aralık 2026 – 28 Aralık 2026")
+  for (const m of low.matchAll(
+    /(\d{1,2})[./](\d{1,2})[./](202[6-8])\s*[-–—]\s*(\d{1,2})[./](\d{1,2})[./](202[6-8])\s*(?:tarihleri\s+arasında|tarihine\s+kadar|mesai\s+bitimine)?/g
+  )) {
+    pushValidDate(Number(m[4]), Number(m[5]), Number(m[6]));
+  }
+  for (const m of low.matchAll(
+    /(\d{1,2})\s+(ocak|şubat|subat|mart|nisan|mayıs|mayis|haziran|temmuz|ağustos|agustos|eylül|eylul|ekim|kasım|kasim|aralık|aralik)\s+(202[6-8])\s*[-–—]\s*(\d{1,2})\s+(ocak|şubat|subat|mart|nisan|mayıs|mayis|haziran|temmuz|ağustos|agustos|eylül|eylul|ekim|kasım|kasim|aralık|aralik)\s+(202[6-8])/g
+  )) {
+    pushValidDate(Number(m[4]), trMonths[m[5]], Number(m[6]));
+  }
   const dateCtxRe = /(?:son\s+başvuru|başvuru[^\n.]{0,140}?|tarihleri\s+arasında|tarihine\s+kadar|mesai\s+bitimine)([^\n]{0,140})/g;
   for (const ctx of low.matchAll(dateCtxRe)) {
     const seg = ctx[0];
@@ -593,7 +682,11 @@ export async function analyzeOfficialPdfBuffer(
     }
   }
   const extractedDeadlineIso =
-    deadlineCandidates.length > 0 ? deadlineCandidates.sort().at(-1) || null : null;
+    primaryApplyDeadlines.length > 0
+      ? primaryApplyDeadlines.sort().at(-1) || null
+      : deadlineCandidates.length > 0
+        ? deadlineCandidates.sort().at(-1) || null
+        : null;
 
   // 10) Gerçek Resmî Başvuru Adresi Çıkarımı (PDF dosyasının kendisi DEĞİL, başvuru yapılacak portal / kurum sitesi!)
   let extractedApplyUrl: string | null = null;

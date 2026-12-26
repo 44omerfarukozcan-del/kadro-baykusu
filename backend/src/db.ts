@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Announcement, InstitutionNotice, NotificationPrefs, UserProfile } from './types.ts';
 import { ANNOUNCEMENTS_DATA, INITIAL_INSTITUTION_NOTICES } from './announcementsData.ts';
+import { PDF_ANALYZER_VERSION } from './pdfAnalyzer.ts';
 import { PostgresCloudMirror } from './pgSync.ts';
 
 export interface PendingAnnouncementRecord {
@@ -245,17 +246,28 @@ export class KadroDatabase {
     const wasColdStart = existingRealIds.size === 0;
     const addedAnnouncements: Announcement[] = [];
 
+    const hasFreshV3Rg = liveAnnouncements.some(
+      (a) => a.id.startsWith('rg-') && a.pdfSchemaVersion === PDF_ANALYZER_VERSION
+    );
+
     for (const ann of current) {
       const isDemo = DEMO_ANNOUNCEMENT_IDS.has(ann.id);
       const isExpired = Boolean(ann.deadlineDate && ann.deadlineDate < todayIso);
       const isUnverifiedLegacyRg =
         ann.id.startsWith('rg-') && !(ann.amendmentNote || '').includes('Resmî PDF şartları doğrulandı');
+      // PDF analiz motoru yeni sürüme (v3) yükseltildiğinde, eski sürümle kaydedilmiş
+      // ve artık akademik/süresi dolmuş/hatalı olduğu tespit edilen rg- kayıtlarını anında temizle!
+      const isOutdatedRgSchema =
+        hasFreshV3Rg &&
+        ann.id.startsWith('rg-') &&
+        ann.pdfSchemaVersion !== PDF_ANALYZER_VERSION &&
+        !freshIds.has(ann.id);
       // Süresi HENÜZ GEÇMEMİŞ gerçek ilanlar (deadlineDate >= todayIso) tarama penceresinden düşse bile
       // son başvuru tarihine kadar veritabanında korunur; süresi geçince otomatik silinir!
       // Yalnızca SBB canlı döndüğünde SBB'nin iptal/kaldırdığı eski sbb- kayıtları temizlenir.
       const staleSbbCanceled =
         ann.id.startsWith('sbb-') && activeAutoPrefixes.has('sbb-') && !freshIds.has(ann.id);
-      if (isDemo || isExpired || isUnverifiedLegacyRg || staleSbbCanceled) {
+      if (isDemo || isExpired || isUnverifiedLegacyRg || isOutdatedRgSchema || staleSbbCanceled) {
         if (this.deleteAnnouncement(ann.id)) {
           removedCount += 1;
         }

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Announcement, InstitutionCategory, ScoreType, StatusCode } from './types.ts';
-import { analyzeOfficialPdfBuffer } from './pdfAnalyzer.ts';
+import { analyzeOfficialPdfBuffer, PDF_ANALYZER_VERSION } from './pdfAnalyzer.ts';
 
 const TURKISH_MONTHS: Record<string, number> = {
   ocak: 1,
@@ -785,7 +785,11 @@ export async function fetchLiveSbbAnnouncements(
     const settled = await Promise.allSettled(
       batch.map(async (c): Promise<Announcement | null> => {
         const cached = cachedById?.get(c.id);
-        if (cached && cached.amendmentNote?.includes('Resmî PDF şartları doğrulandı')) {
+        if (
+          cached &&
+          cached.pdfSchemaVersion === PDF_ANALYZER_VERSION &&
+          cached.amendmentNote?.includes('Resmî PDF şartları doğrulandı')
+        ) {
           return cached;
         }
 
@@ -885,6 +889,7 @@ export async function fetchLiveSbbAnnouncements(
           officialApplyUrl: pdfInfo?.extractedApplyUrl || details.officialApplyUrl,
           officialPdfUrl,
           verifiedAtIso: new Date().toISOString(),
+          pdfSchemaVersion: pdfInfo ? PDF_ANALYZER_VERSION : undefined,
           amendmentNote: pdfInfo
             ? `${pdfInfo.pdfSummaryLine} · Başvuru: ${c.rawDateRange}`
             : `Resmî başvuru takvimi: ${c.rawDateRange} (T.C. Cumhurbaşkanlığı SBB)`,
@@ -1394,6 +1399,7 @@ export async function fetchLiveResmiGazeteAnnouncements(
         const cached = cachedById?.get(c.id);
         if (
           cached &&
+          cached.pdfSchemaVersion === PDF_ANALYZER_VERSION &&
           cached.amendmentNote?.includes('Resmî PDF şartları doğrulandı') &&
           cached.officialApplyUrl &&
           cached.officialApplyUrl !== cached.officialPdfUrl &&
@@ -1501,6 +1507,7 @@ export async function fetchLiveResmiGazeteAnnouncements(
           officialApplyUrl: resolvedApplyUrl,
           officialPdfUrl: c.fullPdfUrl,
           verifiedAtIso: new Date().toISOString(),
+          pdfSchemaVersion: PDF_ANALYZER_VERSION,
           amendmentNote: `${pdfInfo.pdfSummaryLine} · Resmî Gazete (${c.dd}.${c.mm}.${c.yyyy})`,
           hasTekzip: false,
           summary: `${c.instClean} tarafından ${c.dd}.${c.mm}.${c.yyyy} tarihli Resmî Gazete'de yayımlanan gerçek personel alımı (${pdfInfo.pdfSummaryLine}).`,
@@ -1945,9 +1952,15 @@ export async function fetchAllLiveOfficialAnnouncements(
     }
   }
 
-  // Yurt dışı bulut sunucularında SBB engeli/zaman aşımı olursa Resmî Gazete'yi otomatik 30 gün geriye derin tara (tüm açık ilanlar yakalansın!)
-  const rgLimit = sbb.length < 25 ? 140 : 25;
-  const rgLookbackDays = sbb.length < 25 ? 30 : 7;
+  // Eski sürüm PDF şemasıyla kayıtlı Resmî Gazete ilanı varsa (veya SBB kısıtlıysa) 28 gün geriye derin tara ve hepsini v3 ile yeniden doğrula!
+  const hasOutdatedRgCache = Boolean(
+    cachedById &&
+      Array.from(cachedById.values()).some(
+        (a) => a.id.startsWith('rg-') && a.pdfSchemaVersion !== PDF_ANALYZER_VERSION
+      )
+  );
+  const rgLimit = sbb.length < 25 || hasOutdatedRgCache ? 140 : 25;
+  const rgLookbackDays = sbb.length < 25 || hasOutdatedRgCache ? 28 : 7;
 
   const [valilikRes, csbRes, adaletRes, rgRes] = await Promise.allSettled([
     fetchLive81ValilikAnnouncements(35),
