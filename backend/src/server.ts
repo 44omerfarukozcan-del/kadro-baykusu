@@ -73,6 +73,9 @@ app.get('/privacy', (_req, res) => {
 app.get('/owl-icon.png', (_req, res) => {
   res.sendFile(path.join(publicDir, 'owl-icon.png'));
 });
+app.get('/google95c2aa29a42083d0.html', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'google95c2aa29a42083d0.html'));
+});
 
 // Google SEO: robots.txt ve dinamik sitemap.xml (Özel alan adınız bağlandığında otomatik algılar)
 app.get('/robots.txt', (req, res) => {
