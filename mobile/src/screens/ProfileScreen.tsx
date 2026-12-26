@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  Image,
   Linking,
   Platform,
   Pressable,
@@ -9,6 +10,7 @@ import {
   Switch,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,6 +21,18 @@ import { FULL_DEPARTMENT_OPTIONS } from '../data/departmentsCatalog';
 import { DepartmentPickerField } from '../components/DepartmentPickerField';
 import { PRIVACY_POLICY_URL } from '../config';
 import { SUBSCRIPTION_PLANS, SubscriptionState } from '../components/PaywallModal';
+
+type EditableSection =
+  | null
+  | 'personal'
+  | 'education'
+  | 'scores'
+  | 'licenses'
+  | 'certs'
+  | 'language'
+  | 'cities'
+  | 'special'
+  | 'ekpss';
 
 interface ProfileScreenProps {
   profile: UserProfile;
@@ -31,7 +45,22 @@ interface ProfileScreenProps {
   onOpenAuth: () => void;
   onOpenPaywall: () => void;
   onSignOut: () => void;
-  onDeleteAccount: () => void;
+  onDeleteAccount: () => Promise<void>;
+  onOpenNotifications?: () => void;
+}
+
+function calcAgeFromBirthDate(birthDate: string): number | null {
+  const m = birthDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const birthYear = Number(m[1]);
+  const birthMonth = Number(m[2]);
+  const birthDay = Number(m[3]);
+  const now = new Date();
+  let age = now.getFullYear() - birthYear;
+  if (now.getMonth() + 1 < birthMonth || (now.getMonth() + 1 === birthMonth && now.getDate() < birthDay)) {
+    age -= 1;
+  }
+  return age >= 14 && age <= 85 ? age : null;
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
@@ -46,12 +75,42 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onOpenPaywall,
   onSignOut,
   onDeleteAccount,
+  onOpenNotifications,
 }) => {
-  const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
+  const [openSection, setOpenSection] = useState<EditableSection>(null);
+  const [cityQuery, setCityQuery] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const { width: windowWidth } = useWindowDimensions();
+  const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
+
+  const toggleSection = (key: EditableSection) => {
+    setOpenSection((prev) => (prev === key ? null : key));
+  };
+
+  const age = calcAgeFromBirthDate(profile.birthDate);
+
+  const primaryScoreInfo = useMemo(() => {
+    if (profile.educationLevel === 'lisans') {
+      return { key: 'P3', value: profile.scores.P3, label: 'Lisans' };
+    }
+    if (profile.educationLevel === 'onlisans') {
+      return { key: 'P93', value: profile.scores.P93, label: 'Önlisans' };
+    }
+    return { key: 'P94', value: profile.scores.P94, label: 'Lise' };
+  }, [profile.educationLevel, profile.scores]);
+
+  const completionPct = useMemo(() => {
+    let score = 20;
+    if (profile.educationLevel && profile.departmentCode) score += 20;
+    if (primaryScoreInfo.value > 0) score += 20;
+    if (profile.birthDate && age !== null) score += 15;
+    if (profile.residenceCity) score += 15;
+    if (profile.fullName.trim().length > 0 || authSession) score += 10;
+    return Math.min(100, score);
+  }, [profile, primaryScoreInfo, age, authSession]);
 
   const updateScore = (key: keyof UserProfile['scores'], val: string) => {
-    const cleaned = val.replace(',', '.');
-    const num = parseFloat(cleaned);
+    const num = parseFloat(val.replace(',', '.'));
     onUpdateProfile({
       ...profile,
       scores: {
@@ -71,7 +130,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     });
   };
 
-  const [cityQuery, setCityQuery] = useState('');
   const filtered81Cities = TURKISH_CITIES.filter((c) => {
     if (c === 'Tüm Türkiye') return false;
     const q = cityQuery.trim().toLocaleLowerCase('tr-TR');
@@ -92,707 +150,1178 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     });
   };
 
+  const confirmDeleteAccount = () => {
+    if (Platform.OS === 'web') {
+      const ok =
+        typeof window !== 'undefined' &&
+        window.confirm(
+          'Hesabın, kayıtlı profilin ve oturum bilgilerin kalıcı olarak silinecek. Emin misin?'
+        );
+      if (ok) {
+        setDeleting(true);
+        onDeleteAccount().finally(() => setDeleting(false));
+      }
+      return;
+    }
+    Alert.alert(
+      'Hesabı Kalıcı Olarak Sil',
+      'Hesabın, kayıtlı bilgilerin ve oturumun kalıcı olarak silinecek. Bu işlem geri alınamaz.',
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Evet, Hesabımı Sil',
+          style: 'destructive',
+          onPress: () => {
+            setDeleting(true);
+            onDeleteAccount().finally(() => setDeleting(false));
+          },
+        },
+      ]
+    );
+  };
+
+  const genderLabel = profile.gender === 'kadin' ? 'Kadın' : 'Erkek';
+  const personalSummary = [
+    profile.fullName.trim() || null,
+    genderLabel,
+    age ? `${age} yaş` : null,
+    profile.residenceCity,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const certSummary =
+    profile.hasCert6225 && profile.hasTranscriptComputerCourse
+      ? '6225 Sertifika + Transkript bilgisayar dersi'
+      : profile.hasCert6225
+        ? 'MEB Onaylı 6225 Bilgisayar Sertifikası'
+        : profile.hasTranscriptComputerCourse
+          ? 'Transkriptte bilgisayar dersi (6225 eşdeğeri)'
+          : 'Henüz belge/sertifika eklenmedi';
+
+  const specialSummary = [
+    profile.currentlyWorking4B ? '4/B çalışan' : '4/B değil',
+    profile.placedViaCentralAtama ? 'Merkezi atamalı' : 'Atama hakkı açık',
+    profile.militaryStatus === 'yapildi'
+      ? 'Askerlik yapıldı'
+      : profile.militaryStatus === 'muaf'
+        ? 'Askerlik muaf'
+        : 'Askerlik tecilli',
+  ].join(' · ');
+
+  const providerLabel =
+    authSession?.user.provider === 'apple'
+      ? 'Apple hesabınla yedekli'
+      : authSession?.user.provider === 'google'
+        ? 'Google hesabınla yedekli'
+        : 'E-posta hesabınla yedekli';
+
+  const activePlanTitle = SUBSCRIPTION_PLANS.find((p) => p.id === subscription.planId)?.title;
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.bg }}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, isDesktop && styles.contentDesktop]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Hesap & Oturum Yönetimi (Apple • Google • E-posta Kodlu Giriş) */}
-      <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-        {authSession ? (
-          <>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <View
-                style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: 12,
-                  backgroundColor: theme.primarySoft,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Ionicons
-                  name={
-                    authSession.user.provider === 'apple'
-                      ? 'logo-apple'
-                      : authSession.user.provider === 'google'
-                        ? 'logo-google'
-                        : 'mail'
-                  }
-                  size={20}
-                  color={theme.primary}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.text }}>
-                  {authSession.user.email}
-                </Text>
-                <Text style={{ fontSize: 11.5, color: theme.success, fontWeight: '700' }}>
-                  ✓{' '}
-                  {authSession.user.provider === 'apple'
-                    ? 'Apple ile bağlı'
-                    : authSession.user.provider === 'google'
-                      ? 'Google ile bağlı'
-                      : 'E-posta ile giriş yapıldı'}{' '}
-                  • Bilgilerin kayıtlı
-                </Text>
-              </View>
-            </View>
-
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-              <Pressable
-                onPress={onSignOut}
-                style={{
-                  flex: 1,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                  paddingVertical: 10,
-                  borderRadius: 11,
-                  backgroundColor: theme.surfaceAlt,
-                  borderWidth: 1,
-                  borderColor: theme.border,
-                }}
-              >
-                <Ionicons name="log-out-outline" size={16} color={theme.text} />
-                <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.text }}>
-                  Hesaptan Çıkış Yap
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  if (Platform.OS === 'web') {
-                    if (!confirmDeleteStep) {
-                      setConfirmDeleteStep(true);
-                      return;
-                    }
-                    setConfirmDeleteStep(false);
-                    onDeleteAccount();
-                  } else {
-                    Alert.alert(
-                      'Hesabı Kalıcı Olarak Sil',
-                      'Hesabınız ve buluttaki profil kaydınız kalıcı olarak silinecek. Devam etmek istiyor musunuz?',
-                      [
-                        { text: 'Vazgeç', style: 'cancel' },
-                        { text: 'Evet, Sil', style: 'destructive', onPress: onDeleteAccount },
-                      ]
-                    );
-                  }
-                }}
-                style={{
-                  paddingHorizontal: 13,
-                  paddingVertical: 10,
-                  borderRadius: 11,
-                  backgroundColor: theme.dangerSoft,
-                  borderWidth: 1,
-                  borderColor: theme.danger,
-                  justifyContent: 'center',
-                }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.danger }}>
-                  {confirmDeleteStep ? 'Emin misin? Onayla' : 'Hesabı Sil'}
-                </Text>
-              </Pressable>
-            </View>
-            <Text style={{ fontSize: 11, color: theme.textMuted }}>
-              Çıkış yapıp e-posta ile tekrar girdiğinde güvenliğin için e-postana yeni 6 haneli doğrulama kodu gönderilir.
-            </Text>
-          </>
-        ) : (
-          <View style={{ gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Ionicons name="person-circle-outline" size={22} color={theme.primary} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 14, fontWeight: '800', color: theme.text }}>
-                  Hesap Oluştur / Giriş Yap
-                </Text>
-                <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
-                  Apple, Google veya 6 haneli e-posta kodu ile profilini bulutta sakla.
-                </Text>
-              </View>
-            </View>
-            <Pressable
-              onPress={onOpenAuth}
-              style={{
-                backgroundColor: '#0B2545',
-                borderRadius: 12,
-                paddingVertical: 11,
-                alignItems: 'center',
-              }}
-            >
-              <Text style={{ color: '#FFD966', fontSize: 13, fontWeight: '800' }}>
-                Giriş Yap / Üye Ol (Apple • Google • E-posta)
-              </Text>
-            </Pressable>
+      {/* Editorial Başlık + İmza Yeşil Alt Çizgi */}
+      <View style={styles.headerWrap}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+          <View style={styles.titleUnderlineWrap}>
+            <Text style={[styles.bigTitle, { color: theme.text }]}>Profilin</Text>
+            <View style={[styles.greenArcLine, { backgroundColor: theme.success }]} />
           </View>
-        )}
+          <Pressable
+            onPress={onOpenOnboarding}
+            style={[styles.quickWizardPill, { backgroundColor: theme.surface, borderColor: theme.border }]}
+          >
+            <Ionicons name="sparkles-outline" size={14} color={theme.heroBlue} />
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.text }}>Hızlı Kurulum</Text>
+          </Pressable>
+        </View>
+        <Text style={[styles.subCaption, { color: theme.textMuted }]}>
+          İlanlardaki şartlar bu bilgilerle karşılaştırılır.
+        </Text>
       </View>
 
-      {/* Baykuş Pro Üyelik Paketi Kartı */}
-      <Pressable
-        onPress={onOpenPaywall}
-        style={[
-          styles.card,
-          {
-            backgroundColor: subscription.active ? theme.successSoft : theme.goldSoft,
-            borderColor: subscription.active ? theme.success : '#F5B700',
-            borderWidth: 1.4,
-          },
-        ]}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <View style={{ flex: 1 }}>
-            <Text
-              style={{
-                fontSize: 14,
-                fontWeight: '900',
-                color: subscription.active ? theme.success : theme.goldText,
-              }}
-            >
-              {subscription.active
-                ? `👑 Baykuş Pro Aktif (${
-                    SUBSCRIPTION_PLANS.find((p) => p.id === subscription.planId)?.title || 'Pro'
-                  })`
-                : '👑 Baykuş Pro’ya Geç (Aylık ₺99,99’dan)'}
+      {/* İmza Mavi "KARİYER DOSYAN" Kartı */}
+      <View style={[styles.careerHero, { backgroundColor: theme.heroBlue }]}>
+        <View style={styles.careerHeroTop}>
+          <View style={{ flex: 1, gap: 8 }}>
+            <Text style={styles.careerEyebrow}>KARİYER DOSYAN</Text>
+            <Text style={styles.careerTitle}>
+              {completionPct >= 90 ? 'Profilin tamam' : 'Profilini güçlendir'}
             </Text>
-            <Text style={{ fontSize: 11.5, color: theme.text, marginTop: 2, lineHeight: 16 }}>
-              {subscription.active
-                ? 'Tüm süreli mülakat sınavları, sınırsız soru üretimi ve Katiplik Klavye Pro açık.'
-                : 'Aylık, 3 aylık, 6 aylık veya yıllık paketle tüm deneme sınavlarını ve klavye metinlerini aç.'}
+            <View style={styles.pctPill}>
+              <Ionicons name="checkmark-circle" size={16} color={theme.success} />
+              <Text style={[styles.pctPillText, { color: theme.success }]}>%{completionPct}</Text>
+            </View>
+            <Text style={styles.careerDesc}>
+              Bilgin değişirse güncellemeyi unutma; sonuçlar hemen yenilenir.
             </Text>
           </View>
-          <View
-            style={{
-              backgroundColor: '#0B2545',
-              paddingHorizontal: 11,
-              paddingVertical: 7,
-              borderRadius: 10,
-            }}
-          >
-            <Text style={{ color: '#FFD966', fontSize: 11.5, fontWeight: '800' }}>
-              {subscription.active ? 'Paketler' : 'İncele →'}
-            </Text>
+          <View style={styles.careerAvatarBadge}>
+            <Image
+              source={require('../../assets/owl-mascot.png')}
+              style={styles.careerOwlImg}
+            />
+            <View style={[styles.careerCheckDot, { backgroundColor: theme.success }]}>
+              <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+            </View>
           </View>
         </View>
-      </Pressable>
 
-      {/* Profil Üst Kartı */}
-      <View
-        style={[
-          styles.headerCard,
-          { backgroundColor: theme.navy, borderWidth: 1.2, borderColor: 'rgba(245, 183, 0, 0.4)' },
-        ]}
-      >
-        <View style={[styles.avatar, { borderWidth: 1.8, borderColor: '#F5B700', backgroundColor: 'rgba(245, 183, 0, 0.16)' }]}>
-          <Text style={[styles.avatarText, { color: '#FFD966' }]}>
-            {(profile.fullName.trim() || authSession?.user.fullName || 'KB')
-              .split(/\s+/)
-              .filter(Boolean)
-              .map((w) => w[0])
-              .join('')
-              .slice(0, 2)
-              .toUpperCase()}
-          </Text>
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerName}>
-            {profile.fullName.trim() || authSession?.user.fullName || 'Misafir Aday'}
-          </Text>
-          <Text style={styles.headerMeta}>
-            {profile.departmentCode} • {profile.departmentName}
-          </Text>
-          <Text style={styles.headerMeta}>
-            Doğum: {profile.birthDate} • İkamet: {profile.residenceCity}
-          </Text>
-        </View>
         <Pressable
-          onPress={onToggleTheme}
-          style={[styles.themeBtn, { borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.45)' }]}
-          accessibilityLabel="Gece Baykuşu Teması"
+          onPress={() => toggleSection('personal')}
+          style={[styles.careerInnerRow, { backgroundColor: theme.heroBlueInner }]}
         >
+          <View style={styles.careerInnerIcon}>
+            <Ionicons name="person-outline" size={17} color="#FFFFFF" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.careerInnerTitle}>Kişisel bilgiler</Text>
+            <Text style={styles.careerInnerSub} numberOfLines={1}>
+              {personalSummary}
+            </Text>
+          </View>
           <Ionicons
-            name={theme.mode === 'dark' ? 'sunny-outline' : 'moon-outline'}
+            name={openSection === 'personal' ? 'chevron-up' : 'chevron-forward'}
             size={18}
-            color="#FFD966"
+            color="#FFFFFF"
           />
         </Pressable>
       </View>
 
-      {/* Temel Bilgiler & Eğitim */}
-      <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-        <View style={styles.cardHead}>
-          <Text style={[styles.cardTitle, { color: theme.text }]}>
-            Eğitim, Bölüm & KPSS Puanların
+      {/* Açılır Editör: Kişisel Bilgiler (Ad Soyad, Doğum Tarihi, Cinsiyet, 81 İl İkamet) */}
+      {openSection === 'personal' && (
+        <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
+          <Text style={[styles.editorTitle, { color: theme.text }]}>Kişisel Bilgiler & İkamet (81 İl)</Text>
+          <Text style={[styles.label, { color: theme.textMuted }]}>Ad Soyad</Text>
+          <TextInput
+            value={profile.fullName}
+            onChangeText={(v) => onUpdateProfile({ ...profile, fullName: v })}
+            placeholder="Adın ve soyadın"
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+          />
+          <View style={styles.grid2}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.label, { color: theme.textMuted }]}>Doğum Tarihi (YYYY-AA-GG)</Text>
+              <TextInput
+                value={profile.birthDate}
+                onChangeText={(v) => onUpdateProfile({ ...profile, birthDate: v })}
+                placeholder="1999-05-14"
+                placeholderTextColor={theme.textMuted}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.label, { color: theme.textMuted }]}>Cinsiyet</Text>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                {(
+                  [
+                    ['erkek', 'Erkek'],
+                    ['kadin', 'Kadın'],
+                  ] as const
+                ).map(([g, lbl]) => {
+                  const active = profile.gender === g;
+                  return (
+                    <Pressable
+                      key={g}
+                      onPress={() => onUpdateProfile({ ...profile, gender: g })}
+                      style={[
+                        styles.togglePill,
+                        {
+                          flex: 1,
+                          backgroundColor: active ? theme.primary : theme.surfaceAlt,
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: '700', color: active ? '#FFFFFF' : theme.textMuted }}>
+                        {lbl}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+
+          <Text style={[styles.label, { color: theme.textMuted }]}>
+            MERNİS İkamet İlin (81 İl — Seçili: {profile.residenceCity})
           </Text>
-          <Pressable onPress={onOpenOnboarding}>
-            <Text style={{ fontSize: 12, fontWeight: '800', color: theme.primary }}>
-              Hızlı Kurulum
-            </Text>
-          </Pressable>
-        </View>
-
-        <Text style={[styles.label, { color: theme.textMuted }]}>Ad Soyad</Text>
-        <TextInput
-          value={profile.fullName}
-          onChangeText={(v) => onUpdateProfile({ ...profile, fullName: v })}
-          placeholder="Adın Soyadın"
-          placeholderTextColor={theme.textMuted}
-          style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-        />
-
-        <Text style={[styles.label, { color: theme.textMuted }]}>Mezuniyet Düzeyi</Text>
-        <View style={styles.row3}>
-          {(
-            [
-              ['lisans', 'Lisans (P3)'],
-              ['onlisans', 'Önlisans (P93)'],
-              ['ortaogretim', 'Lise (P94)'],
-            ] as Array<[EducationLevel, string]>
-          ).map(([lvl, lbl]) => {
-            const active = profile.educationLevel === lvl;
-            return (
-              <Pressable
-                key={lvl}
-                onPress={() => {
-                  const defaultByLevel: Record<EducationLevel, { code: string; name: string }> = {
-                    lisans: { code: '4431', name: 'İşletme' },
-                    onlisans: { code: '3179', name: 'Büro Yönetimi ve Yönetici Asistanlığı' },
-                    ortaogretim: { code: '2001', name: 'Anadolu Lisesi' },
-                  };
-                  const firstDept =
-                    defaultByLevel[lvl] ||
-                    FULL_DEPARTMENT_OPTIONS.find((d) => d.edu === lvl)!;
-                  onUpdateProfile({
-                    ...profile,
-                    educationLevel: lvl,
-                    departmentCode: firstDept.code,
-                    departmentName: firstDept.name,
-                  });
-                }}
-                style={[
-                  styles.segBtn,
-                  { backgroundColor: active ? theme.primary : theme.surfaceAlt },
-                ]}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '800',
-                    color: active ? '#FFFFFF' : theme.textMuted,
-                  }}
-                >
-                  {lbl}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <Text style={[styles.label, { color: theme.textMuted }]}>
-          Bölüm / Lise Alanı (YÖK & MEB Tam Liste)
-        </Text>
-        <DepartmentPickerField
-          educationLevel={profile.educationLevel}
-          selectedCode={profile.departmentCode}
-          selectedName={profile.departmentName}
-          theme={theme}
-          onSelect={(dept) =>
-            onUpdateProfile({
-              ...profile,
-              departmentCode: dept.code,
-              departmentName: dept.name,
-            })
-          }
-        />
-
-        {/* Puan Girişleri */}
-        <View style={styles.grid2}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.label, { color: theme.textMuted }]}>
-              Ana KPSS Puanı (
-              {profile.educationLevel === 'lisans'
-                ? 'P3'
-                : profile.educationLevel === 'onlisans'
-                  ? 'P93'
-                  : 'P94'}
-              )
-            </Text>
-            <TextInput
-              keyboardType="decimal-pad"
-              value={String(
-                profile.educationLevel === 'lisans'
-                  ? profile.scores.P3
-                  : profile.educationLevel === 'onlisans'
-                    ? profile.scores.P93
-                    : profile.scores.P94
-              )}
-              onChangeText={(v) =>
-                updateScore(
-                  profile.educationLevel === 'lisans'
-                    ? 'P3'
-                    : profile.educationLevel === 'onlisans'
-                      ? 'P93'
-                      : 'P94',
-                  v
-                )
-              }
-              style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.label, { color: theme.textMuted }]}>KPSS A Grubu (P48)</Text>
-            <TextInput
-              keyboardType="decimal-pad"
-              value={String(profile.scores.P48)}
-              onChangeText={(v) => updateScore('P48', v)}
-              style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-            />
-          </View>
-        </View>
-
-        <View style={styles.grid2}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.label, { color: theme.textMuted }]}>Doğum Tarihi (YYYY-AA-GG)</Text>
-            <TextInput
-              value={profile.birthDate}
-              onChangeText={(v) => onUpdateProfile({ ...profile, birthDate: v })}
-              placeholder="1998-05-14"
-              placeholderTextColor={theme.textMuted}
-              style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.label, { color: theme.textMuted }]}>YDS / YÖKDİL Puanı</Text>
-            <TextInput
-              keyboardType="numeric"
-              value={String(profile.ydsScore)}
-              onChangeText={(v) =>
-                onUpdateProfile({
-                  ...profile,
-                  ydsScore: Math.min(100, Math.max(0, Number(v) || 0)),
-                })
-              }
-              style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-            />
-          </View>
-        </View>
-      </View>
-
-      {/* Sertifikalar, 6225 Eşdeğerlik & Ehliyet */}
-      <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-        <Text style={[styles.cardTitle, { color: theme.text }]}>
-          Özel Nitelikler & 6225 Eşdeğerlik Ayarları
-        </Text>
-
-        <View style={styles.switchRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.switchTitle, { color: theme.text }]}>
-              MEB Onaylı 6225 Bilgisayar Sertifikam Var
-            </Text>
-            <Text style={[styles.switchSub, { color: theme.textMuted }]}>
-              VHKİ ve Büro Personeli ilanlarında 🟢 tam onay verir.
-            </Text>
-          </View>
-          <Switch
-            value={profile.hasCert6225}
-            onValueChange={(v) => onUpdateProfile({ ...profile, hasCert6225: v })}
-            trackColor={{ true: theme.success }}
+          <TextInput
+            value={cityQuery}
+            onChangeText={setCityQuery}
+            placeholder="81 il içinde ara (örn: Samsun, İzmir, Ankara, Tekirdağ)..."
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
           />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {(cityQuery.trim()
+              ? filtered81Cities
+              : [profile.residenceCity, ...filtered81Cities.filter((c) => c !== profile.residenceCity)]
+            )
+              .slice(0, 20)
+              .map((c) => {
+                const active = profile.residenceCity === c;
+                return (
+                  <Pressable
+                    key={c}
+                    onPress={() => onUpdateProfile({ ...profile, residenceCity: c })}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active ? theme.success : theme.surfaceAlt,
+                        borderColor: active ? theme.success : theme.border,
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFFFFF' : theme.textMuted }}>
+                      {c}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+          </ScrollView>
         </View>
+      )}
 
-        <View style={styles.switchRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.switchTitle, { color: theme.text }]}>
-              Transkriptte Bilgisayar Dersi Aldım (6225 Eşdeğeri)
-            </Text>
-            <Text style={[styles.switchSub, { color: theme.textMuted }]}>
-              Sertifikan yoksa bile 6225 şartını 🟡 eşdeğerlikle geçmeni sağlar.
-            </Text>
-          </View>
-          <Switch
-            value={profile.hasTranscriptComputerCourse}
-            onValueChange={(v) => onUpdateProfile({ ...profile, hasTranscriptComputerCourse: v })}
-            trackColor={{ true: theme.warning }}
-          />
-        </View>
+      {/* TEMEL BİLGİLER — 2'li Ferah Kart Gridi */}
+      <Text style={[styles.sectionEyebrow, { color: theme.textMuted }]}>TEMEL BİLGİLER</Text>
 
-        <View style={styles.switchRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.switchTitle, { color: theme.text }]}>
-              EKPSS Adayıyım (Engelli KPSS)
-            </Text>
-            <Text style={[styles.switchSub, { color: theme.textMuted }]}>
-              Normal KPSS puanlarından tamamen ayrı EKPSS kadrolarını açar.
-            </Text>
-          </View>
-          <Switch
-            value={profile.isEkpssCandidate}
-            onValueChange={(v) => onUpdateProfile({ ...profile, isEkpssCandidate: v })}
-            trackColor={{ true: theme.primary }}
-          />
-        </View>
-
-        {profile.isEkpssCandidate && (
-          <View>
-            <Text style={[styles.label, { color: theme.textMuted }]}>EKPSS Puanın</Text>
-            <TextInput
-              keyboardType="decimal-pad"
-              value={String(profile.scores.EKPSS)}
-              onChangeText={(v) => updateScore('EKPSS', v)}
-              style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-            />
-          </View>
-        )}
-
-        <Text style={[styles.label, { color: theme.textMuted }]}>Sürücü Belgelerin</Text>
-        <View style={styles.chipsWrap}>
-          {['B', 'C', 'D', 'E', 'A2'].map((lic) => {
-            const active = profile.driverLicenses.includes(lic);
-            return (
-              <Pressable
-                key={lic}
-                onPress={() => toggleDriverLicense(lic)}
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: active ? theme.primary : theme.surfaceAlt,
-                    borderColor: active ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '800', color: active ? '#FFFFFF' : theme.textMuted }}>
-                  {lic} Sınıfı
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-
-      {/* İkamet & Hedef Şehirler (81 İl Tam Liste) */}
-      <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-        <Text style={[styles.cardTitle, { color: theme.text }]}>
-          İkamet İli (81 İl — İŞKUR/SYDV İçin) & Hedef Şehirler
-        </Text>
-        <TextInput
-          value={cityQuery}
-          onChangeText={setCityQuery}
-          placeholder="81 il içinde ara (örn: İzmir, Samsun, Tekirdağ, Rize)..."
-          placeholderTextColor={theme.textMuted}
+      <View style={styles.grid2}>
+        {/* Sol Kart: Eğitim */}
+        <Pressable
+          onPress={() => toggleSection('education')}
           style={[
-            styles.input,
-            { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text },
+            styles.squareTile,
+            {
+              backgroundColor: theme.surface,
+              borderColor: openSection === 'education' ? theme.heroBlue : theme.border,
+            },
           ]}
-        />
-        <Text style={[styles.label, { color: theme.textMuted }]}>
-          MERNİS İkamet İlin: {profile.residenceCity}
-        </Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-          {(cityQuery.trim()
-            ? filtered81Cities
-            : [profile.residenceCity, ...filtered81Cities.filter((c) => c !== profile.residenceCity)]
-          )
-            .slice(0, 24)
-            .map((c) => {
-              const active = profile.residenceCity === c;
+        >
+          <View style={styles.squareTileTop}>
+            <View style={[styles.tileIconBox, { backgroundColor: theme.primarySoft }]}>
+              <Ionicons name="school-outline" size={22} color={theme.primary} />
+            </View>
+            <Ionicons
+              name={openSection === 'education' ? 'chevron-up' : 'chevron-forward'}
+              size={16}
+              color={theme.textMuted}
+            />
+          </View>
+          <Text style={[styles.tileEyebrow, { color: theme.textMuted }]}>Eğitim</Text>
+          <Text style={[styles.tileBigValue, { color: theme.text }]}>{primaryScoreInfo.label}</Text>
+          <Text style={[styles.tileFoot, { color: theme.textMuted }]} numberOfLines={2}>
+            {profile.departmentName}
+          </Text>
+        </Pressable>
+
+        {/* Sağ Kart: KPSS Sonuçları (Yumuşak Mint Zemin!) */}
+        <Pressable
+          onPress={() => toggleSection('scores')}
+          style={[
+            styles.squareTile,
+            {
+              backgroundColor: theme.mintCard,
+              borderColor: openSection === 'scores' ? theme.success : theme.mintBorder,
+            },
+          ]}
+        >
+          <View style={styles.squareTileTop}>
+            <View style={[styles.tileIconBox, { backgroundColor: theme.successSoft }]}>
+              <Ionicons name="calculator-outline" size={22} color={theme.success} />
+            </View>
+            <Ionicons
+              name={openSection === 'scores' ? 'chevron-up' : 'chevron-forward'}
+              size={16}
+              color={theme.success}
+            />
+          </View>
+          <Text style={[styles.tileEyebrow, { color: theme.textMuted }]}>KPSS sonuçları</Text>
+          <Text style={[styles.tileBigValue, { color: theme.text }]}>
+            {primaryScoreInfo.value.toFixed(1).replace('.', ',')}
+          </Text>
+          <Text style={[styles.tileFoot, { color: theme.textMuted }]}>
+            {profile.examYear} · {primaryScoreInfo.key}
+          </Text>
+        </Pressable>
+      </View>
+
+      {/* Açılır Editör: Eğitim & 714 YÖK/MEB Bölüm Seçici */}
+      {openSection === 'education' && (
+        <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
+          <Text style={[styles.editorTitle, { color: theme.text }]}>Mezuniyet Düzeyi & Bölüm (YÖK / MEB)</Text>
+          <View style={styles.eduRow}>
+            {(
+              [
+                ['lisans', 'Lisans (P3)'],
+                ['onlisans', 'Önlisans (P93)'],
+                ['ortaogretim', 'Lise (P94)'],
+              ] as Array<[EducationLevel, string]>
+            ).map(([lvl, lbl]) => {
+              const active = profile.educationLevel === lvl;
               return (
                 <Pressable
-                  key={c}
-                  onPress={() => onUpdateProfile({ ...profile, residenceCity: c })}
+                  key={lvl}
+                  onPress={() => {
+                    const defaultByLevel: Record<EducationLevel, { code: string; name: string }> = {
+                      lisans: { code: '4431', name: 'İşletme' },
+                      onlisans: { code: '3179', name: 'Büro Yönetimi ve Yönetici Asistanlığı' },
+                      ortaogretim: { code: '2001', name: 'Anadolu Lisesi' },
+                    };
+                    const first =
+                      defaultByLevel[lvl] ||
+                      FULL_DEPARTMENT_OPTIONS.find((d) => d.edu === lvl)!;
+                    onUpdateProfile({
+                      ...profile,
+                      educationLevel: lvl,
+                      departmentCode: first.code,
+                      departmentName: first.name,
+                    });
+                  }}
+                  style={[
+                    styles.togglePill,
+                    { flex: 1, backgroundColor: active ? theme.primary : theme.surfaceAlt },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: active ? '#FFFFFF' : theme.textMuted }}>
+                    {lbl}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <DepartmentPickerField
+            educationLevel={profile.educationLevel}
+            selectedCode={profile.departmentCode}
+            selectedName={profile.departmentName}
+            theme={theme}
+            onSelect={(dept) =>
+              onUpdateProfile({
+                ...profile,
+                departmentCode: dept.code,
+                departmentName: dept.name,
+              })
+            }
+          />
+        </View>
+      )}
+
+      {/* Açılır Editör: KPSS Puanları */}
+      {openSection === 'scores' && (
+        <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.success }]}>
+          <Text style={[styles.editorTitle, { color: theme.text }]}>KPSS Puanların</Text>
+          <View style={styles.grid2}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.label, { color: theme.textMuted }]}>Lisans (P3)</Text>
+              <TextInput
+                keyboardType="decimal-pad"
+                value={String(profile.scores.P3)}
+                onChangeText={(v) => updateScore('P3', v)}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.label, { color: theme.textMuted }]}>Önlisans (P93)</Text>
+              <TextInput
+                keyboardType="decimal-pad"
+                value={String(profile.scores.P93)}
+                onChangeText={(v) => updateScore('P93', v)}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+          </View>
+          <View style={styles.grid2}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.label, { color: theme.textMuted }]}>Lise (P94)</Text>
+              <TextInput
+                keyboardType="decimal-pad"
+                value={String(profile.scores.P94)}
+                onChangeText={(v) => updateScore('P94', v)}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.label, { color: theme.textMuted }]}>A Grubu (P48)</Text>
+              <TextInput
+                keyboardType="decimal-pad"
+                value={String(profile.scores.P48)}
+                onChangeText={(v) => updateScore('P48', v)}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+          </View>
+        </View>
+      )}
+
+      {/* BELGELER VE DENEYİM */}
+      <Text style={[styles.sectionEyebrow, { color: theme.textMuted }]}>BELGELER VE DENEYİM</Text>
+
+      <Pressable
+        onPress={() => toggleSection('licenses')}
+        style={[
+          styles.rowCard,
+          { backgroundColor: theme.surface, borderColor: openSection === 'licenses' ? theme.heroBlue : theme.border },
+        ]}
+      >
+        <View style={[styles.rowIconBox, { backgroundColor: theme.primarySoft }]}>
+          <Ionicons name="car-outline" size={20} color={theme.primary} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.rowTitle, { color: theme.text }]}>Ehliyet</Text>
+          <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+            {profile.driverLicenses.length > 0
+              ? `${profile.driverLicenses.join(', ')} sınıfı`
+              : 'Ehliyet bilgisi ekle'}
+          </Text>
+        </View>
+        <Ionicons
+          name={openSection === 'licenses' ? 'chevron-up' : 'chevron-forward'}
+          size={17}
+          color={theme.textMuted}
+        />
+      </Pressable>
+
+      {openSection === 'licenses' && (
+        <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
+          <Text style={[styles.label, { color: theme.textMuted }]}>Sahip Olduğun Sürücü Belgeleri</Text>
+          <View style={styles.chipsWrap}>
+            {['B', 'C', 'D', 'E', 'A2'].map((lic) => {
+              const active = profile.driverLicenses.includes(lic);
+              return (
+                <Pressable
+                  key={lic}
+                  onPress={() => toggleDriverLicense(lic)}
                   style={[
                     styles.chip,
                     {
-                      backgroundColor: active ? theme.accent : theme.surfaceAlt,
-                      borderColor: active ? theme.accent : theme.border,
+                      backgroundColor: active ? theme.primary : theme.surfaceAlt,
+                      borderColor: active ? theme.primary : theme.border,
                     },
                   ]}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFFFFF' : theme.textMuted }}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: active ? '#FFFFFF' : theme.textMuted }}>
+                    {lic} Sınıfı
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      <Pressable
+        onPress={() => toggleSection('certs')}
+        style={[
+          styles.rowCard,
+          { backgroundColor: theme.surface, borderColor: openSection === 'certs' ? theme.heroBlue : theme.border },
+        ]}
+      >
+        <View style={[styles.rowIconBox, { backgroundColor: theme.goldSoft }]}>
+          <Ionicons name="document-attach-outline" size={20} color={theme.goldText} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.rowTitle, { color: theme.text }]}>Belgeler ve sertifikalar</Text>
+          <Text style={[styles.rowSub, { color: theme.textMuted }]} numberOfLines={2}>
+            {certSummary}
+          </Text>
+        </View>
+        <Ionicons
+          name={openSection === 'certs' ? 'chevron-up' : 'chevron-forward'}
+          size={17}
+          color={theme.textMuted}
+        />
+      </Pressable>
+
+      {openSection === 'certs' && (
+        <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.switchTitle, { color: theme.text }]}>
+                MEB Onaylı 6225 Bilgisayar Sertifikam Var
+              </Text>
+              <Text style={[styles.switchSub, { color: theme.textMuted }]}>
+                VHKİ ve Büro Personeli ilanlarında tam onay verir.
+              </Text>
+            </View>
+            <Switch
+              value={profile.hasCert6225}
+              onValueChange={(v) => onUpdateProfile({ ...profile, hasCert6225: v })}
+              trackColor={{ true: theme.success }}
+            />
+          </View>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.switchTitle, { color: theme.text }]}>
+                Transkriptte Bilgisayar Dersi Aldım (6225 Eşdeğeri)
+              </Text>
+              <Text style={[styles.switchSub, { color: theme.textMuted }]}>
+                Sertifika olmadan 6225 şartını eşdeğerlikle geçmeni sağlar.
+              </Text>
+            </View>
+            <Switch
+              value={profile.hasTranscriptComputerCourse}
+              onValueChange={(v) => onUpdateProfile({ ...profile, hasTranscriptComputerCourse: v })}
+              trackColor={{ true: theme.warning }}
+            />
+          </View>
+        </View>
+      )}
+
+      {/* 2'li Kompakt Kartlar: Yabancı Dil & Hedef Şehirler */}
+      <View style={styles.grid2}>
+        <Pressable
+          onPress={() => toggleSection('language')}
+          style={[
+            styles.compactCard,
+            { backgroundColor: theme.surface, borderColor: openSection === 'language' ? theme.heroBlue : theme.border },
+          ]}
+        >
+          <View style={[styles.rowIconBox, { backgroundColor: theme.successSoft }]}>
+            <Ionicons name="globe-outline" size={20} color={theme.success} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.rowTitle, { color: theme.text }]}>Yabancı dil</Text>
+            <Text style={[styles.rowSub, { color: theme.textMuted }]} numberOfLines={1}>
+              {profile.ydsScore > 0 ? `YDS / YÖKDİL: ${profile.ydsScore}` : 'Dil sonucum yok'}
+            </Text>
+          </View>
+        </Pressable>
+
+        <Pressable
+          onPress={() => toggleSection('cities')}
+          style={[
+            styles.compactCard,
+            { backgroundColor: theme.surface, borderColor: openSection === 'cities' ? theme.heroBlue : theme.border },
+          ]}
+        >
+          <View style={[styles.rowIconBox, { backgroundColor: theme.primarySoft }]}>
+            <Ionicons name="location-outline" size={20} color={theme.primary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.rowTitle, { color: theme.text }]}>Hedef şehirler</Text>
+            <Text style={[styles.rowSub, { color: theme.textMuted }]} numberOfLines={1}>
+              {profile.preferredCities.join(', ')}
+            </Text>
+          </View>
+        </Pressable>
+      </View>
+
+      {openSection === 'language' && (
+        <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
+          <Text style={[styles.label, { color: theme.textMuted }]}>YDS / YÖKDİL Puanın (0 = Yok)</Text>
+          <TextInput
+            keyboardType="numeric"
+            value={String(profile.ydsScore)}
+            onChangeText={(v) =>
+              onUpdateProfile({
+                ...profile,
+                ydsScore: Math.min(100, Math.max(0, Number(v) || 0)),
+              })
+            }
+            style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+          />
+        </View>
+      )}
+
+      {openSection === 'cities' && (
+        <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
+          <Text style={[styles.label, { color: theme.textMuted }]}>
+            Bildirim & Eşleşme İçin Hedef Şehirler (81 İl)
+          </Text>
+          <TextInput
+            value={cityQuery}
+            onChangeText={setCityQuery}
+            placeholder="Şehir ara (örn: Ankara, İstanbul, İzmir, Samsun)..."
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+          />
+          <View style={styles.chipsWrap}>
+            {['Tüm Türkiye', ...filtered81Cities.slice(0, cityQuery.trim() ? 18 : 14)].map((c) => {
+              const active = profile.preferredCities.includes(c);
+              return (
+                <Pressable
+                  key={c}
+                  onPress={() => togglePreferredCity(c)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? theme.primarySoft : theme.surfaceAlt,
+                      borderColor: active ? theme.primary : theme.border,
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: active ? theme.primary : theme.textMuted }}>
                     {c}
                   </Text>
                 </Pressable>
               );
             })}
-        </ScrollView>
-
-        <Text style={[styles.label, { color: theme.textMuted, marginTop: 4 }]}>
-          Bildirim Almak İstediğin Hedef Şehirler ({profile.preferredCities.join(', ')})
-        </Text>
-        <View style={styles.chipsWrap}>
-          {['Tüm Türkiye', ...filtered81Cities.slice(0, cityQuery.trim() ? 18 : 14)].map((c) => {
-            const active = profile.preferredCities.includes(c);
-            return (
-              <Pressable
-                key={c}
-                onPress={() => togglePreferredCity(c)}
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: active ? theme.primarySoft : theme.surfaceAlt,
-                    borderColor: active ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? theme.primary : theme.textMuted }}>
-                  {c}
-                </Text>
-              </Pressable>
-            );
-          })}
+          </View>
         </View>
-      </View>
+      )}
 
-      {/* Atama Kısıtı Uyarıları */}
-      <View style={[styles.card, { backgroundColor: theme.dangerSoft, borderColor: theme.danger }]}>
-        <Text style={[styles.cardTitle, { color: theme.danger }]}>
-          Atama Kısıtı Uyarıları
-        </Text>
-        <View style={styles.switchRow}>
+      {/* DURUMUN */}
+      <Text style={[styles.sectionEyebrow, { color: theme.textMuted }]}>DURUMUN</Text>
+
+      <Pressable
+        onPress={() => toggleSection('special')}
+        style={[
+          styles.rowCard,
+          { backgroundColor: theme.surface, borderColor: openSection === 'special' ? theme.heroBlue : theme.border },
+        ]}
+      >
+        <View style={[styles.rowIconBox, { backgroundColor: theme.surfaceAlt }]}>
+          <Ionicons name="clipboard-outline" size={20} color={theme.primary} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.rowTitle, { color: theme.text }]}>Özel durumlar & Atama kısıtları</Text>
+          <Text style={[styles.rowSub, { color: theme.textMuted }]} numberOfLines={1}>
+            {specialSummary}
+          </Text>
+        </View>
+        <Ionicons
+          name={openSection === 'special' ? 'chevron-up' : 'chevron-forward'}
+          size={17}
+          color={theme.textMuted}
+        />
+      </Pressable>
+
+      {openSection === 'special' && (
+        <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.switchTitle, { color: theme.text }]}>
+                Şu An 4/B Sözleşmeli Çalışıyorum
+              </Text>
+              <Text style={[styles.switchSub, { color: theme.textMuted }]}>
+                Yeni 4/B ilanlarda 1 yıl bekleme cezası uyarısını aktif eder.
+              </Text>
+            </View>
+            <Switch
+              value={profile.currentlyWorking4B}
+              onValueChange={(v) => onUpdateProfile({ ...profile, currentlyWorking4B: v })}
+              trackColor={{ true: theme.danger }}
+            />
+          </View>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.switchTitle, { color: theme.text }]}>
+                Bu Puanla Merkezi Atamaya Yerleştim
+              </Text>
+              <Text style={[styles.switchSub, { color: theme.textMuted }]}>
+                Aynı puanla tekrar ÖSYM merkezi atama uyarısı verir.
+              </Text>
+            </View>
+            <Switch
+              value={profile.placedViaCentralAtama}
+              onValueChange={(v) => onUpdateProfile({ ...profile, placedViaCentralAtama: v })}
+              trackColor={{ true: theme.danger }}
+            />
+          </View>
+          <Text style={[styles.label, { color: theme.textMuted }]}>Askerlik Durumu</Text>
+          <View style={styles.eduRow}>
+            {(
+              [
+                ['yapildi', 'Yapıldı'],
+                ['tecilli', 'Tecilli'],
+                ['muaf', 'Muaf'],
+              ] as const
+            ).map(([m, lbl]) => {
+              const active = profile.militaryStatus === m;
+              return (
+                <Pressable
+                  key={m}
+                  onPress={() => onUpdateProfile({ ...profile, militaryStatus: m })}
+                  style={[
+                    styles.togglePill,
+                    { flex: 1, backgroundColor: active ? theme.primary : theme.surfaceAlt },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFFFFF' : theme.textMuted }}>
+                    {lbl}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      <Pressable
+        onPress={() => toggleSection('ekpss')}
+        style={[
+          styles.rowCard,
+          { backgroundColor: theme.surface, borderColor: openSection === 'ekpss' ? theme.heroBlue : theme.border },
+        ]}
+      >
+        <View style={[styles.rowIconBox, { backgroundColor: theme.surfaceAlt }]}>
+          <Ionicons name="medkit-outline" size={20} color={theme.text} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.rowTitle, { color: theme.text }]}>Engelli raporu (EKPSS)</Text>
+          <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+            {profile.isEkpssCandidate
+              ? `EKPSS adayı · Puan: ${profile.scores.EKPSS}`
+              : 'Raporun varsa buradan ekle'}
+          </Text>
+        </View>
+        <Ionicons
+          name={openSection === 'ekpss' ? 'chevron-up' : 'chevron-forward'}
+          size={17}
+          color={theme.textMuted}
+        />
+      </Pressable>
+
+      {openSection === 'ekpss' && (
+        <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.heroBlue }]}>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.switchTitle, { color: theme.text }]}>EKPSS Adayıyım</Text>
+              <Text style={[styles.switchSub, { color: theme.textMuted }]}>
+                Normal KPSS puanlarından ayrı EKPSS kadrolarını açar.
+              </Text>
+            </View>
+            <Switch
+              value={profile.isEkpssCandidate}
+              onValueChange={(v) => onUpdateProfile({ ...profile, isEkpssCandidate: v })}
+              trackColor={{ true: theme.primary }}
+            />
+          </View>
+          {profile.isEkpssCandidate && (
+            <View>
+              <Text style={[styles.label, { color: theme.textMuted }]}>EKPSS Puanın</Text>
+              <TextInput
+                keyboardType="decimal-pad"
+                value={String(profile.scores.EKPSS)}
+                onChangeText={(v) => updateScore('EKPSS', v)}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* HESAP */}
+      <Text style={[styles.sectionEyebrow, { color: theme.textMuted }]}>HESAP</Text>
+
+      {authSession ? (
+        <View style={[styles.accountCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View style={[styles.rowIconBox, { backgroundColor: theme.successSoft }]}>
+              <Ionicons name="shield-checkmark-outline" size={20} color={theme.success} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.rowTitle, { color: theme.text }]}>{providerLabel}</Text>
+              <Text style={[styles.rowSub, { color: theme.textMuted }]} numberOfLines={1}>
+                {authSession.user.email}
+              </Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+            <Pressable
+              onPress={onSignOut}
+              style={[
+                styles.accountBtn,
+                { flex: 1, backgroundColor: theme.surfaceAlt, borderColor: theme.border },
+              ]}
+            >
+              <Ionicons name="log-out-outline" size={15} color={theme.text} />
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.text }}>Çıkış Yap</Text>
+            </Pressable>
+            <Pressable
+              onPress={confirmDeleteAccount}
+              disabled={deleting}
+              style={[
+                styles.accountBtn,
+                { backgroundColor: theme.dangerSoft, borderColor: theme.danger, paddingHorizontal: 14 },
+              ]}
+            >
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.danger }}>
+                {deleting ? 'Siliniyor…' : 'Hesabı Sil'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <Pressable
+          onPress={onOpenAuth}
+          style={[styles.rowCard, { backgroundColor: theme.surface, borderColor: theme.border }]}
+        >
+          <View style={[styles.rowIconBox, { backgroundColor: theme.primarySoft }]}>
+            <Ionicons name="person-add-outline" size={20} color={theme.primary} />
+          </View>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.switchTitle, { color: theme.text }]}>
-              Şu An 4/B Sözleşmeli Çalışıyorum
-            </Text>
-            <Text style={[styles.switchSub, { color: theme.textMuted }]}>
-              Yeni 4/B ilanlarda 1 yıl bekleme cezası uyarısını otomatik aktif eder.
+            <Text style={[styles.rowTitle, { color: theme.text }]}>Hesabınla yedekle / Giriş yap</Text>
+            <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+              Apple, Google veya 6 haneli e-posta kodu ile profilini bulutta sakla
             </Text>
           </View>
-          <Switch
-            value={profile.currentlyWorking4B}
-            onValueChange={(v) => onUpdateProfile({ ...profile, currentlyWorking4B: v })}
-            trackColor={{ true: theme.danger }}
-          />
+          <Ionicons name="chevron-forward" size={17} color={theme.textMuted} />
+        </Pressable>
+      )}
+
+      {/* ÜYELİĞİN — İmza Mavi CTA Kartı */}
+      <Pressable
+        onPress={onOpenPaywall}
+        style={[
+          styles.membershipCard,
+          { backgroundColor: subscription.active ? theme.success : theme.heroBlue },
+        ]}
+      >
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.membershipEyebrow}>ÜYELİĞİN</Text>
+          <Text style={styles.membershipTitle}>
+            {subscription.active
+              ? `Baykuş Pro Aktif (${activePlanTitle || 'Pro'})`
+              : 'Ücretsiz — Baykuş Pro’ya geç'}
+          </Text>
         </View>
-        <View style={styles.switchRow}>
+        <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+      </Pressable>
+
+      {/* Bildirimler & Gece Teması */}
+      {onOpenNotifications && (
+        <Pressable
+          onPress={onOpenNotifications}
+          style={[styles.rowCard, { backgroundColor: theme.surface, borderColor: theme.border }]}
+        >
+          <View style={[styles.rowIconBox, { backgroundColor: theme.surfaceAlt }]}>
+            <Ionicons name="notifications-outline" size={20} color={theme.text} />
+          </View>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.switchTitle, { color: theme.text }]}>
-              Bu KPSS Puanıyla Merkezi Atamaya Yerleştim
-            </Text>
-            <Text style={[styles.switchSub, { color: theme.textMuted }]}>
-              ÖSYM merkezi alımlarda tekrar tercih kısıtını hatırlatır.
+            <Text style={[styles.rowTitle, { color: theme.text }]}>Bildirimler</Text>
+            <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+              Yeni ilan, başvuru açıldı, son gün alarmları
             </Text>
           </View>
-          <Switch
-            value={profile.placedViaCentralAtama}
-            onValueChange={(v) => onUpdateProfile({ ...profile, placedViaCentralAtama: v })}
-            trackColor={{ true: theme.danger }}
+          <Ionicons name="chevron-forward" size={17} color={theme.textMuted} />
+        </Pressable>
+      )}
+
+      <Pressable
+        onPress={onToggleTheme}
+        style={[styles.rowCard, { backgroundColor: theme.surface, borderColor: theme.border }]}
+      >
+        <View style={[styles.rowIconBox, { backgroundColor: theme.surfaceAlt }]}>
+          <Ionicons
+            name={theme.mode === 'dark' ? 'sunny-outline' : 'moon-outline'}
+            size={20}
+            color={theme.text}
           />
         </View>
-      </View>
-
-      {/* KVKK & Şeffaflık Garantisi */}
-      <View style={[styles.card, { backgroundColor: theme.successSoft, borderColor: theme.success }]}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-          <Ionicons name="lock-closed" size={16} color={theme.success} />
-          <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.success }}>
-            Gizlilik ve Bilgilendirme
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.rowTitle, { color: theme.text }]}>Görünüm</Text>
+          <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+            {theme.mode === 'dark' ? 'Gece Baykuşu (Koyu Tema) aktif' : 'Aydınlık Tema aktif'}
           </Text>
         </View>
-        <Text style={{ fontSize: 12, color: theme.text, lineHeight: 18 }}>
-          Kadro Baykuşu herhangi bir devlet kurumunun resmi uygulaması değildir. Girdiğin puan ve bölüm bilgileri sadece sana uyan ilanları göstermek için kullanılır; T.C. kimlik numarası, belge fotoğrafı veya başvuru ücreti istenmez.
-        </Text>
-        <Pressable onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}>
-          <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.primary, marginTop: 2 }}>
-            Gizlilik Politikası ve Resmi Kaynak Beyanını Oku ↗
+        <Ionicons name="swap-horizontal-outline" size={18} color={theme.textMuted} />
+      </Pressable>
+
+      <Pressable
+        onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}
+        style={[styles.rowCard, { backgroundColor: theme.surface, borderColor: theme.border }]}
+      >
+        <View style={[styles.rowIconBox, { backgroundColor: theme.surfaceAlt }]}>
+          <Ionicons name="lock-closed-outline" size={19} color={theme.textMuted} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.rowTitle, { color: theme.text }]}>Gizlilik & KVKK</Text>
+          <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+            kadrobaykusu@gmail.com · Resmî kaynak doğrulaması
           </Text>
-        </Pressable>
-        <Pressable onPress={() => Linking.openURL('mailto:kadrobaykusu@gmail.com')}>
-          <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textMuted, marginTop: 2 }}>
-            ✉️ Destek & Veri Silme İletişim: kadrobaykusu@gmail.com
-          </Text>
-        </Pressable>
-      </View>
+        </View>
+        <Ionicons name="open-outline" size={16} color={theme.textMuted} />
+      </Pressable>
     </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
   content: {
-    padding: 14,
-    paddingBottom: 44,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 96,
     gap: 12,
   },
-  headerCard: {
-    borderRadius: 18,
-    padding: 15,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+  contentDesktop: {
+    paddingHorizontal: 24,
+    paddingTop: 20,
+    maxWidth: 820,
+    width: '100%',
+    alignSelf: 'center',
   },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 15,
-    backgroundColor: 'rgba(59, 130, 246, 0.35)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  headerWrap: {
+    gap: 6,
+    marginBottom: 2,
   },
-  avatarText: {
-    color: '#FFFFFF',
-    fontSize: 17,
+  titleUnderlineWrap: {
+    alignSelf: 'flex-start',
+  },
+  bigTitle: {
+    fontSize: 32,
     fontWeight: '900',
+    letterSpacing: -0.9,
   },
-  headerName: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  headerMeta: {
-    color: '#CBD5E1',
-    fontSize: 12,
+  greenArcLine: {
+    height: 3.5,
+    width: '100%',
+    borderRadius: 999,
     marginTop: 2,
   },
-  themeBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.14)',
+  subCaption: {
+    fontSize: 13.5,
+    fontWeight: '500',
+  },
+  quickWizardPill: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  card: {
-    borderRadius: 16,
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
     borderWidth: 1,
-    padding: 14,
-    gap: 9,
   },
-  cardHead: {
+  careerHero: {
+    borderRadius: 26,
+    padding: 20,
+    gap: 16,
+  },
+  careerHeroTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 14,
   },
-  cardTitle: {
+  careerEyebrow: {
+    color: 'rgba(255,255,255,0.76)',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+  },
+  careerTitle: {
+    color: '#FFFFFF',
+    fontSize: 24,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+  },
+  pctPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#E9F8EE',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  pctPillText: {
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  careerDesc: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  careerAvatarBadge: {
+    width: 78,
+    height: 78,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  careerOwlImg: {
+    width: 66,
+    height: 66,
+    borderRadius: 18,
+  },
+  careerCheckDot: {
+    position: 'absolute',
+    right: -4,
+    top: -4,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  careerInnerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 18,
+    padding: 13,
+  },
+  careerInnerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  careerInnerTitle: {
+    color: '#FFFFFF',
     fontSize: 14.5,
     fontWeight: '800',
   },
-  label: {
+  careerInnerSub: {
+    color: 'rgba(255,255,255,0.84)',
+    fontSize: 12.5,
+    marginTop: 1,
+  },
+  sectionEyebrow: {
     fontSize: 11.5,
-    fontWeight: '700',
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 11,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  row3: {
-    flexDirection: 'row',
-    gap: 7,
-  },
-  segBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 10,
-    alignItems: 'center',
+    fontWeight: '800',
+    letterSpacing: 1,
+    marginTop: 6,
   },
   grid2: {
     flexDirection: 'row',
     gap: 10,
+  },
+  squareTile: {
+    flex: 1,
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 16,
+    gap: 4,
+  },
+  squareTileTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  tileIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tileEyebrow: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  tileBigValue: {
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  tileFoot: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 1,
+  },
+  rowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 15,
+  },
+  compactCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 14,
+  },
+  rowIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  rowSub: {
+    fontSize: 12.5,
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  accountCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 15,
+    gap: 10,
+  },
+  accountBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  membershipCard: {
+    borderRadius: 20,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  membershipEyebrow: {
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 1.1,
+  },
+  membershipTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  editorCard: {
+    borderRadius: 20,
+    borderWidth: 1.5,
+    padding: 16,
+    gap: 10,
+  },
+  editorTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+  },
+  label: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  eduRow: {
+    flexDirection: 'row',
+    gap: 7,
+  },
+  togglePill: {
+    paddingVertical: 10,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chipsWrap: {
     flexDirection: 'row',
@@ -800,23 +1329,22 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
     borderWidth: 1,
   },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 4,
   },
   switchTitle: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   switchSub: {
-    fontSize: 11.5,
+    fontSize: 12,
     marginTop: 1,
     lineHeight: 16,
   },

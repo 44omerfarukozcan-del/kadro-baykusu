@@ -14,30 +14,24 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Announcement, MatchEvaluation, UserProfile } from '../types';
 import { ThemePalette } from '../theme';
-import { buildMissingSkillRadar } from '../engine/matchingEngine';
 import { inferInstitutionCategory } from '../data/announcements';
 import { PRIVACY_POLICY_URL } from '../config';
 import { AnnouncementCard } from '../components/AnnouncementCard';
 
-type FeedTab = 'matching' | 'almost' | 'all' | 'saved';
-type SortMode = 'match' | 'deadline' | 'quota' | 'newest';
-type ChipFilter =
+type StatusChip =
   | 'all'
-  | 'urgent'
-  | 'micro'
+  | 'memur'
+  | 'sozlesmeli'
+  | 'belediye'
+  | 'iskur'
   | 'valilik'
   | 'adliye'
-  | 'belediye'
-  | 'il_ozel_idare'
   | 'bakanlik'
   | 'universite'
-  | 'mulakatsiz'
-  | '4a'
-  | '4b'
-  | 'iskur'
-  | 'merkezi'
-  | 'ekpss'
-  | 'city';
+  | 'micro';
+
+type ScoreChip = 'all' | 'p94' | 'p93' | 'p3' | 'kpsssiz' | 'city' | 'saved';
+type SortMode = 'deadline' | 'match' | 'quota' | 'newest';
 
 interface FeedScreenProps {
   profile: UserProfile;
@@ -57,9 +51,48 @@ interface FeedScreenProps {
   onClearCompare: () => void;
   onSyncNow: () => void;
   onOpenLiveRadar: () => void;
+  onOpenMatched: () => void;
   onOpenAiCoach: () => void;
   onOpenProfile: () => void;
   onOpenTool?: (tool: 'keyboard' | 'interview_prep' | 'ai_pref') => void;
+}
+
+function matchesStatusChip(a: Announcement, chip: StatusChip): boolean {
+  if (chip === 'all') return true;
+  const cat = inferInstitutionCategory(a);
+  if (chip === 'memur') return a.statusCode === '4a' || a.statusCode === 'a_grubu';
+  if (chip === 'sozlesmeli') return a.statusCode === '4b';
+  if (chip === 'belediye') return cat === 'belediye';
+  if (chip === 'iskur') return a.statusCode === 'iskur' || a.scoreType === 'KPSS_SIZ';
+  if (chip === 'valilik') return cat === 'valilik' || cat === 'il_ozel_idare';
+  if (chip === 'adliye') return cat === 'adliye';
+  if (chip === 'bakanlik') return cat === 'bakanlik';
+  if (chip === 'universite') return cat === 'universite';
+  if (chip === 'micro') return a.quota <= 5;
+  return true;
+}
+
+function matchesScoreChip(
+  a: Announcement,
+  chip: ScoreChip,
+  residenceCity: string,
+  savedIds: string[]
+): boolean {
+  if (chip === 'all') return true;
+  if (chip === 'p94') return a.eduReq === 'ortaogretim';
+  if (chip === 'p93') return a.eduReq === 'onlisans' || (a.eduReq === 'ortaogretim' && a.allowsHigherEdu);
+  if (chip === 'p3') return a.eduReq === 'lisans' || a.allowsHigherEdu;
+  if (chip === 'kpsssiz') return a.scoreType === 'KPSS_SIZ' || a.statusCode === 'iskur';
+  if (chip === 'city') {
+    return (
+      a.cities.includes(residenceCity) ||
+      a.cities.includes('Tüm Türkiye') ||
+      a.cities.includes('81 İl') ||
+      a.cities.includes('Türkiye Geneli')
+    );
+  }
+  if (chip === 'saved') return savedIds.includes(a.id);
+  return true;
 }
 
 export const FeedScreen: React.FC<FeedScreenProps> = ({
@@ -80,23 +113,17 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
   onClearCompare,
   onSyncNow,
   onOpenLiveRadar,
+  onOpenMatched,
   onOpenAiCoach,
   onOpenProfile,
   onOpenTool,
 }) => {
-  const [feedTab, setFeedTab] = useState<FeedTab>('matching');
-  const [chip, setChip] = useState<ChipFilter>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('match');
+  const [statusChip, setStatusChip] = useState<StatusChip>('all');
+  const [scoreChip, setScoreChip] = useState<ScoreChip>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('deadline');
   const [query, setQuery] = useState('');
   const { width: windowWidth } = useWindowDimensions();
   const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
-
-  const primaryScoreLabel =
-    profile.educationLevel === 'lisans'
-      ? `P3: ${profile.scores.P3.toFixed(1)}`
-      : profile.educationLevel === 'onlisans'
-        ? `P93: ${profile.scores.P93.toFixed(1)}`
-        : `P94: ${profile.scores.P94.toFixed(1)}`;
 
   const counts = useMemo(() => {
     let matching = 0;
@@ -110,60 +137,69 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
     return { matching, almost, all: announcements.length, saved: savedIds.length };
   }, [announcements, evaluations, savedIds]);
 
-  const missingRadar = useMemo(
-    () => buildMissingSkillRadar(announcements, evaluations),
-    [announcements, evaluations]
-  );
+  const statusChips: Array<{ key: StatusChip; label: string; count: number }> = useMemo(() => {
+    const items: Array<{ key: StatusChip; label: string }> = [
+      { key: 'all', label: 'Tümü' },
+      { key: 'memur', label: 'Memur' },
+      { key: 'sozlesmeli', label: 'Sözleşmeli' },
+      { key: 'belediye', label: 'Belediye' },
+      { key: 'iskur', label: 'İŞKUR' },
+      { key: 'valilik', label: 'Valilik & SYDV' },
+      { key: 'adliye', label: 'Adliye' },
+      { key: 'bakanlik', label: 'Bakanlık' },
+      { key: 'universite', label: 'Üniversite' },
+      { key: 'micro', label: '1–5 Kontenjan' },
+    ];
+    return items.map((it) => ({
+      ...it,
+      count: announcements.filter((a) => matchesStatusChip(a, it.key)).length,
+    }));
+  }, [announcements]);
 
-  const urgentAnnouncements = useMemo(() => {
-    return announcements
-      .filter((a) => {
-        const ev = evaluations[a.id];
-        return ev && ev.daysLeft >= 0 && ev.daysLeft <= 5;
-      })
-      .sort((a, b) => {
-        const dA = evaluations[a.id]?.daysLeft ?? 99;
-        const dB = evaluations[b.id]?.daysLeft ?? 99;
-        if (dA !== dB) return dA - dB;
-        return b.quota - a.quota;
-      });
-  }, [announcements, evaluations]);
+  const scoreChips: Array<{ key: ScoreChip; label: string; count?: number }> = useMemo(
+    () => [
+      { key: 'all', label: 'Tüm puanlar' },
+      {
+        key: 'p94',
+        label: 'Lise P94',
+        count: announcements.filter((a) => matchesScoreChip(a, 'p94', profile.residenceCity, savedIds)).length,
+      },
+      {
+        key: 'p93',
+        label: 'Ön lisans P93',
+        count: announcements.filter((a) => matchesScoreChip(a, 'p93', profile.residenceCity, savedIds)).length,
+      },
+      {
+        key: 'p3',
+        label: 'Lisans P3',
+        count: announcements.filter((a) => matchesScoreChip(a, 'p3', profile.residenceCity, savedIds)).length,
+      },
+      {
+        key: 'kpsssiz',
+        label: "KPSS'siz",
+        count: announcements.filter((a) => matchesScoreChip(a, 'kpsssiz', profile.residenceCity, savedIds)).length,
+      },
+      {
+        key: 'city',
+        label: profile.residenceCity,
+        count: announcements.filter((a) => matchesScoreChip(a, 'city', profile.residenceCity, savedIds)).length,
+      },
+      {
+        key: 'saved',
+        label: 'Kayıtlı',
+        count: savedIds.length,
+      },
+    ],
+    [announcements, profile.residenceCity, savedIds]
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('tr-TR');
     return announcements
       .filter((a) => {
-        const ev = evaluations[a.id];
-        if (!ev) return false;
-        if (feedTab === 'matching' && ev.tier !== 'perfect') return false;
-        if (feedTab === 'almost' && ev.tier !== 'almost') return false;
-        if (feedTab === 'saved' && !savedIds.includes(a.id)) return false;
-
-        const cat = inferInstitutionCategory(a);
-        if (chip === 'urgent' && (ev.daysLeft < 0 || ev.daysLeft > 5)) return false;
-        if (chip === 'micro' && a.quota > 5) return false;
-        if (chip === 'valilik' && cat !== 'valilik') return false;
-        if (chip === 'adliye' && cat !== 'adliye') return false;
-        if (chip === 'belediye' && cat !== 'belediye') return false;
-        if (chip === 'il_ozel_idare' && cat !== 'il_ozel_idare') return false;
-        if (chip === 'bakanlik' && cat !== 'bakanlik') return false;
-        if (chip === 'universite' && cat !== 'universite') return false;
-        if (chip === 'mulakatsiz' && a.interview) return false;
-        if (chip === '4a' && a.statusCode !== '4a' && a.statusCode !== 'a_grubu') return false;
-        if (chip === '4b' && a.statusCode !== '4b') return false;
-        if (chip === 'iskur' && a.statusCode !== 'iskur' && a.scoreType !== 'KPSS_SIZ') return false;
-        if (chip === 'merkezi' && !a.isCentralAtama) return false;
-        if (chip === 'ekpss' && !a.isEkpss) return false;
-        if (
-          chip === 'city' &&
-          !a.cities.includes(profile.residenceCity) &&
-          !a.cities.includes('Tüm Türkiye') &&
-          !a.cities.includes('81 İl') &&
-          !a.cities.includes('Türkiye Geneli')
-        ) {
-          return false;
-        }
-
+        if (!evaluations[a.id]) return false;
+        if (!matchesStatusChip(a, statusChip)) return false;
+        if (!matchesScoreChip(a, scoreChip, profile.residenceCity, savedIds)) return false;
         if (q) {
           const hay = [
             a.institution,
@@ -182,9 +218,11 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
       .sort((a, b) => {
         const evA = evaluations[a.id];
         const evB = evaluations[b.id];
-        if (sortMode === 'deadline') {
-          if (evA.daysLeft !== evB.daysLeft) return evA.daysLeft - evB.daysLeft;
-          return b.quota - a.quota;
+        if (sortMode === 'match') {
+          if (evB.matchPercentage !== evA.matchPercentage) {
+            return evB.matchPercentage - evA.matchPercentage;
+          }
+          return evA.daysLeft - evB.daysLeft;
         }
         if (sortMode === 'quota') {
           if (b.quota !== a.quota) return b.quota - a.quota;
@@ -192,232 +230,309 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         }
         if (sortMode === 'newest') {
           if (b.publishDate !== a.publishDate) return b.publishDate.localeCompare(a.publishDate);
-          return evB.matchPercentage - evA.matchPercentage;
+          return evA.daysLeft - evB.daysLeft;
         }
-        if (evB.matchPercentage !== evA.matchPercentage) {
-          return evB.matchPercentage - evA.matchPercentage;
-        }
-        return evA.daysLeft - evB.daysLeft;
+        // Varsayılan: Son başvuru tarihi yaklaşanlar önce ("Bu hafta kapanıyor" akışı)
+        if (evA.daysLeft !== evB.daysLeft) return evA.daysLeft - evB.daysLeft;
+        return evB.matchPercentage - evA.matchPercentage;
       });
-  }, [announcements, evaluations, feedTab, chip, sortMode, query, savedIds, profile.residenceCity]);
+  }, [announcements, evaluations, statusChip, scoreChip, sortMode, query, savedIds, profile.residenceCity]);
 
-  const chips: Array<{ key: ChipFilter; label: string }> = [
-    { key: 'all', label: 'Tümü' },
-    {
-      key: 'urgent',
-      label: urgentAnnouncements.length > 0 ? `⏰ Son 5 Gün (${urgentAnnouncements.length})` : '⏰ Son 5 Gün',
-    },
-    { key: 'micro', label: '💎 1–5 Kontenjan' },
-    { key: 'valilik', label: '🏛️ Valilik & SYDV' },
-    { key: 'adliye', label: '⚖️ Adliye' },
-    { key: 'belediye', label: '🏙️ Belediye' },
-    { key: 'il_ozel_idare', label: '🏗️ İl Özel İd.' },
-    { key: 'bakanlik', label: '🏢 Bakanlık' },
-    { key: 'universite', label: '🎓 Üniversite' },
-    { key: 'mulakatsiz', label: 'Mülakatsız' },
-    { key: '4a', label: '4/A Kadrolu' },
-    { key: '4b', label: '4/B Sözleşmeli' },
-    { key: 'merkezi', label: 'Merkezi (ÖSYM)' },
-    { key: 'iskur', label: "İŞKUR / KPSS'siz" },
-    { key: 'city', label: `Şehrim (${profile.residenceCity})` },
-    { key: 'ekpss', label: 'EKPSS' },
-  ];
+  const closingThisWeek = useMemo(
+    () => filtered.filter((a) => (evaluations[a.id]?.daysLeft ?? 99) <= 7),
+    [filtered, evaluations]
+  );
+
+  const otherOpen = useMemo(
+    () => filtered.filter((a) => (evaluations[a.id]?.daysLeft ?? 99) > 7),
+    [filtered, evaluations]
+  );
+
+  const renderCardList = (list: Announcement[]) => {
+    if (isDesktop) {
+      return (
+        <View style={styles.cardsGridDesktop}>
+          {list.map((ann) => (
+            <View key={ann.id} style={styles.cardGridCol}>
+              <AnnouncementCard
+                announcement={ann}
+                evaluation={evaluations[ann.id]}
+                theme={theme}
+                variant="calendar"
+                isSaved={savedIds.includes(ann.id)}
+                isTracked={trackedIds.includes(ann.id)}
+                isSelectedForCompare={compareIds.includes(ann.id)}
+                onPress={() => onSelectAnnouncement(ann.id)}
+                onToggleSave={() => onToggleSave(ann.id)}
+                onToggleCompare={() => onToggleCompare(ann.id)}
+                onAddToCalendar={() => onAddToCalendar(ann)}
+              />
+            </View>
+          ))}
+        </View>
+      );
+    }
+    return list.map((ann) => (
+      <AnnouncementCard
+        key={ann.id}
+        announcement={ann}
+        evaluation={evaluations[ann.id]}
+        theme={theme}
+        variant="calendar"
+        isSaved={savedIds.includes(ann.id)}
+        isTracked={trackedIds.includes(ann.id)}
+        isSelectedForCompare={compareIds.includes(ann.id)}
+        onPress={() => onSelectAnnouncement(ann.id)}
+        onToggleSave={() => onToggleSave(ann.id)}
+        onToggleCompare={() => onToggleCompare(ann.id)}
+        onAddToCalendar={() => onAddToCalendar(ann)}
+      />
+    ));
+  };
 
   return (
     <View style={styles.root}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, isDesktop && styles.scrollContentDesktop]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Profil & Baykuş AI Hızlı Banner */}
-        <View style={[styles.heroCard, isDesktop && styles.heroCardDesktop, { backgroundColor: theme.navy }]}>
-          <View style={[styles.heroTop, isDesktop && { flex: 1 }]}>
-            <Image
-              source={require('../../assets/owl-mascot.png')}
-              style={styles.heroOwlAvatar}
-            />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.heroGreeting}>
-                {profile.fullName.trim() ? `Hoş geldin, ${profile.fullName.trim()}` : 'Hoş geldin'}
-              </Text>
-              <Text style={styles.heroSub}>
-                {profile.departmentCode} • {primaryScoreLabel} • {profile.residenceCity}
-              </Text>
-            </View>
-            <Pressable onPress={onOpenProfile} style={styles.heroProfileBtn}>
-              <Ionicons name="options-outline" size={14} color="#FFD966" />
-              <Text style={styles.heroProfileBtnText}>Profil</Text>
-            </Pressable>
-          </View>
-
-          <View style={[styles.heroStats, isDesktop && styles.heroStatsDesktop]}>
-            <View style={styles.heroStatItem}>
-              <Text style={[styles.heroStatNum, { color: '#FFD966' }]}>{counts.matching}</Text>
-              <Text style={styles.heroStatLbl}>Tam Uygun</Text>
-            </View>
-            <View style={styles.heroStatDivider} />
-            <View style={styles.heroStatItem}>
-              <Text style={[styles.heroStatNum, { color: '#6EE7B7' }]}>{counts.almost}</Text>
-              <Text style={styles.heroStatLbl}>1 Eksik Şart</Text>
-            </View>
-            <View style={styles.heroStatDivider} />
-            <Pressable onPress={onOpenAiCoach} style={styles.heroAiCta}>
-              <Text style={styles.heroAiCtaText}>Baykuş AI</Text>
-            </Pressable>
-          </View>
-        </View>
-
-        {/* Resmi Kaynak Doğrulama & 81 İl Radar Şeridi */}
-        <View style={[styles.syncRow, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-          <Pressable onPress={onOpenLiveRadar} style={styles.syncLeft}>
-            <View
-              style={[
-                styles.syncDot,
-                { backgroundColor: backendConnected ? theme.success : theme.accent },
-              ]}
-            />
-            <Text style={[styles.syncText, { color: theme.textMuted }]} numberOfLines={1}>
-              {backendConnected
-                ? 'SBB • 81 Valilik • Belediye • Adalet • İŞKUR • Resmî Gazete'
-                : 'Resmî ilanlar hazır'}{' '}
-              • {lastSyncedAt}
+        {/* Editorial Başlık: "Bugün 87 aktif kamu ilanı var." */}
+        <View style={[styles.editorialTop, isDesktop && styles.editorialTopDesktop]}>
+          <View style={{ gap: 6, flex: isDesktop ? 1 : undefined }}>
+            <Text style={[styles.bigHeadline, isDesktop && styles.bigHeadlineDesktop, { color: theme.text }]}>
+              Bugün{' '}
+              <Text style={{ color: theme.success }}>{announcements.length}</Text>{' '}
+              aktif{isDesktop ? ' ' : '\n'}kamu ilanı var.
             </Text>
-          </Pressable>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Pressable onPress={onOpenLiveRadar} style={styles.syncBtn}>
-              <Ionicons name="radio" size={14} color={theme.accent} />
-              <Text style={[styles.syncBtnText, { color: theme.accent }]}>İlan Ekle</Text>
-            </Pressable>
-            <Pressable onPress={onSyncNow} style={styles.syncBtn}>
-              <Ionicons name="refresh" size={14} color={theme.primary} />
-              <Text style={[styles.syncBtnText, { color: theme.primary }]}>Yenile</Text>
-            </Pressable>
+            <View style={styles.liveSubRow}>
+              <View
+                style={[
+                  styles.livePulseOuter,
+                  { backgroundColor: backendConnected ? theme.successSoft : theme.warningSoft },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.livePulseInner,
+                    { backgroundColor: backendConnected ? theme.success : theme.warning },
+                  ]}
+                />
+              </View>
+              <Text style={[styles.liveSubText, { color: theme.textMuted }]} numberOfLines={1}>
+                Son kontrol bugün {lastSyncedAt}
+                {isDesktop ? ' · SBB, 81 Valilik, Belediye, Adalet, İŞKUR' : ''}
+              </Text>
+              {!isDesktop && (
+                <View style={styles.topUtilityBtns}>
+                  <Pressable
+                    onPress={onOpenLiveRadar}
+                    style={[styles.utilityChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                  >
+                    <Ionicons name="add-circle-outline" size={13} color={theme.success} />
+                    <Text style={[styles.utilityChipText, { color: theme.text }]}>İlan Ekle</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={onSyncNow}
+                    style={[styles.utilityChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                  >
+                    <Ionicons name="refresh-outline" size={13} color={theme.primary} />
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          </View>
+
+          {isDesktop && (
+            <View style={styles.topUtilityBtns}>
+              <Pressable
+                onPress={onOpenLiveRadar}
+                style={[styles.utilityChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
+              >
+                <Ionicons name="add-circle-outline" size={14} color={theme.success} />
+                <Text style={[styles.utilityChipText, { color: theme.text }]}>İlan Ekle</Text>
+              </Pressable>
+              <Pressable
+                onPress={onSyncNow}
+                style={[styles.utilityChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
+              >
+                <Ionicons name="refresh-outline" size={14} color={theme.primary} />
+                <Text style={[styles.utilityChipText, { color: theme.text }]}>Yenile</Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
+
+        {/* İmza Mavi Vitrin Kartı ("PROFİLİNE GÖRE X pozisyona başvurabilirsin") */}
+        <View
+          style={[
+            styles.spotlightHero,
+            isDesktop && styles.spotlightHeroDesktop,
+            { backgroundColor: theme.heroBlue },
+          ]}
+        >
+          <View style={styles.spotlightLeft}>
+            <Text style={styles.spotlightEyebrow}>PROFİLİNE GÖRE</Text>
+            <View style={styles.spotlightNumberRow}>
+              <Text style={styles.spotlightBigNum}>{counts.matching}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.spotlightHeading}>pozisyona başvurabilirsin</Text>
+                <Text style={styles.spotlightDesc}>
+                  {counts.matching > 0
+                    ? 'Bütün şartlarını tutuyorsun.'
+                    : counts.almost > 0
+                      ? `${counts.almost} ilanda sadece 1 şartı kontrol etmen yeterli.`
+                      : 'Profilinden puan ve bölümünü güncelleyip hemen eşleştir.'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.spotlightActions}>
+              <Pressable onPress={onOpenMatched} style={styles.spotlightWhiteBtn}>
+                <Text style={[styles.spotlightWhiteBtnText, { color: theme.heroBlue }]}>
+                  Sonuçları gör
+                </Text>
+                <Ionicons name="arrow-forward" size={15} color={theme.heroBlue} />
+              </Pressable>
+
+              <Pressable onPress={onOpenAiCoach} style={styles.spotlightGhostBtn}>
+                <Ionicons name="sparkles-outline" size={14} color="#FFD966" />
+                <Text style={styles.spotlightGhostBtnText}>Baykuş AI</Text>
+              </Pressable>
+
+              <Pressable onPress={onOpenProfile} style={styles.spotlightGhostBtn}>
+                <Ionicons name="options-outline" size={14} color="#FFFFFF" />
+                <Text style={styles.spotlightGhostBtnText}>Profil</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View style={styles.spotlightArtwork}>
+            <View style={styles.spotlightCircle}>
+              <Image
+                source={require('../../assets/owl-mascot.png')}
+                style={styles.spotlightOwlImg}
+              />
+            </View>
+            <View style={styles.spotlightTagPill}>
+              <Text style={styles.spotlightTagText}>KONTROL ET</Text>
+            </View>
           </View>
         </View>
 
-        {/* Akıllı Arama Kutusu */}
+        {/* Temiz Arama Kutusu */}
         <View style={[styles.searchBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-          <Ionicons name="search" size={17} color={theme.textMuted} />
+          <Ionicons name="search-outline" size={18} color={theme.textMuted} />
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder="Kurum, kadro, şehir veya kod ara (örn: VHKİ, 6225)..."
+            placeholder="Kurum, unvan veya şehir ara"
             placeholderTextColor={theme.textMuted}
             style={[styles.searchInput, { color: theme.text }]}
           />
           {query.length > 0 && (
             <Pressable onPress={() => setQuery('')}>
-              <Ionicons name="close-circle" size={17} color={theme.textMuted} />
+              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
             </Pressable>
           )}
         </View>
 
-        {/* 4 Ana Sekme */}
-        <View style={[styles.segWrap, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
-          {(
-            [
-              ['matching', `Uygun (${counts.matching})`],
-              ['almost', `1 Şart (${counts.almost})`],
-              ['all', `Tümü (${counts.all})`],
-              ['saved', `Kayıtlı (${counts.saved})`],
-            ] as Array<[FeedTab, string]>
-          ).map(([key, label]) => {
-            const active = feedTab === key;
+        {/* Satır 1: Kurum / Statü Filtre Hapları (Canlı Sayılarla) */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.pillsScroll}
+        >
+          {statusChips.map((c) => {
+            const active = statusChip === c.key;
             return (
               <Pressable
-                key={key}
-                onPress={() => setFeedTab(key)}
+                key={c.key}
+                onPress={() => setStatusChip(c.key)}
                 style={[
-                  styles.segBtn,
-                  active && { backgroundColor: theme.surface },
+                  styles.filterPill,
+                  {
+                    backgroundColor: active ? theme.primary : theme.surface,
+                    borderColor: active ? theme.primary : theme.border,
+                  },
                 ]}
               >
                 <Text
                   style={[
-                    styles.segText,
-                    { color: active ? theme.primary : theme.textMuted, fontWeight: active ? '800' : '600' },
+                    styles.filterPillText,
+                    { color: active ? '#FFFFFF' : theme.text },
                   ]}
-                  numberOfLines={1}
                 >
-                  {label}
+                  {c.label}
+                </Text>
+                <Text
+                  style={[
+                    styles.filterPillCount,
+                    { color: active ? 'rgba(255,255,255,0.72)' : theme.textMuted },
+                  ]}
+                >
+                  {c.count}
                 </Text>
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
-        {/* Hızlı Filtre Çipleri (Masaüstünde kesilmeden sarar, mobilde yatay kayar) */}
-        {isDesktop ? (
-          <View style={styles.chipsWrapDesktop}>
-            {chips.map((c) => {
-              const active = chip === c.key;
-              return (
-                <Pressable
-                  key={c.key}
-                  onPress={() => setChip(c.key)}
+        {/* Satır 2: Puan Türü / Mezuniyet Filtre Hapları */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.pillsScroll}
+        >
+          {scoreChips.map((c) => {
+            const active = scoreChip === c.key;
+            return (
+              <Pressable
+                key={c.key}
+                onPress={() => setScoreChip(c.key)}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: active ? theme.primary : theme.surface,
+                    borderColor: active ? theme.primary : theme.border,
+                  },
+                ]}
+              >
+                <Text
                   style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? theme.primary : theme.surface,
-                      borderColor: active ? theme.primary : theme.border,
-                    },
+                    styles.filterPillText,
+                    { color: active ? '#FFFFFF' : theme.text },
                   ]}
                 >
+                  {c.label}
+                </Text>
+                {typeof c.count === 'number' && (
                   <Text
                     style={[
-                      styles.chipText,
-                      { color: active ? theme.primaryText : theme.textMuted },
+                      styles.filterPillCount,
+                      { color: active ? 'rgba(255,255,255,0.72)' : theme.textMuted },
                     ]}
                   >
-                    {c.label}
+                    {c.count}
                   </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipsScroll}
-          >
-            {chips.map((c) => {
-              const active = chip === c.key;
-              return (
-                <Pressable
-                  key={c.key}
-                  onPress={() => setChip(c.key)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? theme.primary : theme.surface,
-                      borderColor: active ? theme.primary : theme.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      { color: active ? theme.primaryText : theme.textMuted },
-                    ]}
-                  >
-                    {c.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        )}
+                )}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
 
-        {/* Akıllı Sıralama Çubuğu (En Uygun • Son Gün • En Çok Kadro • En Yeni) */}
-        <View style={styles.sortRow}>
+        {/* Akıllı Sıralama Şeridi (Tek satır yatay kaydırılabilir) */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.sortRow}
+        >
           <Text style={[styles.sortLabel, { color: theme.textMuted }]}>Sırala:</Text>
           {(
             [
-              ['match', '🎯 En Uygun'],
-              ['deadline', '⏰ Son Gün'],
-              ['quota', '👥 En Çok Kadro'],
-              ['newest', '🆕 En Yeni'],
+              ['deadline', 'Son gün'],
+              ['match', 'En uygun'],
+              ['quota', 'En çok kadro'],
+              ['newest', 'En yeni'],
             ] as Array<[SortMode, string]>
           ).map(([mode, lbl]) => {
             const active = sortMode === mode;
@@ -428,16 +543,16 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 style={[
                   styles.sortChip,
                   {
-                    backgroundColor: active ? theme.navy : theme.surface,
-                    borderColor: active ? theme.navy : theme.border,
+                    backgroundColor: active ? theme.primarySoft : 'transparent',
+                    borderColor: active ? theme.primary : theme.border,
                   },
                 ]}
               >
                 <Text
                   style={{
-                    fontSize: 11.5,
-                    fontWeight: '700',
-                    color: active ? '#FFD966' : theme.textMuted,
+                    fontSize: 12,
+                    fontWeight: active ? '800' : '600',
+                    color: active ? theme.primary : theme.textMuted,
                   }}
                 >
                   {lbl}
@@ -445,104 +560,10 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
-        {/* Acil Başvuru Alarmı (Son 5 Gün Kapanan Gerçek Fırsatlar) */}
-        {urgentAnnouncements.length > 0 && query.trim().length === 0 && chip === 'all' && (
-          <View
-            style={[
-              styles.urgentStripCard,
-              { backgroundColor: theme.dangerSoft, borderColor: theme.danger },
-            ]}
-          >
-            <View style={styles.urgentStripHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                <Ionicons name="alarm-outline" size={16} color={theme.danger} />
-                <Text style={[styles.urgentStripTitle, { color: theme.danger }]}>
-                  Son 5 Gün — Başvurusu Kapanmak Üzere ({urgentAnnouncements.length} İlan)
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => {
-                  setFeedTab('all');
-                  setChip('urgent');
-                  setSortMode('deadline');
-                }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.danger }}>
-                  Tümünü Gör →
-                </Text>
-              </Pressable>
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8 }}
-            >
-              {urgentAnnouncements.slice(0, 8).map((ua) => {
-                const ev = evaluations[ua.id];
-                const d = ev?.daysLeft ?? 0;
-                const badge = d === 0 ? 'BUGÜN SON!' : d === 1 ? 'YARIN SON!' : `Son ${d} gün`;
-                return (
-                  <Pressable
-                    key={ua.id}
-                    onPress={() => onSelectAnnouncement(ua.id)}
-                    style={[
-                      styles.urgentMiniCard,
-                      { backgroundColor: theme.surface, borderColor: theme.border },
-                    ]}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <Text style={{ fontSize: 11, fontWeight: '900', color: theme.danger }}>
-                        {badge}
-                      </Text>
-                      <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
-                        {ua.quota.toLocaleString('tr-TR')} Kadro
-                      </Text>
-                    </View>
-                    <Text
-                      style={{ fontSize: 12.5, fontWeight: '800', color: theme.text }}
-                      numberOfLines={1}
-                    >
-                      {ua.institutionShort}
-                    </Text>
-                    <Text
-                      style={{ fontSize: 11.5, color: theme.textMuted }}
-                      numberOfLines={1}
-                    >
-                      {ua.title}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        )}
-
-        {/* "1 Şartla Kaçanlar" Sekmesinde Eksik Tamamlama Radarı */}
-        {feedTab === 'almost' && missingRadar.length > 0 && (
-          <View style={[styles.radarBox, { backgroundColor: theme.warningSoft, borderColor: theme.warning }]}>
-            <View style={styles.radarHeader}>
-              <Ionicons name="rocket-outline" size={16} color={theme.warning} />
-              <Text style={[styles.radarTitle, { color: theme.warning }]}>
-                Eksik Tamamlama Radarı (Kariyer Fırsatı)
-              </Text>
-            </View>
-            {missingRadar.slice(0, 2).map((item) => (
-              <View key={item.reason} style={{ marginTop: 4 }}>
-                <Text style={[styles.radarItemTitle, { color: theme.text }]}>
-                  • {item.reason} → +{item.unlockedCount} yeni kadro açılır!
-                </Text>
-                <Text style={[styles.radarItemDesc, { color: theme.textMuted }]}>
-                  {item.recommendation}
-                </Text>
-              </View>
-            ))}
-          </View>
-        )}
-
-        {/* İŞKUR veya Valilik & SYDV seçildiğinde e-Devlet kapılı portallara tek tıkla doğrudan erişim */}
-        {(chip === 'iskur' || chip === 'valilik') && (
+        {/* İŞKUR veya Valilik & SYDV seçildiğinde tek tık e-Devlet kısayolu */}
+        {(statusChip === 'iskur' || statusChip === 'valilik' || scoreChip === 'kpsssiz') && (
           <View
             style={[
               styles.portalQuickBox,
@@ -551,167 +572,110 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           >
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={[styles.portalQuickTitle, { color: theme.text }]}>
-                {chip === 'iskur'
-                  ? 'İŞKUR e-Şube Canlı Kamu İşçi & İUP İlanları'
-                  : '81 İl Valiliği + e-Devlet SYDV Vakıf İlanları'}
+                {statusChip === 'valilik'
+                  ? '81 İl Valiliği + e-Devlet SYDV Portalı'
+                  : 'İŞKUR e-Şube Canlı Kamu İşçi İlanları'}
               </Text>
               <Text style={[styles.portalQuickSub, { color: theme.textMuted }]}>
-                {chip === 'iskur'
-                  ? 'SBB ve 81 Valilikten gelen sürekli işçi / İUP ilanları aşağıda. Tüm e-Şube kamu ilanlarına tek tıkla ulaş:'
-                  : '81 Valiliğin herkese açık SYDV/personel duyuruları otomatik taranır. e-Devlet girişli SYDV portalı için:'}
+                {statusChip === 'valilik'
+                  ? 'Açık Valilik/SYDV duyuruları aşağıda. e-Devlet girişli vakıf ilanları için resmi sayfayı aç:'
+                  : 'SBB ve Valiliklerden gelen sürekli işçi & İUP ilanları aşağıda. Tüm e-Şube ilanları için:'}
               </Text>
             </View>
-            <View style={styles.portalQuickBtns}>
-              <Pressable
-                onPress={() =>
-                  Linking.openURL(
-                    chip === 'iskur'
-                      ? 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx'
-                      : 'https://vakifilan.aile.gov.tr'
-                  )
-                }
-                style={[styles.portalBtnPrimary, { backgroundColor: theme.primary }]}
-              >
-                <Ionicons name="open-outline" size={14} color={theme.primaryText} />
-                <Text style={[styles.portalBtnPrimaryText, { color: theme.primaryText }]}>
-                  {chip === 'iskur' ? 'İŞKUR e-Şube Aç' : 'SYDV (e-Devlet) Aç'}
-                </Text>
-              </Pressable>
-            </View>
+            <Pressable
+              onPress={() =>
+                Linking.openURL(
+                  statusChip === 'valilik'
+                    ? 'https://vakifilan.aile.gov.tr'
+                    : 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx'
+                )
+              }
+              style={[styles.portalBtnPrimary, { backgroundColor: theme.heroBlue }]}
+            >
+              <Text style={styles.portalBtnPrimaryText}>
+                {statusChip === 'valilik' ? 'SYDV Aç' : 'İŞKUR Aç'}
+              </Text>
+              <Ionicons name="open-outline" size={14} color="#FFFFFF" />
+            </Pressable>
           </View>
         )}
 
-        {/* İlan Kartları Listesi */}
+        {/* İlan Listesi — "Bu hafta kapanıyor" + "Diğer açık ilanlar" */}
         {announcements.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Ionicons name="cloud-download-outline" size={32} color={theme.primary} />
+            <Ionicons name="cloud-download-outline" size={32} color={theme.heroBlue} />
             <Text style={[styles.emptyTitle, { color: theme.text }]}>
               Resmî kamu ilanları yükleniyor…
             </Text>
             <Text style={[styles.emptySub, { color: theme.textMuted }]}>
-              T.C. SBB Kamu İlan Portalı ve Resmî Gazete’den güncel açık ilanlar getiriliyor.
+              SBB Kamu İlan, 81 Valilik, Belediyeler, Adalet ve Resmî Gazete’den güncel açık ilanlar getiriliyor.
             </Text>
           </View>
         ) : filtered.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <Ionicons name="search-outline" size={32} color={theme.textMuted} />
             <Text style={[styles.emptyTitle, { color: theme.text }]}>
-              Bu kriterlerde ilan bulunamadı
+              Bu filtrede ilan bulunamadı
             </Text>
             <Text style={[styles.emptySub, { color: theme.textMuted }]}>
-              Filtreleri temizleyebilir, "Tümü" sekmesine geçebilir veya Profilim sekmesinden eğitim/puan bilgilerini güncelleyebilirsin.
+              Filtreleri sıfırlayarak aktif {announcements.length} resmi ilanın tamamını görebilirsin.
             </Text>
             <Pressable
               onPress={() => {
-                setFeedTab('all');
-                setChip('all');
+                setStatusChip('all');
+                setScoreChip('all');
                 setQuery('');
               }}
               style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
             >
-              <Text style={{ color: theme.primaryText, fontWeight: '700', fontSize: 13 }}>
+              <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>
                 Tüm İlanları Göster
               </Text>
             </Pressable>
           </View>
-        ) : isDesktop ? (
-          <View style={styles.cardsGridDesktop}>
-            {filtered.map((ann) => (
-              <View key={ann.id} style={styles.cardGridCol}>
-                <AnnouncementCard
-                  announcement={ann}
-                  evaluation={evaluations[ann.id]}
-                  theme={theme}
-                  isSaved={savedIds.includes(ann.id)}
-                  isTracked={trackedIds.includes(ann.id)}
-                  isSelectedForCompare={compareIds.includes(ann.id)}
-                  onPress={() => onSelectAnnouncement(ann.id)}
-                  onToggleSave={() => onToggleSave(ann.id)}
-                  onToggleCompare={() => onToggleCompare(ann.id)}
-                  onAddToCalendar={() => onAddToCalendar(ann)}
-                />
-              </View>
-            ))}
-          </View>
         ) : (
-          filtered.map((ann) => (
-            <AnnouncementCard
-              key={ann.id}
-              announcement={ann}
-              evaluation={evaluations[ann.id]}
-              theme={theme}
-              isSaved={savedIds.includes(ann.id)}
-              isTracked={trackedIds.includes(ann.id)}
-              isSelectedForCompare={compareIds.includes(ann.id)}
-              onPress={() => onSelectAnnouncement(ann.id)}
-              onToggleSave={() => onToggleSave(ann.id)}
-              onToggleCompare={() => onToggleCompare(ann.id)}
-              onAddToCalendar={() => onAddToCalendar(ann)}
-            />
-          ))
-        )}
-
-        {/* Az eşleşme olduğunda alt boşluk kalmaması için diğer güncel kamu ilanları vitrini */}
-        {feedTab === 'matching' && filtered.length < 4 && announcements.length > filtered.length && (
-          <View style={{ gap: 10, marginTop: 10 }}>
-            <View style={styles.sectionDividerRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.sectionTitle, { color: theme.text }]}>
-                  Diğer Güncel Kamu İlanları
-                </Text>
-                <Text style={[styles.sectionSub, { color: theme.textMuted }]}>
-                  1 şartla kaçırdığın fırsatlar ve tüm eğitim düzeylerinden açık alımlar
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => {
-                  setFeedTab('all');
-                  setChip('all');
-                }}
-                style={[styles.seeAllBtn, { backgroundColor: theme.primarySoft, borderColor: theme.primary }]}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.primary }}>
-                  Tüm {announcements.length} İlanı Gör →
-                </Text>
-              </Pressable>
-            </View>
-
-            <View style={isDesktop ? styles.cardsGridDesktop : { gap: 10 }}>
-              {announcements
-                .filter((a) => !filtered.some((f) => f.id === a.id))
-                .sort((a, b) => {
-                  const ea = evaluations[a.id];
-                  const eb = evaluations[b.id];
-                  return (eb?.matchPercentage || 0) - (ea?.matchPercentage || 0);
-                })
-                .slice(0, isDesktop ? 4 : 2)
-                .map((ann) => (
-                  <View key={ann.id} style={isDesktop ? styles.cardGridCol : undefined}>
-                    <AnnouncementCard
-                      announcement={ann}
-                      evaluation={evaluations[ann.id]}
-                      theme={theme}
-                      isSaved={savedIds.includes(ann.id)}
-                      isTracked={trackedIds.includes(ann.id)}
-                      isSelectedForCompare={compareIds.includes(ann.id)}
-                      onPress={() => onSelectAnnouncement(ann.id)}
-                      onToggleSave={() => onToggleSave(ann.id)}
-                      onToggleCompare={() => onToggleCompare(ann.id)}
-                      onAddToCalendar={() => onAddToCalendar(ann)}
-                    />
+          <View style={{ gap: 16 }}>
+            {closingThisWeek.length > 0 && (
+              <View style={{ gap: 10 }}>
+                <View style={styles.groupHeaderRow}>
+                  <Text style={[styles.groupTitle, { color: theme.text }]}>
+                    Bu hafta kapanıyor
+                  </Text>
+                  <View style={[styles.groupBadge, { backgroundColor: theme.surfaceAlt }]}>
+                    <Text style={[styles.groupBadgeText, { color: theme.textMuted }]}>
+                      {closingThisWeek.length}
+                    </Text>
                   </View>
-                ))}
-            </View>
+                </View>
+                {renderCardList(closingThisWeek)}
+              </View>
+            )}
+
+            {otherOpen.length > 0 && (
+              <View style={{ gap: 10 }}>
+                <View style={styles.groupHeaderRow}>
+                  <Text style={[styles.groupTitle, { color: theme.text }]}>
+                    {closingThisWeek.length > 0 ? 'Diğer açık ilanlar' : 'Güncel açık ilanlar'}
+                  </Text>
+                  <View style={[styles.groupBadge, { backgroundColor: theme.surfaceAlt }]}>
+                    <Text style={[styles.groupBadgeText, { color: theme.textMuted }]}>
+                      {otherOpen.length}
+                    </Text>
+                  </View>
+                </View>
+                {renderCardList(otherOpen)}
+              </View>
+            )}
           </View>
         )}
 
-        {/* Hızlı Hazırlık & Araçlar Vitrini */}
+        {/* Sınava ve Mülakata Hazırlık Araçları Vitrini */}
         {onOpenTool && (
-          <View style={{ gap: 10, marginTop: 14 }}>
-            <Text style={[styles.sectionTitle, { color: theme.text }]}>
-              Sınava ve Mülakata Hazırlık Araçları
+          <View style={{ gap: 10, marginTop: 12 }}>
+            <Text style={[styles.groupTitle, { color: theme.text }]}>
+              Sınav ve mülakat hazırlık araçları
             </Text>
-            <View style={isDesktop ? styles.toolsStripDesktop : { gap: 8 }}>
+            <View style={isDesktop ? styles.toolsStripDesktop : { gap: 10 }}>
               <Pressable
                 onPress={() => onOpenTool('keyboard')}
                 style={[
@@ -725,12 +689,13 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.toolCardTitle, { color: theme.text }]}>
-                    Zabıt Katibi Klavye Testi
+                    Zabıt Kâtibi Klavye Testi
                   </Text>
                   <Text style={[styles.toolCardSub, { color: theme.textMuted }]}>
-                    3 dakikada 90 kelime hedefi, F/Q klavye ve resmi mevzuat metinleriyle hız ölç.
+                    3 dakikada 90 kelime hedefi, F/Q klavye ve resmi mevzuat metinleri.
                   </Text>
                 </View>
+                <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
               </Pressable>
 
               <Pressable
@@ -749,9 +714,10 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     Kamu Mülakatı Denemeleri
                   </Text>
                   <Text style={[styles.toolCardSub, { color: theme.textMuted }]}>
-                    Doğru/Yanlış, süreli toplu sınavlar, açıklamalı çözümler ve hata defteri.
+                    Süreli toplu sınavlar, açıklamalı çözümler ve hata defteri.
                   </Text>
                 </View>
+                <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
               </Pressable>
 
               <Pressable
@@ -770,15 +736,16 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     Baykuş AI Tercih Danışmanı
                   </Text>
                   <Text style={[styles.toolCardSub, { color: theme.textMuted }]}>
-                    Puanına ve şehir tercihine göre Hayal → Hedef → Garanti taslak liste hazırla.
+                    Puanına ve iline göre akıllı tercih sırası ve ölü tercih denetimi.
                   </Text>
                 </View>
+                <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
               </Pressable>
             </View>
           </View>
         )}
 
-        {/* Resmî Devlet Portallarına Tek Tıkla Doğrudan Erişim */}
+        {/* Resmî Devlet Portalları */}
         <View
           style={[
             styles.officialPortalsStrip,
@@ -787,15 +754,15 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         >
           <View style={{ gap: 2 }}>
             <Text style={[styles.portalQuickTitle, { color: theme.text }]}>
-              Resmî Başvuru & Canlı İlan Portalları
+              Doğrudan resmî başvuru portalları
             </Text>
             <Text style={[styles.portalQuickSub, { color: theme.textMuted }]}>
-              Otomatik taranan ilanlara ek olarak e-Devlet girişi gerektiren resmi devlet portallarına tek tıkla geç:
+              e-Devlet girişi gerektiren devlet portallarına tek tıkla ulaş:
             </Text>
           </View>
           <View style={styles.officialPortalRow}>
             {[
-              { label: 'İŞKUR e-Şube (Kamu)', url: 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx', icon: 'briefcase-outline' as const },
+              { label: 'İŞKUR e-Şube', url: 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx', icon: 'briefcase-outline' as const },
               { label: 'SYDV Vakıf İlan', url: 'https://vakifilan.aile.gov.tr', icon: 'business-outline' as const },
               { label: 'Kariyer Kapısı', url: 'https://kariyerkapisi.gov.tr', icon: 'shield-checkmark-outline' as const },
               { label: 'SBB Kamu İlan', url: 'https://kamuilan.sbb.gov.tr', icon: 'document-text-outline' as const },
@@ -816,7 +783,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           </View>
         </View>
 
-        {/* Profesyonel Web Alt Bilgisi (Footer) */}
+        {/* Web Alt Bilgisi */}
         {Platform.OS === 'web' && (
           <View style={[styles.webFooter, { borderTopColor: theme.border }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -828,7 +795,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 Kadro Baykuşu
               </Text>
               <Text style={{ fontSize: 12, color: theme.textMuted }}>
-                • 81 İl KPSS ve Kamu İlan Takibi
+                · 81 İl KPSS ve Kamu İlanları
               </Text>
             </View>
             <View style={styles.footerLinks}>
@@ -837,13 +804,13 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                   Gizlilik & KVKK
                 </Text>
               </Pressable>
-              <Text style={{ color: theme.textMuted }}>•</Text>
+              <Text style={{ color: theme.textMuted }}>·</Text>
               <Pressable onPress={() => Linking.openURL('mailto:kadrobaykusu@gmail.com')}>
                 <Text style={[styles.footerLinkText, { color: theme.textMuted }]}>
                   kadrobaykusu@gmail.com
                 </Text>
               </Pressable>
-              <Text style={{ color: theme.textMuted }}>•</Text>
+              <Text style={{ color: theme.textMuted }}>·</Text>
               <Pressable onPress={() => Linking.openURL('https://instagram.com/kadrobaykusu')}>
                 <Text style={[styles.footerLinkText, { color: theme.textMuted }]}>
                   @kadrobaykusu
@@ -855,26 +822,22 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         )}
       </ScrollView>
 
-      {/* Yan Yana Karşılaştırma Yüzen Barı */}
+      {/* İlan Karşılaştırma Alt Çubuğu */}
       {compareIds.length > 0 && (
         <View style={[styles.compareBar, { backgroundColor: theme.navy }]}>
           <Text style={styles.compareBarText}>
-            Karşılaştırma: {compareIds.length}/2 ilan seçildi
+            {compareIds.length} ilan karşılaştırmaya seçildi
           </Text>
           <View style={styles.compareBarActions}>
             <Pressable onPress={onClearCompare} style={styles.compareClear}>
               <Text style={{ color: '#CBD5E1', fontSize: 12, fontWeight: '700' }}>Temizle</Text>
             </Pressable>
             <Pressable
-              disabled={compareIds.length < 2}
               onPress={onOpenCompare}
-              style={[
-                styles.compareGoBtn,
-                { backgroundColor: compareIds.length === 2 ? theme.accent : '#334155' },
-              ]}
+              style={[styles.compareGoBtn, { backgroundColor: '#FFD966' }]}
             >
-              <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
-                Kıyasla →
+              <Text style={{ color: '#0B2545', fontSize: 12, fontWeight: '900' }}>
+                Karşılaştır →
               </Text>
             </Pressable>
           </View>
@@ -889,63 +852,303 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: 14,
-    paddingBottom: 90,
-    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 96,
+    gap: 14,
   },
-  heroCard: {
-    borderRadius: 18,
-    padding: 15,
+  scrollContentDesktop: {
+    paddingHorizontal: 24,
+    paddingTop: 20,
+    gap: 18,
+  },
+  editorialTop: {
+    flexDirection: 'column',
+    gap: 8,
+  },
+  editorialTopDesktop: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
     gap: 12,
-    borderWidth: 1.2,
-    borderColor: 'rgba(245, 183, 0, 0.35)',
   },
-  heroCardDesktop: {
+  bigHeadline: {
+    fontSize: 30,
+    fontWeight: '900',
+    lineHeight: 36,
+    letterSpacing: -0.9,
+  },
+  bigHeadlineDesktop: {
+    fontSize: 36,
+    lineHeight: 42,
+  },
+  liveSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  livePulseOuter: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  livePulseInner: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  liveSubText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    flex: 1,
+  },
+  topUtilityBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  utilityChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  utilityChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  spotlightHero: {
+    borderRadius: 26,
+    padding: 20,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    gap: 20,
+    gap: 14,
+    overflow: 'hidden',
   },
-  heroStatsDesktop: {
-    minWidth: 360,
+  spotlightHeroDesktop: {
+    paddingHorizontal: 28,
+    paddingVertical: 24,
   },
-  chipsWrapDesktop: {
+  spotlightLeft: {
+    flex: 1,
+    gap: 8,
+  },
+  spotlightEyebrow: {
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+  },
+  spotlightNumberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  spotlightBigNum: {
+    color: '#FFFFFF',
+    fontSize: 44,
+    fontWeight: '900',
+    lineHeight: 48,
+    letterSpacing: -1.5,
+  },
+  spotlightHeading: {
+    color: '#FFFFFF',
+    fontSize: 19,
+    fontWeight: '800',
+    lineHeight: 23,
+    letterSpacing: -0.3,
+  },
+  spotlightDesc: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 13,
+    marginTop: 2,
+    lineHeight: 18,
+  },
+  spotlightActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 7,
-    paddingVertical: 2,
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  spotlightWhiteBtn: {
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
+  spotlightWhiteBtnText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  spotlightGhostBtn: {
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
+  spotlightGhostBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  spotlightArtwork: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  spotlightCircle: {
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  spotlightOwlImg: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+  },
+  spotlightTagPill: {
+    backgroundColor: '#F5C451',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
+    transform: [{ rotate: '-4deg' }],
+  },
+  spotlightTagText: {
+    color: '#0B2545',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+    paddingVertical: 0,
+  },
+  pillsScroll: {
+    gap: 8,
+    paddingVertical: 1,
+  },
+  filterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  filterPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  filterPillCount: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  sortRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sortLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginRight: 2,
+  },
+  sortChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  groupHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  groupTitle: {
+    fontSize: 18.5,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  groupBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  groupBadgeText: {
+    fontSize: 12.5,
+    fontWeight: '800',
   },
   cardsGridDesktop: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
-    alignItems: 'stretch',
+    marginHorizontal: -6,
   },
   cardGridCol: {
-    width: '49.2%',
+    width: '50%',
+    paddingHorizontal: 6,
   },
-  sectionDividerRow: {
+  portalQuickBox: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 15,
+    gap: 10,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
-    flexWrap: 'wrap',
   },
-  sectionTitle: {
-    fontSize: 15.5,
-    fontWeight: '900',
+  portalQuickTitle: {
+    fontSize: 14,
+    fontWeight: '800',
   },
-  sectionSub: {
-    fontSize: 12,
-    marginTop: 2,
+  portalQuickSub: {
+    fontSize: 12.5,
+    lineHeight: 18,
   },
-  seeAllBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1,
+  portalBtnPrimary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+  portalBtnPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
   },
   toolsStripDesktop: {
     flexDirection: 'row',
@@ -955,36 +1158,61 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    padding: 14,
-    borderRadius: 15,
+    borderRadius: 20,
     borderWidth: 1,
+    padding: 14,
   },
   toolIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   toolCardTitle: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '800',
   },
   toolCardSub: {
-    fontSize: 11.5,
-    lineHeight: 16,
+    fontSize: 12,
+    lineHeight: 17,
     marginTop: 2,
   },
+  officialPortalsStrip: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 16,
+    gap: 12,
+    marginTop: 4,
+  },
+  officialPortalRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  officialPortalChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  officialPortalChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
   webFooter: {
-    marginTop: 18,
-    paddingTop: 16,
-    paddingBottom: 10,
+    marginTop: 12,
+    paddingTop: 18,
+    paddingBottom: 12,
     borderTopWidth: 1,
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 12,
   },
   footerLinks: {
     flexDirection: 'row',
@@ -996,232 +1224,43 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  heroOwlAvatar: {
-    width: 44,
-    height: 44,
+  emptyCard: {
     borderRadius: 22,
-    borderWidth: 1.8,
-    borderColor: '#F5B700',
-  },
-  heroTop: {
-    flexDirection: 'row',
+    borderWidth: 1,
+    padding: 28,
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 10,
   },
-  heroGreeting: {
-    color: '#FFFFFF',
+  emptyTitle: {
     fontSize: 16,
     fontWeight: '800',
   },
-  heroSub: {
-    color: '#CBD5E1',
-    fontSize: 12,
-    marginTop: 2,
-    fontWeight: '600',
-  },
-  heroProfileBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: 'rgba(245, 183, 0, 0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(245, 183, 0, 0.35)',
-  },
-  heroProfileBtnText: {
-    color: '#FFE082',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  heroStats: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(255,255,255,0.07)',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderWidth: 1,
-    borderColor: 'rgba(245, 183, 0, 0.18)',
-  },
-  heroStatItem: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  heroStatNum: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  heroStatLbl: {
-    color: '#CBD5E1',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  heroStatDivider: {
-    width: 1,
-    height: 26,
-    backgroundColor: 'rgba(245, 183, 0, 0.25)',
-  },
-  heroAiCta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#F5B700',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    marginLeft: 8,
-  },
-  heroAiCtaText: {
-    color: '#0B2545',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  syncRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  syncLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    flex: 1,
-  },
-  syncDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  syncText: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    flex: 1,
-  },
-  syncBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingLeft: 8,
-  },
-  syncBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderWidth: 1,
-    borderRadius: 13,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    padding: 0,
-  },
-  segWrap: {
-    flexDirection: 'row',
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 3,
-    gap: 3,
-  },
-  segBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 9,
-    alignItems: 'center',
-  },
-  segText: {
-    fontSize: 12,
-  },
-  chipsScroll: {
-    gap: 7,
-    paddingVertical: 2,
-  },
-  chip: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  chipText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  radarBox: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 12,
-    gap: 4,
-  },
-  radarHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  radarTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  radarItemTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  radarItemDesc: {
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  emptyCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 24,
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 8,
-  },
-  emptyTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-  },
   emptySub: {
-    fontSize: 12.5,
+    fontSize: 13,
     textAlign: 'center',
-    lineHeight: 18,
+    lineHeight: 19,
   },
   emptyBtn: {
-    marginTop: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
+    marginTop: 4,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 14,
   },
   compareBar: {
     position: 'absolute',
-    left: 14,
-    right: 14,
+    left: 16,
+    right: 16,
     bottom: 14,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    elevation: 5,
   },
   compareBarText: {
     color: '#FFFFFF',
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '700',
   },
   compareBarActions: {
@@ -1233,109 +1272,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 4,
   },
-  sortRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-  },
-  sortLabel: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    marginRight: 2,
-  },
-  sortChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  urgentStripCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 12,
-    gap: 9,
-  },
-  urgentStripHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  urgentStripTitle: {
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  urgentMiniCard: {
-    width: 215,
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 10,
-    gap: 3,
-  },
-  portalQuickBox: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 13,
-    gap: 10,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  portalQuickTitle: {
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  portalQuickSub: {
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  portalQuickBtns: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  portalBtnPrimary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  portalBtnPrimaryText: {
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  officialPortalsStrip: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 14,
-    gap: 10,
-    marginTop: 10,
-  },
-  officialPortalRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  officialPortalChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  officialPortalChipText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   compareGoBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 9,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 10,
   },
 });

@@ -80,6 +80,7 @@ import {
   WidgetConfig,
 } from './src/services/widgetBridge';
 import { FeedScreen } from './src/screens/FeedScreen';
+import { MatchedScreen } from './src/screens/MatchedScreen';
 import { DetailScreen } from './src/screens/DetailScreen';
 import { KadroAiScreen } from './src/screens/KadroAiScreen';
 import { TrackScreen } from './src/screens/TrackScreen';
@@ -91,7 +92,7 @@ import { OnboardingModal } from './src/components/OnboardingModal';
 import { AuthModal } from './src/components/AuthModal';
 import { PaywallModal, PlanOption, SubscriptionState } from './src/components/PaywallModal';
 
-type MainTab = 'feed' | 'ai' | 'track' | 'tools' | 'profile';
+type MainTab = 'feed' | 'matched' | 'track' | 'tools' | 'profile' | 'ai';
 
 const DEMO_IDS_TO_CLEAN = new Set(INITIAL_ANNOUNCEMENTS.map((a) => a.id));
 const INITIAL_NOTIFICATIONS: AppNotification[] = [];
@@ -950,12 +951,26 @@ function KadroBaykusuApp() {
     })
     .filter((x): x is { announcement: Announcement; evaluation: MatchEvaluation } => Boolean(x));
 
-  const navTabs: Array<{ key: MainTab; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
-    { key: 'feed', label: 'İlanlar', icon: 'newspaper-outline' },
+  const matchingCount = useMemo(
+    () => announcements.filter((a) => evaluations[a.id]?.tier === 'perfect').length,
+    [announcements, evaluations]
+  );
+
+  const mobileNavTabs: Array<{ key: MainTab; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
+    { key: 'feed', label: 'İlanlar', icon: 'document-text-outline' },
+    { key: 'matched', label: 'Sana uygun', icon: 'checkmark-circle-outline' },
+    { key: 'track', label: 'Başvurularım', icon: 'clipboard-outline' },
+    { key: 'tools', label: 'Araçlar', icon: 'grid-outline' },
+    { key: 'profile', label: 'Profil', icon: 'person-outline' },
+  ];
+
+  const desktopNavTabs: Array<{ key: MainTab; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
+    { key: 'feed', label: 'İlanlar', icon: 'document-text-outline' },
+    { key: 'matched', label: 'Sana uygun', icon: 'checkmark-circle-outline' },
+    { key: 'track', label: 'Başvurularım', icon: 'clipboard-outline' },
+    { key: 'tools', label: 'Araçlar', icon: 'grid-outline' },
     { key: 'ai', label: 'Baykuş AI', icon: 'sparkles-outline' },
-    { key: 'track', label: 'Takibim', icon: 'checkmark-done-circle-outline' },
-    { key: 'tools', label: 'Araçlar', icon: 'calculator-outline' },
-    { key: 'profile', label: 'Profilim', icon: 'person-outline' },
+    { key: 'profile', label: 'Profil', icon: 'person-outline' },
   ];
 
   return (
@@ -1037,8 +1052,14 @@ function KadroBaykusuApp() {
               {/* Masaüstü Web Üst Menü Sekmeleri */}
               {isDesktopWeb && (
                 <View style={styles.desktopNavRow}>
-                  {navTabs.map((t) => {
+                  {desktopNavTabs.map((t) => {
                     const active = activeTab === t.key;
+                    const badgeVal =
+                      t.key === 'matched'
+                        ? matchingCount
+                        : t.key === 'track'
+                          ? trackedApps.length
+                          : 0;
                     return (
                       <Pressable
                         key={t.key}
@@ -1087,14 +1108,14 @@ function KadroBaykusuApp() {
                         >
                           {t.label}
                         </Text>
-                        {t.key === 'track' && trackedApps.length > 0 && (
+                        {badgeVal > 0 && (
                           <View
                             style={[
                               styles.desktopNavBadge,
-                              { backgroundColor: theme.accent },
+                              { backgroundColor: theme.success },
                             ]}
                           >
-                            <Text style={styles.tabBadgeText}>{trackedApps.length}</Text>
+                            <Text style={styles.tabBadgeText}>{badgeVal}</Text>
                           </View>
                         )}
                       </Pressable>
@@ -1104,7 +1125,37 @@ function KadroBaykusuApp() {
               )}
 
               <View style={styles.headerActions}>
-                {!authSession && (
+                {!isDesktopWeb && (
+                  <Pressable
+                    onPress={() => {
+                      setAiInitialMode('coach');
+                      setActiveTab('ai');
+                    }}
+                    style={[
+                      styles.aiHeaderPill,
+                      {
+                        backgroundColor: activeTab === 'ai' ? theme.primary : theme.surfaceAlt,
+                        borderColor: activeTab === 'ai' ? theme.primary : theme.border,
+                      },
+                    ]}
+                  >
+                    <Image
+                      source={require('./assets/owl-mascot.png')}
+                      style={{ width: 18, height: 18, borderRadius: 9 }}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '800',
+                        color: activeTab === 'ai' ? '#FFD966' : theme.text,
+                      }}
+                    >
+                      AI
+                    </Text>
+                  </Pressable>
+                )}
+
+                {!authSession && isDesktopWeb && (
                   <Pressable
                     onPress={() => {
                       setAuthReasonMessage(null);
@@ -1118,20 +1169,11 @@ function KadroBaykusuApp() {
                 )}
 
                 <Pressable
-                  onPress={handleToggleTheme}
-                  style={[styles.headerIconBtn, { backgroundColor: theme.surfaceAlt }]}
-                  accessibilityLabel="Tema Değiştir"
-                >
-                  <Ionicons
-                    name={theme.mode === 'dark' ? 'sunny-outline' : 'moon-outline'}
-                    size={18}
-                    color={theme.text}
-                  />
-                </Pressable>
-
-                <Pressable
                   onPress={() => setNotifModalVisible(true)}
-                  style={[styles.headerIconBtn, { backgroundColor: theme.surfaceAlt }]}
+                  style={[
+                    styles.headerIconBtn,
+                    { backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border },
+                  ]}
                   accessibilityLabel="Bildirimler"
                 >
                   <Ionicons name="notifications-outline" size={19} color={theme.text} />
@@ -1197,6 +1239,7 @@ function KadroBaykusuApp() {
               onClearCompare={() => setCompareIds([])}
               onSyncNow={() => handleSyncBackend(true)}
               onOpenLiveRadar={() => setRadarModalVisible(true)}
+              onOpenMatched={() => setActiveTab('matched')}
               onOpenAiCoach={() => {
                 setAiInitialMode('coach');
                 setActiveTab('ai');
@@ -1211,6 +1254,24 @@ function KadroBaykusuApp() {
                   setActiveTab('tools');
                 }
               }}
+            />
+          ) : activeTab === 'matched' ? (
+            <MatchedScreen
+              profile={profile}
+              announcements={announcements}
+              evaluations={evaluations}
+              savedIds={savedIds}
+              trackedIds={trackedApps.map((t) => t.announcementId)}
+              compareIds={compareIds}
+              theme={theme}
+              isPro={subscription.active}
+              onSelectAnnouncement={(id) => setSelectedJobId(id)}
+              onToggleSave={handleToggleSave}
+              onToggleCompare={handleToggleCompare}
+              onAddToCalendar={handleQuickAddAnnouncementCalendar}
+              onOpenProfile={() => setActiveTab('profile')}
+              onOpenPaywall={handleOpenPaywall}
+              onOpenFeed={() => setActiveTab('feed')}
             />
           ) : activeTab === 'ai' ? (
             <KadroAiScreen
@@ -1243,6 +1304,7 @@ function KadroBaykusuApp() {
                 const msg = await addNoticeToCalendar(notice);
                 showInAppBanner('📅 Duyuru Takvime Eklendi!', msg, 'success', notice.announcementId);
               }}
+              onOpenFeed={() => setActiveTab('feed')}
             />
           ) : activeTab === 'tools' ? (
             <ToolsScreen
@@ -1313,62 +1375,57 @@ function KadroBaykusuApp() {
               onOpenPaywall={() => handleOpenPaywall()}
               onSignOut={handleSignOut}
               onDeleteAccount={handleDeleteAccount}
+              onOpenNotifications={() => setNotifModalVisible(true)}
             />
           )}
         </View>
 
-        {/* Alt Navigasyon (Mobil & Dar Ekranlarda 5 Ana Sekme; Masaüstünde üst menüde yer alır) */}
+        {/* Alt Navigasyon (Yumuşak Pill Aktif Göstergeli Modern 5'li Bar) */}
         {!selectedAnnouncement && !isDesktopWeb && (
           <View style={[styles.bottomNav, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
-            {navTabs.map((t) => {
+            {mobileNavTabs.map((t) => {
               const active = activeTab === t.key;
+              const badgeVal =
+                t.key === 'matched'
+                  ? matchingCount
+                  : t.key === 'track'
+                    ? trackedApps.length
+                    : 0;
               return (
                 <Pressable
                   key={t.key}
                   onPress={() => setActiveTab(t.key)}
                   style={styles.navItem}
                 >
-                  {t.key === 'ai' ? (
-                    <Image
-                      source={require('./assets/owl-mascot.png')}
-                      style={{
-                        width: 24,
-                        height: 24,
-                        borderRadius: 12,
-                        borderWidth: active ? 2 : 1,
-                        borderColor: active ? '#F5B700' : theme.border,
-                      }}
-                    />
-                  ) : (
+                  <View
+                    style={[
+                      styles.navPillWrap,
+                      active && { backgroundColor: theme.primarySoft },
+                    ]}
+                  >
                     <Ionicons
                       name={t.icon}
                       size={21}
                       color={active ? theme.primary : theme.textMuted}
                     />
-                  )}
+                    {badgeVal > 0 && (
+                      <View style={[styles.tabBadge, { backgroundColor: theme.success }]}>
+                        <Text style={styles.tabBadgeText}>{badgeVal}</Text>
+                      </View>
+                    )}
+                  </View>
                   <Text
                     style={[
                       styles.navLabel,
                       {
-                        color:
-                          t.key === 'ai' && active
-                            ? theme.mode === 'dark'
-                              ? '#F5B700'
-                              : '#0B2545'
-                            : active
-                              ? theme.primary
-                              : theme.textMuted,
+                        color: active ? theme.primary : theme.textMuted,
                         fontWeight: active ? '800' : '600',
                       },
                     ]}
+                    numberOfLines={1}
                   >
                     {t.label}
                   </Text>
-                  {t.key === 'track' && trackedApps.length > 0 && (
-                    <View style={[styles.tabBadge, { backgroundColor: theme.accent }]}>
-                      <Text style={styles.tabBadgeText}>{trackedApps.length}</Text>
-                    </View>
-                  )}
                 </Pressable>
               );
             })}
@@ -1633,13 +1690,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  loginHeaderPill: {
+  aiHeaderPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  loginHeaderPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
   },
   loginHeaderPillText: {
     color: '#FFFFFF',
@@ -1647,9 +1713,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   headerIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
@@ -1673,27 +1739,34 @@ const styles = StyleSheet.create({
   bottomNav: {
     flexDirection: 'row',
     borderTopWidth: 1,
-    paddingVertical: 7,
-    paddingHorizontal: 4,
+    paddingTop: 7,
+    paddingBottom: 9,
+    paddingHorizontal: 6,
   },
   navItem: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
+  },
+  navPillWrap: {
+    paddingHorizontal: 15,
+    paddingVertical: 5,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
     position: 'relative',
-    paddingVertical: 2,
   },
   navLabel: {
     fontSize: 11,
   },
   tabBadge: {
     position: 'absolute',
-    top: -2,
-    right: 14,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
+    top: -3,
+    right: 4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,

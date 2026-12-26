@@ -207,6 +207,14 @@ export class KadroDatabase {
       this.upsertAnnouncement(liveAnn);
     }
 
+    // Eski örnek kurum duyurularını da temizle (yalnızca gerçek duyurular kalsın)
+    for (const demoNotice of INITIAL_INSTITUTION_NOTICES) {
+      const delRes = this.db.prepare('DELETE FROM institution_notices WHERE id = ?').run(demoNotice.id);
+      if (Number(delRes.changes) > 0) {
+        this.pgMirror.enqueue('DELETE FROM institution_notices WHERE id = $1', [demoNotice.id]);
+      }
+    }
+
     await this.flushCloudWrites();
     return {
       addedOrUpdated: liveAnnouncements.length,
