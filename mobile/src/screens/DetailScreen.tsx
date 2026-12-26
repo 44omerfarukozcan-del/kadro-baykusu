@@ -20,6 +20,7 @@ import {
 } from '../types';
 import { ThemePalette } from '../theme';
 import { askKadroAiAboutJob } from '../engine/aiEngine';
+import { getCommissionQuestionsForAnnouncement } from '../engine/interviewQuestions';
 import { getUserScoreForAnnouncement } from '../engine/matchingEngine';
 import { addAnnouncementToCalendar } from '../services/calendarService';
 import { ApplySheetModal } from '../components/ApplySheetModal';
@@ -719,11 +720,13 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
               <Text style={[styles.sectionTitle, { color: theme.text }]}>
                 Önceki Dönem Mülakat Soruları
               </Text>
-              {announcement.sampleInterviewQuestions.map((sq, idx) => (
-                <Text key={idx} style={[styles.bodyText, { color: theme.text }]}>
-                  {idx + 1}. {sq}
-                </Text>
-              ))}
+              {getCommissionQuestionsForAnnouncement(announcement)
+                .slice(0, 4)
+                .map((sq, idx) => (
+                  <Text key={idx} style={[styles.bodyText, { color: theme.text }]}>
+                    {idx + 1}. {sq}
+                  </Text>
+                ))}
               {announcement.interview && (
                 <Pressable
                   onPress={() => onLaunchInterviewSim(announcement.id)}

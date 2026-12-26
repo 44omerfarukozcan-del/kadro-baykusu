@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -27,6 +27,7 @@ import {
   parseAnnouncementFileWithAi,
   parseRawAnnouncementWithAi,
 } from '../engine/aiEngine';
+import { getCommissionQuestionsForAnnouncement } from '../engine/interviewQuestions';
 import { PreferenceAdvisorPanel } from '../components/PreferenceAdvisorPanel';
 
 type AiSubTab = 'draft_pref' | 'coach' | 'interview' | 'parser';
@@ -63,12 +64,61 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
   const [coachLoading, setCoachLoading] = useState(false);
   const [coachReport, setCoachReport] = useState<CareerCoachReport | null>(null);
 
-  // 2) Mülakat Simülatörü
-  const interviewJobs = announcements.filter((a) => a.interview);
+  // 2) Mülakat Simülatörü (Seçilen hedef şehirlere ve profil uyumuna göre akıllı filtreleme!)
+  const [cityFilterOnly, setCityFilterOnly] = useState(true);
+
+  const targetCities = useMemo(() => {
+    const set = new Set<string>();
+    if (profile.residenceCity) set.add(profile.residenceCity);
+    for (const c of profile.preferredCities || []) {
+      if (c && c !== 'Tüm Türkiye') set.add(c);
+    }
+    return set;
+  }, [profile.residenceCity, profile.preferredCities]);
+
+  const hasSpecificCityPrefs =
+    !(profile.preferredCities || []).includes('Tüm Türkiye') && targetCities.size > 0;
+
+  const isJobInSelectedCities = (ann: Announcement): boolean => {
+    if (!hasSpecificCityPrefs) return true;
+    return ann.cities.some(
+      (c) =>
+        c === '81 İl' ||
+        c === 'Türkiye Geneli' ||
+        c === 'Tüm Türkiye' ||
+        targetCities.has(c)
+    );
+  };
+
+  const allInterviewJobs = useMemo(() => {
+    const base = announcements.filter((a) => a.interview);
+    const list = base.length > 0 ? base : announcements;
+    return [...list].sort((a, b) => {
+      const aCity = isJobInSelectedCities(a) ? 1 : 0;
+      const bCity = isJobInSelectedCities(b) ? 1 : 0;
+      if (bCity !== aCity) return bCity - aCity;
+      const aScore = evaluations[a.id]?.matchPercentage ?? 0;
+      const bScore = evaluations[b.id]?.matchPercentage ?? 0;
+      return bScore - aScore;
+    });
+  }, [announcements, evaluations, targetCities, hasSpecificCityPrefs]);
+
+  const cityMatchedInterviewJobs = useMemo(
+    () => allInterviewJobs.filter(isJobInSelectedCities),
+    [allInterviewJobs, targetCities, hasSpecificCityPrefs]
+  );
+
+  const visibleInterviewJobs = useMemo(() => {
+    if (cityFilterOnly && hasSpecificCityPrefs && cityMatchedInterviewJobs.length > 0) {
+      return cityMatchedInterviewJobs;
+    }
+    return allInterviewJobs;
+  }, [cityFilterOnly, hasSpecificCityPrefs, cityMatchedInterviewJobs, allInterviewJobs]);
+
   const [selectedJobId, setSelectedJobId] = useState<string>(
-    initialAnnouncementId && interviewJobs.some((j) => j.id === initialAnnouncementId)
+    initialAnnouncementId && allInterviewJobs.some((j) => j.id === initialAnnouncementId)
       ? initialAnnouncementId
-      : interviewJobs[0]?.id || announcements[0].id
+      : visibleInterviewJobs[0]?.id || announcements[0]?.id || ''
   );
   const [questionIdx, setQuestionIdx] = useState(0);
   const [candidateAnswer, setCandidateAnswer] = useState('');
@@ -127,12 +177,26 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
   }, [initialMode]);
 
   useEffect(() => {
-    if (initialAnnouncementId && interviewJobs.some((j) => j.id === initialAnnouncementId)) {
+    if (initialAnnouncementId && allInterviewJobs.some((j) => j.id === initialAnnouncementId)) {
+      if (!visibleInterviewJobs.some((j) => j.id === initialAnnouncementId)) {
+        setCityFilterOnly(false);
+      }
       setSelectedJobId(initialAnnouncementId);
       setQuestionIdx(0);
       setEvalResult(null);
     }
-  }, [initialAnnouncementId]);
+  }, [initialAnnouncementId, allInterviewJobs]);
+
+  useEffect(() => {
+    if (
+      visibleInterviewJobs.length > 0 &&
+      !visibleInterviewJobs.some((j) => j.id === selectedJobId)
+    ) {
+      setSelectedJobId(visibleInterviewJobs[0].id);
+      setQuestionIdx(0);
+      setEvalResult(null);
+    }
+  }, [visibleInterviewJobs, selectedJobId]);
 
   const loadCoach = async () => {
     setCoachLoading(true);
@@ -146,14 +210,21 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
   }, [profile, announcements]);
 
   const selectedInterviewJob =
-    interviewJobs.find((j) => j.id === selectedJobId) || interviewJobs[0] || announcements[0];
-  const currentQuestion =
-    selectedInterviewJob.sampleInterviewQuestions[
-      questionIdx % selectedInterviewJob.sampleInterviewQuestions.length
-    ];
+    visibleInterviewJobs.find((j) => j.id === selectedJobId) ||
+    visibleInterviewJobs[0] ||
+    allInterviewJobs[0] ||
+    announcements[0] ||
+    null;
+
+  const activeQuestions = useMemo(
+    () => getCommissionQuestionsForAnnouncement(selectedInterviewJob),
+    [selectedInterviewJob]
+  );
+  const safeQuestionNumber = (questionIdx % activeQuestions.length) + 1;
+  const currentQuestion = activeQuestions[questionIdx % activeQuestions.length];
 
   const handleEvaluateAnswer = async () => {
-    if (candidateAnswer.trim().length < 10 || evalLoading) return;
+    if (!selectedInterviewJob || candidateAnswer.trim().length < 10 || evalLoading) return;
     setEvalLoading(true);
     const res = await evaluateKadroAiInterview(
       selectedInterviewJob.institutionShort,
@@ -357,10 +428,57 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
             Hedef kurumu seç, komisyon sorusuna cevabını yaz; Baykuş AI mevzuat doğruluğu, yapı ve kurumsal üslubunu puanlayıp model cevap versin.
           </Text>
 
+          {/* Şehir Filtresi (Hedef Şehirlerin vs Tüm Türkiye) */}
+          {hasSpecificCityPrefs && (
+            <View style={{ flexDirection: 'row', gap: 7, flexWrap: 'wrap' }}>
+              <Pressable
+                onPress={() => setCityFilterOnly(true)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: cityFilterOnly ? theme.primary : theme.surfaceAlt,
+                    borderColor: cityFilterOnly ? theme.primary : theme.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: '800',
+                    color: cityFilterOnly ? '#FFFFFF' : theme.textMuted,
+                  }}
+                >
+                  📍 Hedef Şehirlerim ({cityMatchedInterviewJobs.length})
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setCityFilterOnly(false)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: !cityFilterOnly ? theme.primary : theme.surfaceAlt,
+                    borderColor: !cityFilterOnly ? theme.primary : theme.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: '800',
+                    color: !cityFilterOnly ? '#FFFFFF' : theme.textMuted,
+                  }}
+                >
+                  🇹🇷 Tüm Mülakatlı İlanlar ({allInterviewJobs.length})
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
           {/* Kurum Seçici */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
-            {interviewJobs.map((j) => {
-              const active = j.id === selectedInterviewJob.id;
+            {visibleInterviewJobs.map((j) => {
+              const active = selectedInterviewJob ? j.id === selectedInterviewJob.id : false;
+              const cityTag = j.cities[0] ? ` · ${j.cities[0]}` : '';
               return (
                 <Pressable
                   key={j.id}
@@ -385,17 +503,25 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
                     }}
                   >
                     {j.institutionShort}
+                    {cityTag}
                   </Text>
                 </Pressable>
               );
             })}
           </ScrollView>
 
+          {selectedInterviewJob && (
+            <Text style={{ fontSize: 11.5, color: theme.textMuted, fontWeight: '600' }}>
+              Seçili: {selectedInterviewJob.institution} ({selectedInterviewJob.cities.join(', ')}) ·{' '}
+              {selectedInterviewJob.title}
+            </Text>
+          )}
+
           {/* Aktif Komisyon Sorusu */}
           <View style={[styles.questionBox, { backgroundColor: theme.purpleSoft, borderColor: theme.purple }]}>
             <View style={styles.cardHead}>
               <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.purple }}>
-                KOMİSYON SORUSU #{(questionIdx % selectedInterviewJob.sampleInterviewQuestions.length) + 1}
+                KOMİSYON SORUSU #{safeQuestionNumber} / {activeQuestions.length}
               </Text>
               <Pressable
                 onPress={() => {

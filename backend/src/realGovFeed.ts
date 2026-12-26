@@ -1518,7 +1518,21 @@ export async function fetchLiveResmiGazeteAnnouncements(
           ],
           institutionRating: 4.2,
           perks: [`Resmî Gazete ${c.dd}.${c.mm}.${c.yyyy}`, 'Resmî PDF Doğrulamalı'],
-          sampleInterviewQuestions: [],
+          sampleInterviewQuestions:
+            c.category === 'belediye'
+              ? [
+                  '5393 sayılı Belediye Kanunu’na göre belediye meclisi ve encümeninin görevleri nelerdir?',
+                  'Vatandaş odaklı yerel yönetim hizmetinde kriz anında nasıl hareket edersiniz?',
+                ]
+              : c.category === 'universite'
+                ? [
+                    '2547 sayılı Yükseköğretim Kanunu’na göre üniversitenin yönetim organları nelerdir?',
+                    '657 sayılı DMK 4/B sözleşmeli personelinin hak ve sorumlulukları nelerdir?',
+                  ]
+                : [
+                    '657 sayılı Devlet Memurları Kanunu’nun temel ilkeleri ve memur ödevleri nelerdir?',
+                    '4982 sayılı Bilgi Edinme Hakkı Kanunu’nun kamu hizmetindeki önemi nedir?',
+                  ],
           communityNotes: [],
         };
       })
