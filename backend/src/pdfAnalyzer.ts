@@ -20,6 +20,7 @@ export interface ParsedPdfRequirements {
   requiredLicenses: string[];
   acceptedDeptCodes: string[];
   qualCodes: string[];
+  extractedSpecialConditions: string[];
   extractedTitleHint: string | null;
   extractedQuota: number | null;
   extractedDeadlineIso: string | null;
@@ -97,6 +98,7 @@ export async function analyzeOfficialPdfBuffer(
       requiredLicenses: [],
       acceptedDeptCodes: [],
       qualCodes: [],
+      extractedSpecialConditions: [],
       extractedTitleHint: null,
       extractedQuota: null,
       extractedDeadlineIso: null,
@@ -207,22 +209,40 @@ export async function analyzeOfficialPdfBuffer(
     /(?:sözlü sınav|mülakat|uygulamalı sınav)/.test(low) &&
     !/sözlü\s*(?:ve\/veya\s*uygulamalı\s*)?sınav\s*yapılmaksızın|mülakatsız/.test(low);
 
-  // 6) Cinsiyet Şartı
+  // 6) Cinsiyet Şartı (Tablo biçimli "Ortaöğretim Kadın" / "Lisans Erkek" dahil!)
+  const hasFemaleToken = /\bkadın\b/.test(low);
+  const hasMaleToken = /\berkek\b/.test(low);
   const onlyMale =
     isMilitaryNoKpss ||
-    (/(?:erkek aday|erkek olmak|sadece erkek)/.test(low) && !/kadın/.test(low));
-  const onlyFemale = /(?:kadın aday|kadın olmak|sadece kadın)/.test(low) && !/erkek/.test(low);
+    ((/(?:erkek aday|erkek olmak|sadece erkek|(?:ortaöğretim|ön\s*lisans|lisans)\s+erkek|\d+\s+erkek)/.test(
+      low
+    ) ||
+      hasMaleToken) &&
+      !hasFemaleToken);
+  const onlyFemale =
+    (/(?:kadın aday|kadın olmak|sadece kadın|(?:ortaöğretim|ön\s*lisans|lisans)\s+kadın|\d+\s+kadın)/.test(
+      low
+    ) ||
+      hasFemaleToken) &&
+    !hasMaleToken;
   const genderReq: 'any' | 'erkek' | 'kadin' = onlyMale ? 'erkek' : onlyFemale ? 'kadin' : 'any';
 
   // 7) Özel Sertifika / Ehliyet / 5188 Güvenlik Şartı
   const requiredLicenses: string[] = [];
+  const extractedSpecialConditions: string[] = [];
+
   const isSecurityOnlyPosting =
-    /koruma ve güvenlik görevlisi/.test(`${titleLow} ${low.slice(0, 700)}`) &&
+    /koruma ve güvenlik görevlisi/.test(`${titleLow} ${low.slice(0, 900)}`) &&
     !/(?:büro personeli|destek personeli|temizlik|hemşire|tekniker|mühendis|memur alım)/.test(
       low.slice(0, 1200)
     );
-  if (isSecurityOnlyPosting && /5188 sayılı|özel güvenlik görevlisi kimlik|silahlı/.test(low)) {
-    requiredLicenses.push('5188 Güvenlik');
+  if (isSecurityOnlyPosting && /5188 sayılı|özel güvenlik görevlisi kimlik|silahlı|silahsız/.test(low)) {
+    const armed = /silahlı/.test(`${titleLow} ${low.slice(0, 1500)}`);
+    extractedSpecialConditions.push(
+      armed
+        ? '5188 sayılı Kanun kapsamında geçerli Silahlı Özel Güvenlik Görevlisi Kimlik Kartına sahip olmak.'
+        : '5188 sayılı Kanun kapsamında geçerli Özel Güvenlik Görevlisi Kimlik Kartına sahip olmak.'
+    );
   }
   const isFirefighterOrDriverOnly =
     /itfaiye eri|şoför/.test(`${titleLow} ${low.slice(0, 600)}`) &&
@@ -238,7 +258,10 @@ export async function analyzeOfficialPdfBuffer(
 
   const needs6225 = /6225|m\.?e\.?b\.?\s*onaylı\s*bilgisayar\s*işletmeni/.test(low);
 
-  // 8) Nitelik Kodları ve Kabul Edilen Bölüm Kodları (Sıkı & Dürüst Eşleşme!)
+  // 8) Kesin Bölüm / Meslek Lisesi Alanı & Nitelik Kodu Çıkarımı
+  // KRİTİK KURAL: PDF'de "Hasta ve Yaşlı Hizmetleri alanı", "Halkla İlişkiler", "Mesleki ve Teknik Anadolu Lisesi"
+  // gibi özel bir meslek/bölüm şartı varsa DÜZ LİSE (2001) / HERHANGİ BİR ÖNLİSANS (3001) / HERHANGİ BİR LİSANS (4001)
+  // ASLA kabul edilen bölüm kodlarına eklenmez!
   const qualCodes: string[] = [];
   if (isKpssSiz) {
     qualCodes.push(isIskurWorker ? 'İŞKUR' : "KPSS'siz");
@@ -249,51 +272,247 @@ export async function analyzeOfficialPdfBuffer(
     if (hasP48) qualCodes.push('A-Grubu');
   }
 
-  const acceptedDeptCodes: string[] = [];
-  if (isIskurWorker || isMilitaryNoKpss) {
-    acceptedDeptCodes.push('ANY');
-  } else {
-    // Lisans özel bölümleri tespit et
-    const onlyBilisimOrEng =
-      allowedEduLevels.length === 1 &&
-      eduReq === 'lisans' &&
-      /(?:bilişim personeli|mühendis|mimar)/.test(titleLow);
-    const onlyLaw =
-      allowedEduLevels.length === 1 &&
-      eduReq === 'lisans' &&
-      /\bavukat\b|hukuk fakültesi/.test(titleLow);
-    const onlyTheology =
-      allowedEduLevels.length === 1 &&
-      eduReq === 'lisans' &&
-      /(?:din işleri|diyanet işleri uzman|imam|kur'an kursu)/.test(titleLow);
-    const onlyIibf =
-      allowedEduLevels.length === 1 &&
-      eduReq === 'lisans' &&
-      hasP48 &&
-      /(?:iktisat|işletme|maliye|kamu yönetimi|siyasal bilgiler|hukuk)/.test(low) &&
-      !/herhangi bir lisans/.test(low);
-    const onlyGemi = /gemi adamı|gemici/.test(`${titleLow} ${low.slice(0, 600)}`);
-    const onlyRestorator = /restoratör/.test(titleLow);
+  const acceptedDeptSet = new Set<string>();
+  const branchNotes: string[] = [];
 
-    if (onlyBilisimOrEng) {
-      acceptedDeptCodes.push('4531', '4611');
-      if (/mimar/.test(titleLow)) acceptedDeptCodes.push('4669');
-      if (/inşaat/.test(low)) acceptedDeptCodes.push('4669');
-    } else if (onlyLaw) {
-      acceptedDeptCodes.push('4419');
-    } else if (onlyTheology) {
-      acceptedDeptCodes.push('4177'); // İlahiyat
-    } else if (onlyIibf) {
-      acceptedDeptCodes.push('4419', '4421', '4429', '4431', '4459');
-    } else if (onlyGemi) {
-      acceptedDeptCodes.push('GEMI'); // Özel gemi adamı yeterliliği
-    } else if (onlyRestorator) {
-      acceptedDeptCodes.push('4669');
-    } else {
-      // Gerçekten açık seviye kodları
-      if (allowedEduLevels.includes('ortaogretim')) acceptedDeptCodes.push('2001');
-      if (allowedEduLevels.includes('onlisans')) acceptedDeptCodes.push('3001');
-      if (allowedEduLevels.includes('lisans')) acceptedDeptCodes.push('4001');
+  if (isIskurWorker || isMilitaryNoKpss) {
+    acceptedDeptSet.add('ANY');
+  } else {
+    // --- A) ORTAÖĞRETİM (LİSE • P94) BÖLÜM & MESLEK ALANI ANALİZİ ---
+    if (allowedEduLevels.includes('ortaogretim')) {
+      const hasOpenAnyLiseClause =
+        /herhangi bir\s+(?:ortaöğretim|lise)|(?:^|[^a-zçğıöşü])lise ve dengi(?:\s+okul)?\s+mezunu\s+olmak|ortaöğretim\s*\(\s*lise ve dengi\s*\)\s*mezunu\s+olmak|ortaöğretim kurumlarından\s*\(\s*lise ve dengi\s*\)\s*mezun\s+olmak|(?:herhangi bir\s+)?ortaöğretim\s+mezunu\s+olmak|en az\s*(?:lise|ortaöğretim)\s*(?:ve dengi\s*)?mezunu/.test(
+          low
+        );
+
+      const hasMtalOnlyClause =
+        /mesleki ve teknik anadolu liseleri(?:nin)?\s+(?:ya da\s+teknik ve endüstri meslek liselerinin\s+)?herhangi bir alan|teknik ve endüstri meslek liselerinin herhangi bir alan/.test(
+          low
+        );
+
+      const hasSpecificLiseBranchPhrase =
+        /ortaöğretim kurumlarının\s+(?!\(lise ve dengi\)\s*mezun)[^.]{3,200}?(?:alan[ıi]|alanlar[ıi]n(?:[ıi]n)?|dal[ıi]|dallar[ıi]ndan|bölümünden|program[ıi]ndan)\s*(?:ve\s+dallar[ıi]ndan\s*)?(?:herhangi\s+birinden\s*)?mezun|sağlık meslek lisesi|mesleki ve teknik anadolu lise[^.]{0,120}?alan/.test(
+          low
+        );
+
+      const liseBranchMatchers: Array<{ code: string; label: string; re: RegExp }> = [
+        { code: '2053', label: 'Hasta ve Yaşlı Hizmetleri', re: /hasta ve yaşlı hizmetleri|yaşlı bakım(?:\s+ve)?\s+hizmetleri/ },
+        { code: '2099', label: 'Halkla İlişkiler ve Organizasyon', re: /halkla ilişkiler(?: ve organizasyon hizmetleri)?/ },
+        { code: '2065', label: 'Kimya Teknolojisi', re: /kimya teknolojisi/ },
+        { code: '2033', label: 'Elektrik-Elektronik Teknolojisi', re: /elektrik[\s-]*elektronik teknolojisi/ },
+        { code: '2023', label: 'Bilişim Teknolojileri', re: /bilişim teknolojileri\s*(?:alan|dal|bölüm)/ },
+        { code: '2027', label: 'Büro Yönetimi', re: /büro yönetimi(?: ve yönetici asistanlığı)?\s*(?:alan|dal)/ },
+        { code: '2029', label: 'Çocuk Gelişimi ve Eğitimi', re: /çocuk gelişimi ve eğitimi\s*(?:alan|dal)/ },
+        { code: '2003', label: 'Adalet Alanı', re: /adalet\s+alan/ },
+        { code: '2037', label: 'Endüstriyel Otomasyon', re: /endüstriyel otomasyon teknolojileri/ },
+        { code: '2045', label: 'Gıda Teknolojisi', re: /gıda teknolojisi\s*(?:alan|dal)/ },
+        { code: '2049', label: 'Grafik ve Fotoğraf', re: /grafik ve fotoğraf\s*(?:alan|dal)/ },
+        { code: '2051', label: 'Harita-Tapu-Kadastro', re: /harita[\s-]*tapu[\s-]*kadastro\s*(?:alan|dal)/ },
+        { code: '2061', label: 'İnşaat Teknolojisi', re: /inşaat teknolojisi|yapı teknolojisi/ },
+        { code: '2063', label: 'İtfaiyecilik ve Yangın Güvenliği', re: /itfaiyecilik ve yangın güvenliği\s*(?:alan|dal)/ },
+        { code: '2067', label: 'Konaklama ve Seyahat', re: /konaklama ve seyahat hizmetleri/ },
+        { code: '2071', label: 'Laboratuvar Hizmetleri', re: /laboratuvar hizmetleri\s*(?:alan|dal)/ },
+        { code: '2073', label: 'Makine Teknolojisi', re: /makine(?:\s+ve\s+tasarım)?\s+teknolojisi/ },
+        { code: '2077', label: 'Metal Teknolojisi', re: /metal teknolojisi/ },
+        { code: '2081', label: 'Mobilya ve İç Mekân', re: /mobilya ve iç mek[aâ]n/ },
+        { code: '2085', label: 'Motorlu Araçlar Teknolojisi', re: /motorlu araçlar teknolojisi/ },
+        { code: '2087', label: 'Muhasebe ve Finansman', re: /muhasebe ve finansman\s*(?:alan|dal)/ },
+        { code: '2103', label: 'Hemşire Yardımcılığı / Sağlık Meslek', re: /hemşire\s*yardımc|sağlık meslek lisesi[^.]{0,60}hemşire/ },
+        { code: '2105', label: 'Ebe Yardımcılığı', re: /ebe\s*yardımc/ },
+        { code: '2107', label: 'Sağlık Bakım Teknisyenliği', re: /sağlık bakım teknisyen/ },
+        { code: '2109', label: 'Acil Sağlık Hizmetleri (ATT)', re: /acil sağlık hizmetleri|acil tıp teknisyen/ },
+        { code: '2111', label: 'Anestezi ve Reanimasyon (Lise)', re: /anestezi(?:\s+ve\s+reanimasyon)?\s*(?:alan|dal)/ },
+        { code: '2113', label: 'Radyoloji / Tıbbi Görüntüleme (Lise)', re: /radyoloji\s*(?:alan|dal)|sağlık meslek[^.]{0,50}radyoloji/ },
+        { code: '2114', label: 'Tıbbi Sekreterlik (Lise)', re: /tıbbi sekreterlik\s*(?:alan|dal)|sağlık hizmetleri sekreter/ },
+        { code: '2117', label: 'Biyomedikal Cihaz Teknolojileri', re: /biyomedikal cihaz teknolojileri/ },
+        { code: '2119', label: 'Denizcilik Alanı', re: /denizcilik\s*(?:alan|dal)/ },
+        { code: '2125', label: 'Tarım Alanı', re: /tarım(?:\s+teknolojileri)?\s*(?:alan|dal)/ },
+        { code: '2127', label: 'Tesisat ve İklimlendirme', re: /tesisat teknolojisi ve iklimlendirme/ },
+        { code: '2133', label: 'Yiyecek İçecek Hizmetleri (Aşçılık)', re: /yiyecek içecek hizmetleri/ },
+      ];
+
+      const matchedLiseCodes: Array<{ code: string; label: string }> = [];
+      if (hasSpecificLiseBranchPhrase) {
+        for (const m of liseBranchMatchers) {
+          if (m.re.test(low)) matchedLiseCodes.push({ code: m.code, label: m.label });
+        }
+      }
+
+      if (hasOpenAnyLiseClause) {
+        acceptedDeptSet.add('2001');
+      }
+      if (hasMtalOnlyClause) {
+        acceptedDeptSet.add('2000-MTAL');
+        if (!hasOpenAnyLiseClause) {
+          branchNotes.push('Lise kontenjanı yalnızca Mesleki ve Teknik Anadolu Lisesi (MTAL) mezunlarına açıktır.');
+        }
+      }
+      if (matchedLiseCodes.length > 0) {
+        for (const mc of matchedLiseCodes) acceptedDeptSet.add(mc.code);
+        if (!hasOpenAnyLiseClause) {
+          branchNotes.push(
+            `Lise kontenjanı özel meslek alanı şartı arar: ${matchedLiseCodes.map((c) => `${c.code} (${c.label})`).join(', ')}.`
+          );
+        }
+      } else if (!hasOpenAnyLiseClause && !hasMtalOnlyClause) {
+        if (hasSpecificLiseBranchPhrase) {
+          acceptedDeptSet.add('2000-OZEL');
+          branchNotes.push('Lise kontenjanı belirli bir meslek lisesi alanı/dalı şartı aramaktadır (düz lise hariç — resmî PDF kontrol edilmelidir).');
+        } else {
+          // PDF'de hiçbir özel meslek alanı kısıtı yok, genel KPSSP94/ortaöğretim şartı var
+          acceptedDeptSet.add('2001');
+        }
+      }
+    }
+
+    // --- B) ÖNLİSANS (P93) BÖLÜM ANALİZİ ---
+    if (allowedEduLevels.includes('onlisans')) {
+      const hasOpenAnyOnlisans =
+        /herhangi bir ön\s*lisans|ön\s*lisans\s+programlarının\s+herhangi\s+birinden|ön\s*lisans\s+mezunu\s+olmak(?![^.]{0,40}program)/.test(
+          low
+        );
+      const hasSpecificOnlisansPhrase =
+        /ön\s*lisans\s+(?:program(?:lar)?ının|bölüm(?:ler)?inin|düzeyinde\s+eğitim\s+veren)[^.]{3,200}?(?:programından|bölümünden|birinden)\s+mezun/.test(
+          low
+        );
+      const onlisansMatchers: Array<{ code: string; label: string; re: RegExp }> = [
+        { code: '3005', label: 'Özel Güvenlik ve Koruma', re: /özel güvenlik ve koruma|savunma ve güvenlik/ },
+        { code: '3179', label: 'Büro Yönetimi ve Yönetici Asistanlığı', re: /büro yönetimi ve yönetici asistanlığı/ },
+        { code: '3003', label: 'Adalet', re: /\badalet\b[^.]{0,40}ön\s*lisans|ön\s*lisans[^.]{0,60}\badalet\b/ },
+        { code: '3047', label: 'Tıbbi Dokümantasyon ve Sekreterlik', re: /tıbbi dokümantasyon ve sekreterlik/ },
+        { code: '3249', label: 'Bilgisayar Programcılığı', re: /bilgisayar programcılığı|bilgisayar teknolojisi/ },
+        { code: '3173', label: 'Muhasebe ve Vergi Uygulamaları', re: /muhasebe ve vergi uygulamaları/ },
+        { code: '3011', label: 'İlk ve Acil Yardım', re: /ilk ve acil yardım|paramedik/ },
+        { code: '3007', label: 'Anestezi (Önlisans)', re: /anestezi\s+ön\s*lisans|ön\s*lisans[^.]{0,60}anestezi/ },
+        { code: '3037', label: 'Tıbbi Görüntüleme Teknikleri', re: /tıbbi görüntüleme teknikleri/ },
+        { code: '3053', label: 'Yaşlı Bakımı / Evde Hasta Bakımı', re: /yaşlı bakımı|evde hasta bakımı/ },
+        { code: '3063', label: 'Çocuk Gelişimi (Önlisans)', re: /çocuk gelişimi[^.]{0,50}ön\s*lisans|ön\s*lisans[^.]{0,60}çocuk gelişimi/ },
+        { code: '3293', label: 'Elektrik / Elektronik Teknolojisi', re: /elektrik\s+enerjisi|elektrik\s+ön\s*lisans|elektronik teknolojisi/ },
+        { code: '3290', label: 'Makine (Önlisans)', re: /makine\s+ön\s*lisans|ön\s*lisans[^.]{0,50}makine/ },
+        { code: '3225', label: 'İnşaat Teknolojisi (Önlisans)', re: /inşaat teknolojisi[^.]{0,50}ön\s*lisans/ },
+        { code: '3391', label: 'İtfaiyecilik ve Sivil Savunma', re: /sivil savunma ve itfaiyecilik|itfaiyecilik ve yangın güvenliği/ },
+        { code: '3155', label: 'Aşçılık (Önlisans)', re: /aşçılık\s+ön\s*lisans|ön\s*lisans[^.]{0,50}aşçılık/ },
+      ];
+
+      const matchedOnlisans: Array<{ code: string; label: string }> = [];
+      if (hasSpecificOnlisansPhrase) {
+        for (const m of onlisansMatchers) {
+          if (m.re.test(low)) matchedOnlisans.push({ code: m.code, label: m.label });
+        }
+      }
+
+      if (hasOpenAnyOnlisans) {
+        acceptedDeptSet.add('3001');
+      }
+      if (matchedOnlisans.length > 0) {
+        for (const mc of matchedOnlisans) acceptedDeptSet.add(mc.code);
+        if (!hasOpenAnyOnlisans) {
+          branchNotes.push(
+            `Önlisans kontenjanı özel program şartı arar: ${matchedOnlisans.map((c) => `${c.code} (${c.label})`).join(', ')}.`
+          );
+        }
+      } else if (!hasOpenAnyOnlisans) {
+        if (hasSpecificOnlisansPhrase) {
+          acceptedDeptSet.add('3000-OZEL');
+          branchNotes.push('Önlisans kontenjanı belirli bir önlisans programı şartı aramaktadır (resmî PDF kontrol edilmelidir).');
+        } else {
+          acceptedDeptSet.add('3001');
+        }
+      }
+    }
+
+    // --- C) LİSANS (P3 / P48) BÖLÜM ANALİZİ ---
+    if (allowedEduLevels.includes('lisans')) {
+      const onlyBilisimOrEng = /(?:bilişim personeli|mühendis|mimar)/.test(titleLow);
+      const onlyLaw = /\bavukat\b|hukuk fakültesi/.test(titleLow);
+      const onlyTheology = /(?:din işleri|diyanet işleri uzman|imam|kur'an kursu)/.test(titleLow);
+      const onlyGemi = /gemi adamı|gemici/.test(`${titleLow} ${low.slice(0, 600)}`);
+      const onlyRestorator = /restoratör/.test(titleLow);
+      const hasOpenAnyLisans =
+        /herhangi bir lisans|lisans programlarının herhangi birinden|en az dört yıl(?:lık)?\s*(?:süreli)?\s*(?:fakülte|yüksekokul)(?!\s*(?:iktisat|hukuk|mühendislik|psikoloji|ilahiyat))/.test(
+          low
+        ) && !onlyBilisimOrEng && !onlyLaw && !onlyTheology && !onlyGemi && !onlyRestorator;
+
+      const hasSpecificLisansPhrase =
+        /fakültelerin(?:in)?\s+[^.]{3,180}?(?:bölümü|lisans\s+program|fakültesi)[^.]{0,40}?mezun|lisans\s+(?:düzeyinde\s+eğitim\s+veren\s+)?[^.]{3,160}?(?:bölümünden|programından)\s+mezun/.test(
+          low
+        );
+
+      if (onlyBilisimOrEng) {
+        acceptedDeptSet.add('4531');
+        acceptedDeptSet.add('4611');
+        if (/mimar|inşaat/.test(`${titleLow} ${low}`)) acceptedDeptSet.add('4669');
+      } else if (onlyLaw) {
+        acceptedDeptSet.add('4419');
+      } else if (onlyTheology) {
+        acceptedDeptSet.add('4177');
+      } else if (onlyGemi) {
+        acceptedDeptSet.add('GEMI');
+      } else if (onlyRestorator) {
+        acceptedDeptSet.add('4669');
+        acceptedDeptSet.add('4163');
+      } else {
+        const lisansMatchers: Array<{ code: string; label: string; re: RegExp }> = [
+          { code: '4131', label: 'Psikoloji', re: /psikoloji\s*(?:bölümü|lisans)/ },
+          { code: '4419', label: 'Hukuk', re: /\bhukuk\b(?:\s+fakültesi|\s+bölümü|\s+lisans|,)/ },
+          { code: '4421', label: 'İktisat', re: /\biktisat\b/ },
+          { code: '4431', label: 'İşletme', re: /\bişletme\b/ },
+          { code: '4459', label: 'Maliye', re: /\bmaliye\b/ },
+          { code: '4429', label: 'Kamu Yönetimi / Siyasal Bilgiler', re: /kamu yönetimi|siyaset bilimi|siyasal bilgiler/ },
+          { code: '4605', label: 'Hemşirelik', re: /hemşirelik\s*(?:bölümü|lisans|fakültesi)/ },
+          { code: '4531', label: 'Bilgisayar / Yazılım Mühendisliği', re: /bilgisayar mühendisliği|yazılım mühendisliği/ },
+          { code: '4611', label: 'Elektrik-Elektronik Mühendisliği', re: /elektrik[\s-]*elektronik mühendisliği/ },
+          { code: '4669', label: 'İnşaat Mühendisliği / Mimarlık', re: /inşaat mühendisliği|\bmimarlık\b/ },
+          { code: '4639', label: 'Makine Mühendisliği', re: /makine mühendisliği/ },
+          { code: '4177', label: 'İlahiyat', re: /\bilahiyat\b/ },
+          { code: '4148', label: 'Sosyal Hizmet', re: /sosyal hizmet\s*(?:bölümü|lisans)/ },
+          { code: '4729', label: 'Beslenme ve Diyetetik', re: /beslenme ve diyetetik/ },
+          { code: '4587', label: 'Fizyoterapi ve Rehabilitasyon', re: /fizyoterapi ve rehabilitasyon/ },
+          { code: '4603', label: 'Veterinerlik', re: /veteriner\s*fakültesi/ },
+          { code: '4825', label: 'Orman / Ziraat Mühendisliği', re: /orman mühendisliği|ziraat mühendisliği/ },
+          { code: '4195', label: 'Bilgi ve Belge Yönetimi / Arşiv', re: /bilgi ve belge yönetimi|arşivcilik/ },
+        ];
+
+        const matchedLisans: Array<{ code: string; label: string }> = [];
+        if (hasSpecificLisansPhrase || hasP48) {
+          for (const m of lisansMatchers) {
+            if (m.re.test(low)) matchedLisans.push({ code: m.code, label: m.label });
+          }
+        }
+
+        if (hasOpenAnyLisans) {
+          acceptedDeptSet.add('4001');
+        }
+        if (matchedLisans.length > 0) {
+          for (const mc of matchedLisans) acceptedDeptSet.add(mc.code);
+          if (!hasOpenAnyLisans) {
+            branchNotes.push(
+              `Lisans kontenjanı özel bölüm şartı arar: ${matchedLisans.slice(0, 5).map((c) => `${c.code} (${c.label})`).join(', ')}.`
+            );
+          }
+        } else if (!hasOpenAnyLisans) {
+          if (hasSpecificLisansPhrase) {
+            acceptedDeptSet.add('4000-OZEL');
+            branchNotes.push('Lisans kontenjanı belirli fakülte/bölüm şartı aramaktadır (resmî PDF kontrol edilmelidir).');
+          } else {
+            acceptedDeptSet.add('4001');
+          }
+        }
+      }
+    }
+  }
+
+  const acceptedDeptCodes = Array.from(acceptedDeptSet);
+  for (const n of branchNotes) extractedSpecialConditions.push(n);
+
+  // PDF'deki belirgin tecrübe / özel mezuniyet cümlelerini de özel şartlara ekle
+  const expMatch = cleanText.match(
+    /([^.]{10,140}?(?:yıl\s+mesleki\s+tecrübe|örgün\s+öğretim\s+öğrencisi[^.]{0,60}|gemi\s+adamı\s+cüzdanı|psikoteknik|src\s*[1-5])[^.]{0,80}\.)/i
+  );
+  if (expMatch && expMatch[1]) {
+    const cleaned = expMatch[1].replace(/^[•\-–\s]+/, '').trim();
+    if (cleaned.length >= 18 && cleaned.length <= 200) {
+      extractedSpecialConditions.push(cleaned);
     }
   }
 
@@ -475,6 +694,7 @@ export async function analyzeOfficialPdfBuffer(
     requiredLicenses,
     acceptedDeptCodes,
     qualCodes,
+    extractedSpecialConditions,
     extractedTitleHint,
     extractedQuota,
     extractedDeadlineIso,

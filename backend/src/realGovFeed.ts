@@ -898,6 +898,7 @@ export async function fetchLiveSbbAnnouncements(
             `Başvurular ${c.rawDateRange} tarihleri arasında resmî portal üzerinden kabul edilmektedir.`,
           ],
           specialConditions: [
+            ...(pdfInfo?.extractedSpecialConditions || []),
             isMultiLevel
               ? `Bu alımda ${levelBadges} düzeyleri yer alır; unvan bazlı özel bölüm şartları için resmî PDF metnini kontrol ediniz.`
               : `Resmî PDF şartı: ${levelBadges || (scoreType === 'KPSS_SIZ' ? "KPSS'siz" : scoreType)}${minScore > 0 ? ` · En az ${minScore} puan` : ''}${requiredLicenses.length > 0 ? ` · Belge/Ehliyet: ${requiredLicenses.join(', ')}` : ''}.`,
@@ -1505,7 +1506,10 @@ export async function fetchLiveResmiGazeteAnnouncements(
           summary: `${c.instClean} tarafından ${c.dd}.${c.mm}.${c.yyyy} tarihli Resmî Gazete'de yayımlanan gerçek personel alımı (${pdfInfo.pdfSummaryLine}).`,
           fullDescription: `${c.instClean} kurumunun ${c.dd}.${c.mm}.${c.yyyy} tarihli T.C. Resmî Gazete sayısında yayımlanan doğrulanmış personel alım ilanıdır.\n\n• ${pdfInfo.pdfSummaryLine}\n• Orijinal PDF üzerinden şartları inceleyip başvuru yapabilirsiniz.`,
           generalConditions: ['Resmî Gazete ilan metninde belirtilen genel ve özel şartları taşımak.'],
-          specialConditions: [pdfInfo.pdfSummaryLine],
+          specialConditions: [
+            ...(pdfInfo.extractedSpecialConditions || []),
+            pdfInfo.pdfSummaryLine,
+          ],
           documents: buildOfficialDocumentChecklist(c.idHash, statusCode, c.fullPdfUrl, c.category === 'belediye'),
           historicalCutoffs: [],
           poolScores: [],
@@ -1671,9 +1675,9 @@ export async function fetchLive81ValilikAnnouncements(limit = 35): Promise<Annou
             isCentralAtama: false,
             isEkpss: /ekpss|engelli/.test(low),
             eduReq: isIskurProgram ? 'ortaogretim' : 'lisans',
-            allowsHigherEdu: true,
-            acceptedDeptCodes: ['ANY'],
-            qualCodes: isIskurProgram ? ['İŞKUR'] : ['4001', '3001', '2001'],
+            allowsHigherEdu: isIskurProgram,
+            acceptedDeptCodes: isIskurProgram ? ['ANY'] : ['4001'],
+            qualCodes: isIskurProgram ? ['İŞKUR'] : ['4001'],
             scoreType: isIskurProgram ? 'KPSS_SIZ' : 'P3',
             minScore: isIskurProgram ? 0 : 60,
             quota,

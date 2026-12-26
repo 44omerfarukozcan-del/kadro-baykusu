@@ -682,4 +682,54 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
       else process.env.SHOPIER_API_SECRET = prevSecret;
     }
   });
+
+  it('Meslek Lisesi (Hasta ve Yaşlı Hizmetleri 2053 / MTAL) şartı arayan ilanlar düz Anadolu Lisesi (2001) adayına uygun gösterilmez', () => {
+    const anadoluLisesi: UserProfile = {
+      ...baseProfile,
+      educationLevel: 'ortaogretim',
+      departmentCode: '2001',
+      departmentName: 'Anadolu Lisesi',
+      scores: { P3: 0, P93: 0, P94: 75, P48: 0, EKPSS: 0 },
+    };
+    const hastaBakimLisesi: UserProfile = {
+      ...anadoluLisesi,
+      departmentCode: '2053',
+      departmentName: 'Meslek Lisesi — Hasta ve Yaşlı Hizmetleri',
+    };
+    const elektrikLisesi: UserProfile = {
+      ...anadoluLisesi,
+      departmentCode: '2033',
+      departmentName: 'Meslek Lisesi — Elektrik-Elektronik Teknolojisi',
+    };
+
+    const ataturkUniJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'ataturk-hasta-bakim',
+      title: '5 Sözleşmeli Personel Alımı',
+      eduReq: 'ortaogretim' as const,
+      allowsHigherEdu: true,
+      scoreType: 'P3' as const,
+      minScore: 60,
+      needs6225: false,
+      qualCodes: ['2001', '4001'],
+      acceptedDeptCodes: ['2053', '4131'],
+    };
+
+    const evAnadolu = evaluateAnnouncementMatch(ataturkUniJob, anadoluLisesi);
+    assert.equal(evAnadolu.checks.find((c) => c.id === 'department')?.status, 'fail');
+    assert.equal(evAnadolu.tier, 'ineligible');
+    assert.ok(evAnadolu.checks.find((c) => c.id === 'department')?.detail.includes('Hasta ve Yaşlı Hizmetleri'));
+
+    const evHastaBakim = evaluateAnnouncementMatch(ataturkUniJob, hastaBakimLisesi);
+    assert.equal(evHastaBakim.checks.find((c) => c.id === 'department')?.status, 'pass');
+    assert.equal(evHastaBakim.tier, 'perfect');
+
+    const kadikoyMtalJob = {
+      ...ataturkUniJob,
+      id: 'kadikoy-mtal',
+      acceptedDeptCodes: ['2000-MTAL', '3001'],
+    };
+    assert.equal(evaluateAnnouncementMatch(kadikoyMtalJob, anadoluLisesi).tier, 'ineligible');
+    assert.equal(evaluateAnnouncementMatch(kadikoyMtalJob, elektrikLisesi).tier, 'perfect');
+  });
 });

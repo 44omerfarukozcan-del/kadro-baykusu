@@ -26,6 +26,96 @@ const GENERIC_EDU_CODES: Record<EducationLevel, string> = {
   lisans: '4001',
 };
 
+const DEPT_CODE_LABELS: Record<string, string> = {
+  '2001': 'Herhangi Bir Ortaöğretim (Lise)',
+  '2000-MTAL': 'Mesleki ve Teknik Anadolu Lisesi (MTAL)',
+  '2000-OZEL': 'Özel Meslek Lisesi Alanı (PDF Şartı)',
+  '2003': 'Adalet (Meslek Lisesi)',
+  '2023': 'Bilişim Teknolojileri (Meslek Lisesi)',
+  '2027': 'Büro Yönetimi (Meslek Lisesi)',
+  '2029': 'Çocuk Gelişimi (Meslek Lisesi)',
+  '2033': 'Elektrik-Elektronik Teknolojisi',
+  '2037': 'Endüstriyel Otomasyon',
+  '2045': 'Gıda Teknolojisi',
+  '2049': 'Grafik ve Fotoğraf',
+  '2051': 'Harita-Tapu-Kadastro',
+  '2053': 'Hasta ve Yaşlı Hizmetleri (Meslek Lisesi)',
+  '2057': 'Hayvan Yetiştiriciliği / Veteriner Sağlık',
+  '2061': 'İnşaat / Yapı Teknolojisi',
+  '2063': 'İtfaiyecilik ve Yangın Güvenliği',
+  '2065': 'Kimya Teknolojisi (Meslek Lisesi)',
+  '2067': 'Konaklama ve Seyahat Hizmetleri',
+  '2071': 'Laboratuvar Hizmetleri',
+  '2073': 'Makine Teknolojisi',
+  '2077': 'Metal Teknolojisi',
+  '2081': 'Mobilya ve İç Mekân Tasarımı',
+  '2085': 'Motorlu Araçlar Teknolojisi',
+  '2087': 'Muhasebe ve Finansman',
+  '2099': 'Halkla İlişkiler ve Organizasyon (Meslek Lisesi)',
+  '2103': 'Hemşire Yardımcılığı / Sağlık Meslek',
+  '2105': 'Ebe Yardımcılığı',
+  '2107': 'Sağlık Bakım Teknisyenliği',
+  '2109': 'Acil Sağlık Hizmetleri (ATT)',
+  '2111': 'Anestezi ve Reanimasyon (Lise)',
+  '2113': 'Radyoloji / Tıbbi Görüntüleme (Lise)',
+  '2114': 'Tıbbi Sekreterlik (Lise)',
+  '2117': 'Biyomedikal Cihaz Teknolojileri',
+  '2119': 'Denizcilik Alanı',
+  '2125': 'Tarım Alanı',
+  '2127': 'Tesisat Teknolojisi ve İklimlendirme',
+  '2133': 'Yiyecek İçecek Hizmetleri (Aşçılık)',
+  '3001': 'Herhangi Bir Önlisans',
+  '3000-OZEL': 'Özel Önlisans Programı (PDF Şartı)',
+  '3003': 'Adalet (Önlisans)',
+  '3005': 'Özel Güvenlik ve Koruma (Önlisans)',
+  '3007': 'Anestezi (Önlisans)',
+  '3011': 'İlk ve Acil Yardım / Paramedik',
+  '3037': 'Tıbbi Görüntüleme Teknikleri',
+  '3047': 'Tıbbi Dokümantasyon ve Sekreterlik',
+  '3053': 'Yaşlı Bakımı / Evde Hasta Bakımı',
+  '3063': 'Çocuk Gelişimi (Önlisans)',
+  '3155': 'Aşçılık (Önlisans)',
+  '3173': 'Muhasebe ve Vergi Uygulamaları',
+  '3179': 'Büro Yönetimi (Önlisans)',
+  '3225': 'İnşaat Teknolojisi (Önlisans)',
+  '3249': 'Bilgisayar Programcılığı',
+  '3290': 'Makine (Önlisans)',
+  '3293': 'Elektrik / Elektronik (Önlisans)',
+  '3391': 'İtfaiyecilik ve Sivil Savunma',
+  '4001': 'Herhangi Bir Lisans',
+  '4000-OZEL': 'Özel Lisans Bölümü (PDF Şartı)',
+  '4131': 'Psikoloji',
+  '4148': 'Sosyal Hizmet',
+  '4163': 'Restorasyon / Arkeoloji',
+  '4177': 'İlahiyat',
+  '4195': 'Bilgi ve Belge Yönetimi / Arşiv',
+  '4419': 'Hukuk',
+  '4421': 'İktisat',
+  '4429': 'Kamu Yönetimi / SBF',
+  '4431': 'İşletme',
+  '4459': 'Maliye',
+  '4531': 'Bilgisayar / Yazılım Mühendisliği',
+  '4587': 'Fizyoterapi ve Rehabilitasyon',
+  '4603': 'Veterinerlik',
+  '4605': 'Hemşirelik',
+  '4611': 'Elektrik-Elektronik Mühendisliği',
+  '4639': 'Makine Mühendisliği',
+  '4669': 'İnşaat Mühendisliği / Mimarlık',
+  '4729': 'Beslenme ve Diyetetik',
+  '4825': 'Orman / Ziraat Mühendisliği',
+  GEMI: 'Gemi Adamı / Denizcilik Yeterliliği',
+};
+
+function formatAcceptedDeptsForUser(codes: string[], edu: EducationLevel): string {
+  const prefix = edu === 'ortaogretim' ? '2' : edu === 'onlisans' ? '3' : '4';
+  const sameLevel = codes.filter((c) => c.startsWith(prefix) || c === 'GEMI');
+  const displayList = sameLevel.length > 0 ? sameLevel : codes;
+  return displayList
+    .slice(0, 4)
+    .map((c) => (DEPT_CODE_LABELS[c] ? `${c} - ${DEPT_CODE_LABELS[c]}` : c))
+    .join(', ');
+}
+
 export function calculateExactAgeAtDate(birthDateIso: string, referenceDateIso: string): number {
   const birth = new Date(birthDateIso + 'T00:00:00');
   const ref = new Date(referenceDateIso + 'T00:00:00');
@@ -133,18 +223,24 @@ export function evaluateAnnouncementMatch(
   });
 
   const accepted = announcement.acceptedDeptCodes;
+  const hasMtalMatch =
+    profile.educationLevel === 'ortaogretim' &&
+    profile.departmentCode !== '2001' &&
+    accepted.includes('2000-MTAL');
   const deptOk =
     accepted.includes('ANY') ||
     accepted.includes(profile.departmentCode) ||
+    hasMtalMatch ||
     (eduOk && accepted.includes(userGenericCode));
+  const acceptedHumanLabel = formatAcceptedDeptsForUser(accepted, profile.educationLevel);
 
   checks.push({
     id: 'department',
     label: 'Bölüm / Nitelik Kodu',
     status: deptOk ? 'pass' : 'fail',
     detail: deptOk
-      ? `Bölümün (${profile.departmentCode} - ${profile.departmentName}) istenen kodlarla (${announcement.qualCodes.join(', ')}) uyumlu.`
-      : `İlanın istediği özel bölüm kodları (${accepted.join(', ')}) ile profil kodun (${profile.departmentCode}) uyuşmuyor.`,
+      ? `Bölümün (${profile.departmentCode} - ${profile.departmentName}) istenen şartlarla (${acceptedHumanLabel || announcement.qualCodes.join(', ')}) uyumlu.`
+      : `Bu ilan özel meslek/bölüm mezuniyeti istiyor (${acceptedHumanLabel}); profilin (${profile.departmentCode} - ${profile.departmentName}) ile uyuşmuyor.`,
   });
 
   const userScore = getUserScoreForAnnouncement(profile, announcement);
@@ -461,8 +557,15 @@ export function evaluateAnnouncementMatch(
     ((passCount + warnCount * 0.85) / Math.max(1, checks.length)) * 100
   );
 
+  const hasHardDisqualifier = failChecks.some(
+    (c) => c.id === 'education' || c.id === 'department' || c.id === 'gender'
+  );
   const tier: MatchEvaluation['tier'] =
-    failCount === 0 ? 'perfect' : failCount === 1 ? 'almost' : 'ineligible';
+    failCount === 0
+      ? 'perfect'
+      : failCount === 1 && !hasHardDisqualifier
+        ? 'almost'
+        : 'ineligible';
 
   const missingSingleReason = failCount === 1 ? failChecks[0].label : null;
 
