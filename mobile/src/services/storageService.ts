@@ -71,6 +71,28 @@ export async function saveProfile(profile: UserProfile): Promise<void> {
   } catch {}
 }
 
+function profileEmailKey(email: string): string {
+  return `@kadrobaykusu/profile_email_${email.trim().toLowerCase()}`;
+}
+
+export async function saveProfileForEmail(email: string, profile: UserProfile): Promise<void> {
+  if (!email?.trim()) return;
+  try {
+    await AsyncStorage.setItem(profileEmailKey(email), JSON.stringify(profile));
+  } catch {}
+}
+
+export async function loadProfileForEmail(email: string): Promise<UserProfile | undefined> {
+  if (!email?.trim()) return undefined;
+  try {
+    const raw = await AsyncStorage.getItem(profileEmailKey(email));
+    if (!raw) return undefined;
+    return JSON.parse(raw) as UserProfile;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function saveTrackedApps(apps: TrackedApplication[]): Promise<void> {
   try {
     await AsyncStorage.setItem(KEYS.TRACKED, JSON.stringify(apps));

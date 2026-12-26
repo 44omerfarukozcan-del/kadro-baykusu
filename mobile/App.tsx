@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   Linking,
@@ -33,12 +33,14 @@ import {
 import { evaluateAnnouncementMatch } from './src/engine/matchingEngine';
 import {
   loadPersistedData,
+  loadProfileForEmail,
   saveAuthSession,
   saveGuestAcknowledged,
   saveNotifications,
   saveNotifPrefs,
   savePreferences,
   saveProfile,
+  saveProfileForEmail,
   saveSavedIds,
   saveSubscription,
   saveThemeMode,
@@ -159,18 +161,42 @@ function sanitizeStoredProfile(p: UserProfile): UserProfile {
   return isRealUserName(p.fullName) ? p : { ...p, fullName: '' };
 }
 
+function isEmailPrefixName(name: string | undefined | null, email?: string | null): boolean {
+  const n = (name || '').trim().toLowerCase();
+  if (!n || !email) return false;
+  const prefix = email.split('@')[0].replace(/[._-]+/g, ' ').trim().toLowerCase();
+  const rawPrefix = email.split('@')[0].trim().toLowerCase();
+  return n === prefix || n === rawPrefix;
+}
+
 function mergeProfileWithAuthUser(
   baseProfile: UserProfile,
-  user: AuthSession['user']
+  user: AuthSession['user'],
+  emailBackup?: UserProfile
 ): UserProfile {
-  const base = user.profile
-    ? sanitizeStoredProfile(user.profile)
-    : sanitizeStoredProfile(baseProfile);
-  if (isRealUserName(base.fullName)) {
-    return base;
+  const cloudProfile = user.profile ? sanitizeStoredProfile(user.profile) : undefined;
+  const backupProfile = emailBackup ? sanitizeStoredProfile(emailBackup) : undefined;
+  const localProfile = sanitizeStoredProfile(baseProfile);
+
+  // Öncelik: 1) Sunucu profili  2) Bu e-posta için cihaz yedeği  3) Mevcut cihaz profili
+  const base = cloudProfile || backupProfile || localProfile;
+
+  // Özel isim önceliği: Kullanıcının elle kaydettiği gerçek ad (e-posta ön eki olmayan) her zaman öndedir
+  const candidates = [
+    cloudProfile?.fullName,
+    backupProfile?.fullName,
+    localProfile.fullName,
+    user.fullName,
+  ];
+  const preferredCustomName = candidates.find(
+    (c) => isRealUserName(c) && !isEmailPrefixName(c, user.email)
+  );
+  if (preferredCustomName) {
+    return { ...base, fullName: preferredCustomName.trim() };
   }
-  if (isRealUserName(user.fullName)) {
-    return { ...base, fullName: user.fullName.trim() };
+  const anyValidName = candidates.find((c) => isRealUserName(c));
+  if (anyValidName) {
+    return { ...base, fullName: anyValidName.trim() };
   }
   return base;
 }
@@ -274,10 +300,16 @@ function KadroBaykusuApp() {
               saveGuestAcknowledged(true);
               setAuthModalVisible(false);
               oauthHandled = true;
-              const syncedProfile = mergeProfileWithAuthUser(loadedProfile, liveUser);
+              const emailBackup = await loadProfileForEmail(liveUser.email);
+              const syncedProfile = mergeProfileWithAuthUser(loadedProfile, liveUser, emailBackup);
               setProfile(syncedProfile);
               saveProfile(syncedProfile);
-              if (!liveUser.profile || !isRealUserName(liveUser.profile.fullName)) {
+              saveProfileForEmail(liveUser.email, syncedProfile);
+              if (
+                !liveUser.profile ||
+                !isRealUserName(liveUser.profile.fullName) ||
+                syncedProfile.fullName !== liveUser.profile.fullName
+              ) {
                 syncProfileToAccount(newSess, syncedProfile);
               }
               if (liveUser.subscription) {
@@ -317,10 +349,16 @@ function KadroBaykusuApp() {
             saveGuestAcknowledged(true);
             setAuthModalVisible(false);
             oauthHandled = true;
-            const syncedProfile = mergeProfileWithAuthUser(loadedProfile, res.user);
+            const emailBackup = await loadProfileForEmail(res.user.email);
+            const syncedProfile = mergeProfileWithAuthUser(loadedProfile, res.user, emailBackup);
             setProfile(syncedProfile);
             saveProfile(syncedProfile);
-            if (!res.user.profile || !isRealUserName(res.user.profile.fullName)) {
+            saveProfileForEmail(res.user.email, syncedProfile);
+            if (
+              !res.user.profile ||
+              !isRealUserName(res.user.profile.fullName) ||
+              syncedProfile.fullName !== res.user.profile.fullName
+            ) {
               syncProfileToAccount(newSess, syncedProfile);
             }
             if (res.user.subscription) {
@@ -346,10 +384,16 @@ function KadroBaykusuApp() {
           const refreshed: AuthSession = { token: saved.authSession.token, user: liveUser };
           setAuthSession(refreshed);
           saveAuthSession(refreshed);
-          const syncedProfile = mergeProfileWithAuthUser(loadedProfile, liveUser);
+          const emailBackup = await loadProfileForEmail(liveUser.email);
+          const syncedProfile = mergeProfileWithAuthUser(loadedProfile, liveUser, emailBackup);
           setProfile(syncedProfile);
           saveProfile(syncedProfile);
-          if (!liveUser.profile || !isRealUserName(liveUser.profile.fullName)) {
+          saveProfileForEmail(liveUser.email, syncedProfile);
+          if (
+            !liveUser.profile ||
+            !isRealUserName(liveUser.profile.fullName) ||
+            syncedProfile.fullName !== liveUser.profile.fullName
+          ) {
             syncProfileToAccount(refreshed, syncedProfile);
           }
           if (liveUser.subscription) {
@@ -445,16 +489,25 @@ function KadroBaykusuApp() {
     }
   };
 
+  const profileSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const handleUpdateProfile = (next: UserProfile) => {
     setProfile(next);
     saveProfile(next);
     if (authSession) {
-      syncProfileToAccount(authSession, next);
+      saveProfileForEmail(authSession.user.email, next);
+      if (profileSyncTimerRef.current) {
+        clearTimeout(profileSyncTimerRef.current);
+      }
+      const activeSession = authSession;
+      profileSyncTimerRef.current = setTimeout(() => {
+        syncProfileToAccount(activeSession, next);
+      }, 350);
     }
     registerPushTokenWithBackend(`local-device-${Platform.OS}`, Platform.OS, next).catch(() => {});
   };
 
-  const handleAuthSuccess = (session: AuthSession, isNewUser: boolean) => {
+  const handleAuthSuccess = async (session: AuthSession, isNewUser: boolean) => {
     setAuthSession(session);
     saveAuthSession(session);
     saveGuestAcknowledged(true);
@@ -466,10 +519,16 @@ function KadroBaykusuApp() {
       saveSubscription(session.user.subscription);
     }
 
-    const syncedProfile = mergeProfileWithAuthUser(profile, session.user);
+    const emailBackup = await loadProfileForEmail(session.user.email);
+    const syncedProfile = mergeProfileWithAuthUser(profile, session.user, emailBackup);
     setProfile(syncedProfile);
     saveProfile(syncedProfile);
-    if (!session.user.profile || !isRealUserName(session.user.profile.fullName)) {
+    saveProfileForEmail(session.user.email, syncedProfile);
+    if (
+      !session.user.profile ||
+      !isRealUserName(session.user.profile.fullName) ||
+      syncedProfile.fullName !== session.user.profile.fullName
+    ) {
       syncProfileToAccount(session, syncedProfile);
     }
 
@@ -583,7 +642,13 @@ function KadroBaykusuApp() {
   };
 
   const handleSignOut = async () => {
+    if (profileSyncTimerRef.current) {
+      clearTimeout(profileSyncTimerRef.current);
+      profileSyncTimerRef.current = null;
+    }
     if (authSession) {
+      await saveProfileForEmail(authSession.user.email, profile);
+      await syncProfileToAccount(authSession, profile);
       await logoutAccount(authSession.token);
     }
     setAuthSession(null);

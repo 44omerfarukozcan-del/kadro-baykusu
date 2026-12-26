@@ -166,10 +166,21 @@ export function verifyEmailOtp(
   const existing = db.findUserByEmail(email);
   const isNewUser = !existing;
   const fallbackName = email.split('@')[0].replace(/[._-]+/g, ' ');
+  const savedProfileName = existing?.profile?.fullName?.trim() || '';
+  const isGenericName = (n?: string | null) =>
+    !n ||
+    ['Ömer Yılmaz', 'Apple Kullanıcısı', 'Google Kullanıcısı', 'Aday', 'Misafir Aday'].includes(
+      n.trim()
+    );
+  const chosenName =
+    (!isGenericName(savedProfileName) ? savedProfileName : '') ||
+    (!isGenericName(existing?.fullName) ? existing!.fullName : '') ||
+    (!isGenericName(fullName?.trim()) ? fullName!.trim() : '') ||
+    fallbackName;
   const user = db.upsertUser({
     id: existing?.id || `usr_${crypto.randomBytes(10).toString('hex')}`,
     email,
-    fullName: fullName?.trim() || existing?.fullName || fallbackName,
+    fullName: chosenName,
     provider: existing?.provider || 'email',
     providerSub: existing?.providerSub || null,
     profile: existing?.profile || null,
@@ -346,10 +357,20 @@ export async function authenticateWithOAuth(
     ['Ömer Yılmaz', 'Apple Kullanıcısı', 'Google Kullanıcısı', 'Aday', 'Misafir Aday'].includes(
       n.trim()
     );
+  const emailPrefixFallback = finalEmail.split('@')[0].replace(/[._-]+/g, ' ');
+  const savedProfileName = existing?.profile?.fullName?.trim() || '';
+  const existingUserName = existing?.fullName?.trim() || '';
+  // Kullanıcının profilinde elle kaydettiği ad HER ZAMAN önceliklidir;
+  // Apple/Google ile tekrar girdiğinde kullanıcının özel adını asla ezmez.
+  const isMeaningfulExisting =
+    !isPlaceholder(existingUserName) &&
+    existingUserName.toLowerCase() !== emailPrefixFallback.toLowerCase();
   const resolvedFullName =
+    (!isPlaceholder(savedProfileName) ? savedProfileName : '') ||
+    (isMeaningfulExisting ? existingUserName : '') ||
     (!isPlaceholder(verifiedName) ? verifiedName : '') ||
-    (!isPlaceholder(existing?.fullName) ? existing!.fullName : '') ||
-    finalEmail.split('@')[0].replace(/[._-]+/g, ' ');
+    (!isPlaceholder(existingUserName) ? existingUserName : '') ||
+    emailPrefixFallback;
 
   const user = db.upsertUser({
     id: existing?.id || `usr_${crypto.randomBytes(10).toString('hex')}`,

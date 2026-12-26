@@ -401,36 +401,37 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     });
     createWebCheckoutOrActivate(db, emailLogin.user, 'yearly');
 
-    // 2) Aynı maille Google girişi → birebir aynı hesap, profil ve Pro üyelik
+    // 2) Aynı maille Google girişi → birebir aynı hesap, profil, özel ad ve Pro üyelik korunur
     const googleLogin = await authenticateWithOAuth(db, {
       provider: 'google',
       email: 'ORTAK.HESAP@gmail.com',
-      fullName: 'Ömer Faruk Özcan',
+      fullName: 'Google Farkli Isim',
       providerSub: 'g-same-mail',
     });
     assert.equal(googleLogin.user.id, emailLogin.user.id);
+    assert.equal(googleLogin.user.fullName, 'Ömer Faruk');
     assert.equal(googleLogin.user.profile?.departmentName, 'Hukuk');
     assert.equal(googleLogin.user.subscription.active, true);
     assert.equal(googleLogin.user.subscription.planId, 'yearly');
 
-    // 3) Aynı maille Apple girişi → yine birebir aynı hesap ve isim korunur
+    // 3) Aynı maille Apple girişi (isim göndermese bile!) → yine birebir aynı hesap ve özel ad korunur
     const appleLogin = await authenticateWithOAuth(db, {
       provider: 'apple',
       email: 'ortak.hesap@gmail.com',
       providerSub: 'a-same-mail',
     });
     assert.equal(appleLogin.user.id, emailLogin.user.id);
-    assert.equal(appleLogin.user.fullName, 'Ömer Faruk Özcan');
+    assert.equal(appleLogin.user.fullName, 'Ömer Faruk');
     assert.equal(appleLogin.user.subscription.planId, 'yearly');
 
-    // 4) Tekrar E-posta 6 haneli kodla giriş → yine aynı hesap ve tek kullanıcı kaydı
+    // 4) Tekrar E-posta 6 haneli kodla giriş → yine aynı hesap, özel ad korunur ve tek kullanıcı kaydı
     const otpReq2 = await requestEmailOtp(db, 'ortak.hesap@gmail.com', undefined, {
       skipCooldown: true,
       skipEmailDispatch: true,
     });
     const emailLogin2 = verifyEmailOtp(db, 'ortak.hesap@gmail.com', otpReq2.devCode || '');
     assert.equal(emailLogin2.user.id, emailLogin.user.id);
-    assert.equal(emailLogin2.user.fullName, 'Ömer Faruk Özcan');
+    assert.equal(emailLogin2.user.fullName, 'Ömer Faruk');
     assert.equal(db.getStats().usersCount, 1);
   });
 });
