@@ -212,7 +212,8 @@ function KadroBaykusuApp() {
   const [selectedJobId, setSelectedJobId] = useState<string | null>(initialWebRoute.jobId);
   const [aiInitialMode, setAiInitialMode] = useState<'draft_pref' | 'coach' | 'interview' | 'parser'>('draft_pref');
   const [aiInterviewJobId, setAiInterviewJobId] = useState<string | null>(null);
-  const [toolsInitialTab, setToolsInitialTab] = useState<ToolTab>('interview_prep');
+  const [toolsInitialTab, setToolsInitialTab] = useState<ToolTab | null>(null);
+  const [toolsLaunchTick, setToolsLaunchTick] = useState(0);
   const [widgetConfig, setWidgetConfig] = useState<WidgetConfig>(DEFAULT_WIDGET_CONFIG);
 
   const [profile, setProfile] = useState<UserProfile>({
@@ -1613,7 +1614,13 @@ function KadroBaykusuApp() {
                     return (
                       <Pressable
                         key={t.key}
-                        onPress={() => setActiveTab(t.key)}
+                        onPress={() => {
+                          if (t.key === 'tools') {
+                            setToolsInitialTab(null);
+                            setToolsLaunchTick((n) => n + 1);
+                          }
+                          setActiveTab(t.key);
+                        }}
                         style={[
                           styles.desktopNavBtn,
                           active && {
@@ -1767,6 +1774,7 @@ function KadroBaykusuApp() {
               onOpenKeyboardTest={() => {
                 setSelectedJobId(null);
                 setToolsInitialTab('keyboard');
+                setToolsLaunchTick((n) => n + 1);
                 setActiveTab('tools');
               }}
             />
@@ -1801,6 +1809,7 @@ function KadroBaykusuApp() {
                   setActiveTab('ai');
                 } else {
                   setToolsInitialTab(tool);
+                  setToolsLaunchTick((n) => n + 1);
                   setActiveTab('tools');
                 }
               }}
@@ -1867,6 +1876,7 @@ function KadroBaykusuApp() {
               theme={theme}
               isPro={subscription.active}
               initialTab={toolsInitialTab}
+              launchTick={toolsLaunchTick}
               onOpenPaywall={handleOpenPaywall}
               onApplyCalculatedScore={(lvl: EducationLevel, score: number) => {
                 const key = lvl === 'lisans' ? 'P3' : lvl === 'onlisans' ? 'P93' : 'P94';
@@ -1944,7 +1954,13 @@ function KadroBaykusuApp() {
               return (
                 <Pressable
                   key={t.key}
-                  onPress={() => setActiveTab(t.key)}
+                  onPress={() => {
+                    if (t.key === 'tools') {
+                      setToolsInitialTab(null);
+                      setToolsLaunchTick((n) => n + 1);
+                    }
+                    setActiveTab(t.key);
+                  }}
                   style={styles.navItem}
                 >
                   <View

@@ -130,10 +130,25 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
 }) => {
   const [statusChip, setStatusChip] = useState<StatusChip>('all');
   const [scoreChip, setScoreChip] = useState<ScoreChip>('all');
+  const [onlyMatching, setOnlyMatching] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('deadline');
   const [query, setQuery] = useState('');
   const { width: windowWidth } = useWindowDimensions();
   const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
+
+  const activeAdvancedFilterCount =
+    (statusChip !== 'all' ? 1 : 0) +
+    (scoreChip !== 'all' ? 1 : 0) +
+    (sortMode !== 'deadline' ? 1 : 0);
+
+  const resetAllFilters = () => {
+    setStatusChip('all');
+    setScoreChip('all');
+    setOnlyMatching(false);
+    setSortMode('deadline');
+    setQuery('');
+  };
 
   const counts = useMemo(() => {
     let matching = 0;
@@ -208,6 +223,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
     return announcements
       .filter((a) => {
         if (!evaluations[a.id]) return false;
+        if (onlyMatching && evaluations[a.id].tier !== 'perfect') return false;
         if (!matchesStatusChip(a, statusChip)) return false;
         if (!matchesScoreChip(a, scoreChip, profile.residenceCity, savedIds)) return false;
         if (q) {
@@ -246,7 +262,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         if (evA.daysLeft !== evB.daysLeft) return evA.daysLeft - evB.daysLeft;
         return evB.matchPercentage - evA.matchPercentage;
       });
-  }, [announcements, evaluations, statusChip, scoreChip, sortMode, query, savedIds, profile.residenceCity]);
+  }, [announcements, evaluations, statusChip, scoreChip, onlyMatching, sortMode, query, savedIds, profile.residenceCity]);
 
   const closingThisWeek = useMemo(
     () => filtered.filter((a) => (evaluations[a.id]?.daysLeft ?? 99) <= 7),
@@ -306,11 +322,11 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         contentContainerStyle={[styles.scrollContent, isDesktop && styles.scrollContentDesktop]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Özgün Kadro Baykuşu Başlığı */}
+        {/* Özgün Kadro Baykuşu Sade Başlığı */}
         <View style={[styles.editorialTop, isDesktop && styles.editorialTopDesktop]}>
-          <View style={{ gap: 6, flex: isDesktop ? 1 : undefined }}>
+          <View style={{ gap: 4, flex: isDesktop ? 1 : undefined }}>
             <Text style={[styles.bigHeadline, isDesktop && styles.bigHeadlineDesktop, { color: theme.text }]}>
-              <Text style={{ color: theme.success }}>{announcements.length}</Text> güncel kamu ilanı açık
+              <Text style={{ color: theme.success }}>{announcements.length}</Text> güncel kamu ilanı
             </Text>
             <View style={styles.liveSubRow}>
               <View
@@ -327,7 +343,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 />
               </View>
               <Text style={[styles.liveSubText, { color: theme.textMuted }]} numberOfLines={1}>
-                Otomatik güncel ({lastSyncedAt}) · Her 10 dk taranır · 81 İl
+                Canlı güncel ({lastSyncedAt}) · 81 İl
               </Text>
               {!isDesktop && (
                 <View style={styles.topUtilityBtns}>
@@ -335,14 +351,15 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                     onPress={onOpenLiveRadar}
                     style={[styles.utilityChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
                   >
-                    <Ionicons name="add-circle-outline" size={13} color={theme.success} />
+                    <Ionicons name="add-outline" size={14} color={theme.success} />
                     <Text style={[styles.utilityChipText, { color: theme.text }]}>İlan Ekle</Text>
                   </Pressable>
                   <Pressable
                     onPress={onSyncNow}
-                    style={[styles.utilityChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                    style={[styles.utilityChip, { backgroundColor: theme.surface, borderColor: theme.border, paddingHorizontal: 8 }]}
+                    accessibilityLabel="Yenile"
                   >
-                    <Ionicons name="refresh-outline" size={13} color={theme.primary} />
+                    <Ionicons name="refresh-outline" size={14} color={theme.primary} />
                   </Pressable>
                 </View>
               )}
@@ -355,7 +372,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 onPress={onOpenLiveRadar}
                 style={[styles.utilityChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
               >
-                <Ionicons name="add-circle-outline" size={14} color={theme.success} />
+                <Ionicons name="add-outline" size={14} color={theme.success} />
                 <Text style={[styles.utilityChipText, { color: theme.text }]}>İlan Ekle</Text>
               </Pressable>
               <Pressable
@@ -369,205 +386,362 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           )}
         </View>
 
-        {/* Kadro Baykuşu Özgün Gece Laciverti & Altın Vitrin Kartı */}
-        <View
+        {/* Sade & Kompakt Kadro Baykuşu Eşleşme Kartı */}
+        <Pressable
+          onPress={onOpenMatched}
           style={[
             styles.spotlightHero,
             isDesktop && styles.spotlightHeroDesktop,
-            { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.32)' },
+            { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.3)' },
           ]}
         >
           <View style={styles.spotlightLeft}>
-            <Text style={[styles.spotlightEyebrow, { color: '#FFD966' }]}>KADRO BAYKUŞU EŞLEŞMESİ</Text>
             <View style={styles.spotlightNumberRow}>
               <Text style={[styles.spotlightBigNum, { color: '#FFD966' }]}>{counts.matching}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={styles.spotlightHeading}>ilana hemen başvurabilirsin</Text>
-                <Text style={styles.spotlightDesc}>
+                <Text style={styles.spotlightDesc} numberOfLines={2}>
                   {counts.matching > 0
                     ? 'Eğitim, KPSS puanı ve yaş şartların eksiksiz uyuyor.'
                     : counts.almost > 0
                       ? `${counts.almost} ilanda sadece 1 şartı tamamlaman yeterli.`
-                      : 'Profilinden puan ve bölümünü güncelleyip hemen eşleştir.'}
+                      : 'Profilinden puan ve bölümünü girip anında eşleştir.'}
                 </Text>
               </View>
             </View>
 
             <View style={styles.spotlightActions}>
-              <Pressable onPress={onOpenMatched} style={[styles.spotlightWhiteBtn, { backgroundColor: '#FFD966' }]}>
+              <View style={[styles.spotlightWhiteBtn, { backgroundColor: '#FFD966' }]}>
                 <Text style={[styles.spotlightWhiteBtnText, { color: '#0B2545' }]}>
                   Eşleşenleri gör
                 </Text>
-                <Ionicons name="arrow-forward" size={15} color="#0B2545" />
-              </Pressable>
-
-              <Pressable onPress={onOpenAiCoach} style={styles.spotlightGhostBtn}>
-                <Ionicons name="sparkles-outline" size={14} color="#FFD966" />
-                <Text style={styles.spotlightGhostBtnText}>Baykuş AI</Text>
-              </Pressable>
-
-              <Pressable onPress={onOpenProfile} style={styles.spotlightGhostBtn}>
-                <Ionicons name="options-outline" size={14} color="#FFFFFF" />
-                <Text style={styles.spotlightGhostBtnText}>Profil</Text>
-              </Pressable>
+                <Ionicons name="arrow-forward" size={14} color="#0B2545" />
+              </View>
             </View>
           </View>
 
-          <View style={styles.spotlightArtwork}>
-            <View style={[styles.spotlightCircle, { borderColor: 'rgba(245, 183, 0, 0.55)' }]}>
-              <Image
-                source={require('../../assets/owl-mascot.png')}
-                style={styles.spotlightOwlImg}
-              />
-            </View>
-            <View style={[styles.spotlightTagPill, { backgroundColor: 'rgba(245, 183, 0, 0.2)', borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.5)', transform: [] }]}>
-              <Text style={[styles.spotlightTagText, { color: '#FFD966' }]}>BAYKUŞ RADARI</Text>
-            </View>
+          <View style={[styles.spotlightCircle, { borderColor: 'rgba(245, 183, 0, 0.55)' }]}>
+            <Image
+              source={require('../../assets/owl-mascot.png')}
+              style={styles.spotlightOwlImg}
+            />
           </View>
+        </Pressable>
+
+        {/* Tek Satır Arama + Filtrele Butonu */}
+        <View style={styles.searchFilterRow}>
+          <View style={[styles.searchBox, { flex: 1, backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Ionicons name="search-outline" size={18} color={theme.textMuted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Kurum, unvan veya şehir ara..."
+              placeholderTextColor={theme.textMuted}
+              style={[styles.searchInput, { color: theme.text }]}
+            />
+            {query.length > 0 && (
+              <Pressable onPress={() => setQuery('')}>
+                <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+              </Pressable>
+            )}
+          </View>
+
+          <Pressable
+            onPress={() => setFiltersOpen((prev) => !prev)}
+            style={[
+              styles.filterToggleBtn,
+              {
+                backgroundColor:
+                  filtersOpen || activeAdvancedFilterCount > 0 ? theme.primary : theme.surface,
+                borderColor:
+                  filtersOpen || activeAdvancedFilterCount > 0 ? theme.primary : theme.border,
+              },
+            ]}
+          >
+            <Ionicons
+              name="options-outline"
+              size={17}
+              color={filtersOpen || activeAdvancedFilterCount > 0 ? '#FFFFFF' : theme.text}
+            />
+            <Text
+              style={{
+                fontSize: 13,
+                fontWeight: '800',
+                color: filtersOpen || activeAdvancedFilterCount > 0 ? '#FFFFFF' : theme.text,
+              }}
+            >
+              Filtrele
+            </Text>
+            {activeAdvancedFilterCount > 0 && (
+              <View style={styles.filterCountBadge}>
+                <Text style={{ fontSize: 11, fontWeight: '900', color: '#0B2545' }}>
+                  {activeAdvancedFilterCount}
+                </Text>
+              </View>
+            )}
+          </Pressable>
         </View>
 
-        {/* Temiz Arama Kutusu */}
-        <View style={[styles.searchBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-          <Ionicons name="search-outline" size={18} color={theme.textMuted} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Kurum, unvan veya şehir ara"
-            placeholderTextColor={theme.textMuted}
-            style={[styles.searchInput, { color: theme.text }]}
-          />
-          {query.length > 0 && (
-            <Pressable onPress={() => setQuery('')}>
-              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+        {/* Tek Sade Hızlı Sekme Satırı (21 hap yerine sadece 6 temel seçim!) */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.pillsScroll}
+        >
+          {[
+            {
+              key: 'all',
+              label: 'Tümü',
+              count: announcements.length,
+              active: !onlyMatching && statusChip === 'all' && scoreChip === 'all',
+              onPress: () => {
+                setOnlyMatching(false);
+                setStatusChip('all');
+                setScoreChip('all');
+              },
+            },
+            {
+              key: 'matching',
+              label: 'Bana Uygun',
+              count: counts.matching,
+              active: onlyMatching,
+              onPress: () => setOnlyMatching((prev) => !prev),
+            },
+            {
+              key: 'sozlesmeli',
+              label: 'Sözleşmeli',
+              count: statusChips.find((s) => s.key === 'sozlesmeli')?.count ?? 0,
+              active: statusChip === 'sozlesmeli',
+              onPress: () => setStatusChip((prev) => (prev === 'sozlesmeli' ? 'all' : 'sozlesmeli')),
+            },
+            {
+              key: 'memur',
+              label: 'Memur',
+              count: statusChips.find((s) => s.key === 'memur')?.count ?? 0,
+              active: statusChip === 'memur',
+              onPress: () => setStatusChip((prev) => (prev === 'memur' ? 'all' : 'memur')),
+            },
+            {
+              key: 'belediye',
+              label: 'Belediye',
+              count: statusChips.find((s) => s.key === 'belediye')?.count ?? 0,
+              active: statusChip === 'belediye',
+              onPress: () => setStatusChip((prev) => (prev === 'belediye' ? 'all' : 'belediye')),
+            },
+            {
+              key: 'iskur',
+              label: 'İŞKUR',
+              count: statusChips.find((s) => s.key === 'iskur')?.count ?? 0,
+              active: statusChip === 'iskur',
+              onPress: () => setStatusChip((prev) => (prev === 'iskur' ? 'all' : 'iskur')),
+            },
+          ].map((item) => (
+            <Pressable
+              key={item.key}
+              onPress={item.onPress}
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: item.active ? theme.primary : theme.surface,
+                  borderColor: item.active ? theme.primary : theme.border,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterPillText,
+                  { color: item.active ? '#FFFFFF' : theme.text },
+                ]}
+              >
+                {item.label}
+              </Text>
+              <Text
+                style={[
+                  styles.filterPillCount,
+                  { color: item.active ? 'rgba(255,255,255,0.78)' : theme.textMuted },
+                ]}
+              >
+                {item.count}
+              </Text>
             </Pressable>
-          )}
-        </View>
-
-        {/* Satır 1: Kurum / Statü Filtre Hapları (Canlı Sayılarla) */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.pillsScroll}
-        >
-          {statusChips.map((c) => {
-            const active = statusChip === c.key;
-            return (
-              <Pressable
-                key={c.key}
-                onPress={() => setStatusChip(c.key)}
-                style={[
-                  styles.filterPill,
-                  {
-                    backgroundColor: active ? theme.primary : theme.surface,
-                    borderColor: active ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    { color: active ? '#FFFFFF' : theme.text },
-                  ]}
-                >
-                  {c.label}
-                </Text>
-                <Text
-                  style={[
-                    styles.filterPillCount,
-                    { color: active ? 'rgba(255,255,255,0.72)' : theme.textMuted },
-                  ]}
-                >
-                  {c.count}
-                </Text>
-              </Pressable>
-            );
-          })}
+          ))}
         </ScrollView>
 
-        {/* Satır 2: Puan Türü / Mezuniyet Filtre Hapları */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.pillsScroll}
-        >
-          {scoreChips.map((c) => {
-            const active = scoreChip === c.key;
-            return (
-              <Pressable
-                key={c.key}
-                onPress={() => setScoreChip(c.key)}
-                style={[
-                  styles.filterPill,
-                  {
-                    backgroundColor: active ? theme.primary : theme.surface,
-                    borderColor: active ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    { color: active ? '#FFFFFF' : theme.text },
-                  ]}
-                >
-                  {c.label}
+        {/* Detaylı Filtreleme & Sıralama Paneli (Yalnızca "Filtrele"ye basınca açılır) */}
+        {filtersOpen && (
+          <View
+            style={[
+              styles.filterDrawer,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <View style={styles.filterDrawerHeader}>
+              <Text style={[styles.filterDrawerTitle, { color: theme.text }]}>
+                Detaylı Filtre & Sıralama
+              </Text>
+              <Pressable onPress={resetAllFilters}>
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.primary }}>
+                  Sıfırla
                 </Text>
-                {typeof c.count === 'number' && (
-                  <Text
-                    style={[
-                      styles.filterPillCount,
-                      { color: active ? 'rgba(255,255,255,0.72)' : theme.textMuted },
-                    ]}
+              </Pressable>
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.filterGroupLbl, { color: theme.textMuted }]}>Kurum & Statü</Text>
+              <View style={styles.filterWrap}>
+                {statusChips.map((c) => {
+                  const active = statusChip === c.key;
+                  return (
+                    <Pressable
+                      key={c.key}
+                      onPress={() => setStatusChip(c.key)}
+                      style={[
+                        styles.drawerChip,
+                        {
+                          backgroundColor: active ? theme.primary : theme.surfaceAlt,
+                          borderColor: active ? theme.primary : theme.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: active ? '#FFFFFF' : theme.text,
+                        }}
+                      >
+                        {c.label} ({c.count})
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.filterGroupLbl, { color: theme.textMuted }]}>
+                Puan Türü & Konum
+              </Text>
+              <View style={styles.filterWrap}>
+                {scoreChips.map((c) => {
+                  const active = scoreChip === c.key;
+                  return (
+                    <Pressable
+                      key={c.key}
+                      onPress={() => setScoreChip(c.key)}
+                      style={[
+                        styles.drawerChip,
+                        {
+                          backgroundColor: active ? theme.primary : theme.surfaceAlt,
+                          borderColor: active ? theme.primary : theme.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: active ? '#FFFFFF' : theme.text,
+                        }}
+                      >
+                        {c.label}
+                        {typeof c.count === 'number' ? ` (${c.count})` : ''}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.filterGroupLbl, { color: theme.textMuted }]}>Sıralama</Text>
+              <View style={styles.filterWrap}>
+                {(
+                  [
+                    ['deadline', 'Son gün yaklaşan'],
+                    ['match', 'En uyumlu'],
+                    ['quota', 'En çok kadro'],
+                    ['newest', 'En yeni'],
+                  ] as Array<[SortMode, string]>
+                ).map(([mode, lbl]) => {
+                  const active = sortMode === mode;
+                  return (
+                    <Pressable
+                      key={mode}
+                      onPress={() => setSortMode(mode)}
+                      style={[
+                        styles.drawerChip,
+                        {
+                          backgroundColor: active ? theme.primarySoft : theme.surfaceAlt,
+                          borderColor: active ? theme.primary : theme.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: active ? '800' : '700',
+                          color: active ? theme.primary : theme.text,
+                        }}
+                      >
+                        {lbl}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => setFiltersOpen(false)}
+              style={[styles.drawerApplyBtn, { backgroundColor: theme.navy }]}
+            >
+              <Text style={{ color: '#FFD966', fontSize: 13, fontWeight: '800' }}>
+                {filtered.length} İlanı Göster
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
+        {/* Panel kapalıyken seçili gelişmiş filtre varsa tek satır özet göster */}
+        {!filtersOpen &&
+          (scoreChip !== 'all' ||
+            sortMode !== 'deadline' ||
+            ['valilik', 'adliye', 'bakanlik', 'universite', 'micro'].includes(statusChip)) && (
+            <View style={styles.activeSummaryRow}>
+              {statusChip !== 'all' &&
+                ['valilik', 'adliye', 'bakanlik', 'universite', 'micro'].includes(statusChip) && (
+                  <Pressable
+                    onPress={() => setStatusChip('all')}
+                    style={[styles.activeTagChip, { backgroundColor: theme.primarySoft }]}
                   >
-                    {c.count}
-                  </Text>
+                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.primary }}>
+                      {statusChips.find((s) => s.key === statusChip)?.label} ✕
+                    </Text>
+                  </Pressable>
                 )}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Akıllı Sıralama Şeridi (Tek satır yatay kaydırılabilir) */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.sortRow}
-        >
-          <Text style={[styles.sortLabel, { color: theme.textMuted }]}>Sırala:</Text>
-          {(
-            [
-              ['deadline', 'Son gün'],
-              ['match', 'En uygun'],
-              ['quota', 'En çok kadro'],
-              ['newest', 'En yeni'],
-            ] as Array<[SortMode, string]>
-          ).map(([mode, lbl]) => {
-            const active = sortMode === mode;
-            return (
-              <Pressable
-                key={mode}
-                onPress={() => setSortMode(mode)}
-                style={[
-                  styles.sortChip,
-                  {
-                    backgroundColor: active ? theme.primarySoft : 'transparent',
-                    borderColor: active ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: active ? '800' : '600',
-                    color: active ? theme.primary : theme.textMuted,
-                  }}
+              {scoreChip !== 'all' && (
+                <Pressable
+                  onPress={() => setScoreChip('all')}
+                  style={[styles.activeTagChip, { backgroundColor: theme.primarySoft }]}
                 >
-                  {lbl}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.primary }}>
+                    {scoreChips.find((s) => s.key === scoreChip)?.label} ✕
+                  </Text>
+                </Pressable>
+              )}
+              {sortMode !== 'deadline' && (
+                <Pressable
+                  onPress={() => setSortMode('deadline')}
+                  style={[styles.activeTagChip, { backgroundColor: theme.surfaceAlt }]}
+                >
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.textMuted }}>
+                    Sıra: {sortMode === 'match' ? 'En uyumlu' : sortMode === 'quota' ? 'En çok kadro' : 'En yeni'} ✕
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          )}
 
         {/* İŞKUR veya Valilik & SYDV seçildiğinde tek tık e-Devlet kısayolu */}
         {(statusChip === 'iskur' || statusChip === 'valilik' || scoreChip === 'kpsssiz') && (
@@ -628,11 +802,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
               Filtreleri sıfırlayarak aktif {announcements.length} resmi ilanın tamamını görebilirsin.
             </Text>
             <Pressable
-              onPress={() => {
-                setStatusChip('all');
-                setScoreChip('all');
-                setQuery('');
-              }}
+              onPress={resetAllFilters}
               style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
             >
               <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>
@@ -880,14 +1050,14 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   bigHeadline: {
-    fontSize: 30,
+    fontSize: 24,
     fontWeight: '900',
-    lineHeight: 36,
-    letterSpacing: -0.9,
+    lineHeight: 30,
+    letterSpacing: -0.6,
   },
   bigHeadlineDesktop: {
-    fontSize: 36,
-    lineHeight: 42,
+    fontSize: 30,
+    lineHeight: 36,
   },
   liveSubRow: {
     flexDirection: 'row',
@@ -930,17 +1100,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   spotlightHero: {
-    borderRadius: 26,
-    padding: 20,
+    borderRadius: 22,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 14,
+    gap: 12,
     overflow: 'hidden',
   },
   spotlightHeroDesktop: {
-    paddingHorizontal: 28,
-    paddingVertical: 24,
+    paddingHorizontal: 24,
+    paddingVertical: 18,
   },
   spotlightLeft: {
     flex: 1,
@@ -955,46 +1126,46 @@ const styles = StyleSheet.create({
   spotlightNumberRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   spotlightBigNum: {
     color: '#FFFFFF',
-    fontSize: 44,
+    fontSize: 36,
     fontWeight: '900',
-    lineHeight: 48,
-    letterSpacing: -1.5,
+    lineHeight: 40,
+    letterSpacing: -1.2,
   },
   spotlightHeading: {
     color: '#FFFFFF',
-    fontSize: 19,
+    fontSize: 16.5,
     fontWeight: '800',
-    lineHeight: 23,
-    letterSpacing: -0.3,
+    lineHeight: 20,
+    letterSpacing: -0.2,
   },
   spotlightDesc: {
-    color: 'rgba(255,255,255,0.85)',
-    fontSize: 13,
+    color: 'rgba(255,255,255,0.82)',
+    fontSize: 12.5,
     marginTop: 2,
-    lineHeight: 18,
+    lineHeight: 17,
   },
   spotlightActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
-    marginTop: 6,
+    marginTop: 2,
   },
   spotlightWhiteBtn: {
     backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
   },
   spotlightWhiteBtnText: {
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '800',
   },
   spotlightGhostBtn: {
@@ -1017,20 +1188,20 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   spotlightCircle: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    borderWidth: 2,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1.5,
     borderColor: 'rgba(255,255,255,0.28)',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   spotlightOwlImg: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
+    width: 54,
+    height: 54,
+    borderRadius: 27,
   },
   spotlightTagPill: {
     backgroundColor: '#F5C451',
@@ -1045,14 +1216,83 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 0.6,
   },
+  searchFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 9,
+    borderRadius: 15,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+  },
+  filterToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 15,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+  },
+  filterCountBadge: {
+    backgroundColor: '#FFD966',
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  filterDrawer: {
     borderRadius: 18,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    padding: 14,
+    gap: 12,
+  },
+  filterDrawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  filterDrawerTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  filterGroupLbl: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  filterWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  drawerChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  drawerApplyBtn: {
+    paddingVertical: 11,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  activeSummaryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  activeTagChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
   },
   searchInput: {
     flex: 1,

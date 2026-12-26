@@ -49,7 +49,8 @@ interface ToolsScreenProps {
   widgetConfig: WidgetConfig;
   theme: ThemePalette;
   isPro: boolean;
-  initialTab?: ToolTab;
+  initialTab?: ToolTab | null;
+  launchTick?: number;
   onOpenPaywall: (featureLabel?: string) => void;
   onApplyCalculatedScore: (level: EducationLevel, score: number) => void;
   onMovePreference: (idx: number, dir: -1 | 1) => void;
@@ -74,7 +75,8 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   widgetConfig,
   theme,
   isPro,
-  initialTab = 'interview_prep',
+  initialTab = null,
+  launchTick = 0,
   onOpenPaywall,
   onApplyCalculatedScore,
   onMovePreference,
@@ -89,13 +91,13 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   onQuickAddAnnouncementCalendar,
   onCalendarToast,
 }) => {
-  const [toolTab, setToolTab] = useState<ToolTab>(initialTab);
+  const [toolTab, setToolTab] = useState<ToolTab | null>(initialTab ?? null);
   const [customTitle, setCustomTitle] = useState('');
-  const [customDate, setCustomDate] = useState('2026-12-28');
+  const [customDate, setCustomDate] = useState(new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
   const [customTime, setCustomTime] = useState('10:00');
   React.useEffect(() => {
-    setToolTab(initialTab);
-  }, [initialTab]);
+    setToolTab(initialTab ?? null);
+  }, [initialTab, launchTick]);
   const [auditReport, setAuditReport] = useState<PreferenceAuditReport | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
 
@@ -159,17 +161,107 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
           })
           .slice(0, 20);
 
-  const tabs: Array<{ key: ToolTab; label: string }> = [
-    { key: 'interview_prep', label: '🎯 Mülakat Hazırlık' },
-    { key: 'keyboard', label: '⌨️ Katiplik Pro' },
-    { key: 'widgets', label: "📱 Widget'lar" },
-    { key: 'calculator', label: '🧮 Puan Hesapla' },
-    { key: 'branch', label: '📊 Branş Sırası' },
-    { key: 'tercih', label: `📋 30'lu Tercih (${preferences.length})` },
-    { key: 'codes', label: '📖 Nitelik Kodları' },
-    { key: 'salary', label: '💰 2026 Maaş' },
-    { key: 'portals', label: '📅 Takvim & Resmi' },
+  const toolCatalog: Array<{
+    section: string;
+    items: Array<{
+      key: ToolTab;
+      title: string;
+      subtitle: string;
+      icon: keyof typeof Ionicons.glyphMap;
+      tint: 'primary' | 'success' | 'gold' | 'purple';
+      badge?: string;
+    }>;
+  }> = [
+    {
+      section: 'SINAV & MÜLAKAT HAZIRLIK',
+      items: [
+        {
+          key: 'interview_prep',
+          title: 'Mülakat Hazırlık',
+          subtitle: 'Doğru/Yanlış, 4 şıklı test, süreli deneme ve hata defteri',
+          icon: 'school-outline',
+          tint: 'success',
+        },
+        {
+          key: 'keyboard',
+          title: 'Katiplik Pro',
+          subtitle: '3 dk 90 kelime resmi klavye sınavı (F & Q klavye)',
+          icon: 'keypad-outline',
+          tint: 'primary',
+        },
+      ],
+    },
+    {
+      section: 'PUAN, SIRA & TERCİH',
+      items: [
+        {
+          key: 'calculator',
+          title: 'Puan Hesapla',
+          subtitle: 'GY/GK netlerinle P3, P93 ve P94 tahmini',
+          icon: 'calculator-outline',
+          tint: 'primary',
+        },
+        {
+          key: 'branch',
+          title: 'Branş Sırası',
+          subtitle: 'ÖSYM sıranı gir, Baykuş AI güncel sıranı hesaplasın',
+          icon: 'bar-chart-outline',
+          tint: 'gold',
+        },
+        {
+          key: 'tercih',
+          title: "30'lu Tercih Listesi",
+          subtitle: 'Tercih sıranı kur, ölü tercih denetimi yaptır',
+          icon: 'list-outline',
+          tint: 'purple',
+          badge: preferences.length > 0 ? `${preferences.length}` : undefined,
+        },
+      ],
+    },
+    {
+      section: 'REHBER, MAAŞ & TAKVİM',
+      items: [
+        {
+          key: 'codes',
+          title: 'Nitelik Kodları',
+          subtitle: '2001, 3001, 4001, 6225 ve tüm özel şartlar',
+          icon: 'book-outline',
+          tint: 'primary',
+        },
+        {
+          key: 'salary',
+          title: '2026 Maaş Rehberi',
+          subtitle: 'Unvana ve statüye göre tahmini net kamu maaşları',
+          icon: 'wallet-outline',
+          tint: 'success',
+        },
+        {
+          key: 'portals',
+          title: 'Takvim & Resmî',
+          subtitle: 'Sınav tarihleri, hatırlatıcı ve devlet portalları',
+          icon: 'calendar-outline',
+          tint: 'gold',
+        },
+        {
+          key: 'widgets',
+          title: "Widget'lar",
+          subtitle: 'Ana ekran ve kilit ekranı geri sayım kartı ayarı',
+          icon: 'phone-portrait-outline',
+          tint: 'purple',
+        },
+      ],
+    },
   ];
+
+  const allToolMeta = toolCatalog.flatMap((g) => g.items);
+  const activeToolMeta = allToolMeta.find((t) => t.key === toolTab) || null;
+
+  const getTintColors = (tint: 'primary' | 'success' | 'gold' | 'purple') => {
+    if (tint === 'success') return { bg: theme.successSoft, fg: theme.success };
+    if (tint === 'gold') return { bg: theme.goldSoft, fg: theme.goldText };
+    if (tint === 'purple') return { bg: theme.purpleSoft, fg: theme.purple };
+    return { bg: theme.primarySoft, fg: theme.primary };
+  };
 
   return (
     <ScrollView
@@ -177,35 +269,98 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      {/* Araçlar Sekme Çubuğu */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
-        {tabs.map((t) => {
-          const active = toolTab === t.key;
-          return (
-            <Pressable
-              key={t.key}
-              onPress={() => setToolTab(t.key)}
-              style={[
-                styles.tabPill,
-                {
-                  backgroundColor: active ? theme.primary : theme.surface,
-                  borderColor: active ? theme.primary : theme.border,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  fontSize: 12.5,
-                  fontWeight: '700',
-                  color: active ? theme.primaryText : theme.textMuted,
-                }}
-              >
-                {t.label}
+      {/* Sade Araçlar Ana Menüsü (Hub) */}
+      {toolTab === null ? (
+        <View style={{ gap: 16 }}>
+          <View style={{ gap: 4, paddingTop: 2 }}>
+            <Text style={[styles.hubTitle, { color: theme.text }]}>Araçlar</Text>
+            <Text style={[styles.sub, { color: theme.textMuted }]}>
+              İhtiyacın olan aracı seç — her araç tek ve sade bir ekranda açılır.
+            </Text>
+          </View>
+
+          {toolCatalog.map((group) => (
+            <View key={group.section} style={{ gap: 8 }}>
+              <Text style={[styles.hubSectionLabel, { color: theme.textMuted }]}>
+                {group.section}
               </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+              <View style={styles.hubGrid}>
+                {group.items.map((item) => {
+                  const tc = getTintColors(item.tint);
+                  return (
+                    <Pressable
+                      key={item.key}
+                      onPress={() => setToolTab(item.key)}
+                      style={({ pressed }) => [
+                        styles.hubCard,
+                        {
+                          backgroundColor: theme.surface,
+                          borderColor: theme.border,
+                          opacity: pressed ? 0.92 : 1,
+                        },
+                      ]}
+                    >
+                      <View style={styles.hubCardTop}>
+                        <View style={[styles.hubIconBox, { backgroundColor: tc.bg }]}>
+                          <Ionicons name={item.icon} size={20} color={tc.fg} />
+                        </View>
+                        {item.badge ? (
+                          <View style={[styles.hubBadge, { backgroundColor: theme.primarySoft }]}>
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
+                              {item.badge}
+                            </Text>
+                          </View>
+                        ) : (
+                          <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+                        )}
+                      </View>
+                      <Text style={[styles.hubCardTitle, { color: theme.text }]} numberOfLines={1}>
+                        {item.title}
+                      </Text>
+                      <Text style={[styles.hubCardSub, { color: theme.textMuted }]} numberOfLines={2}>
+                        {item.subtitle}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : (
+        /* Aktif Araç Üst Geri Barı */
+        <View
+          style={[
+            styles.activeToolBar,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}
+        >
+          <Pressable
+            onPress={() => setToolTab(null)}
+            style={[styles.backToHubBtn, { backgroundColor: theme.surfaceAlt }]}
+          >
+            <Ionicons name="arrow-back" size={16} color={theme.text} />
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.text }}>
+              Tüm Araçlar
+            </Text>
+          </Pressable>
+          {activeToolMeta && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, justifyContent: 'flex-end' }}>
+              <Ionicons
+                name={activeToolMeta.icon}
+                size={16}
+                color={getTintColors(activeToolMeta.tint).fg}
+              />
+              <Text
+                style={{ fontSize: 13.5, fontWeight: '800', color: theme.text }}
+                numberOfLines={1}
+              >
+                {activeToolMeta.title}
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
 
       {/* --- 0A. GENEL KAMU MÜLAKATI HAZIRLIK (D/Y, TEST, TOPLU SINAV, HATA DEFTERİ) --- */}
       {toolTab === 'interview_prep' && (
@@ -819,6 +974,72 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 999,
     borderWidth: 1,
+  },
+  hubTitle: {
+    fontSize: 23,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+  },
+  hubSectionLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+    marginTop: 2,
+  },
+  hubGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  hubCard: {
+    width: '48.3%',
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 13,
+    gap: 7,
+  },
+  hubCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  hubIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hubBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  hubCardTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  hubCardSub: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  activeToolBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  backToHubBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
   },
   card: {
     borderRadius: 16,
