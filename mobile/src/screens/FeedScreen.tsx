@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -79,6 +81,8 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
   const [feedTab, setFeedTab] = useState<FeedTab>('matching');
   const [chip, setChip] = useState<ChipFilter>('all');
   const [query, setQuery] = useState('');
+  const { width: windowWidth } = useWindowDimensions();
+  const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
 
   const primaryScoreLabel =
     profile.educationLevel === 'lisans'
@@ -186,8 +190,8 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         showsVerticalScrollIndicator={false}
       >
         {/* Profil & Baykuş AI Hızlı Banner */}
-        <View style={[styles.heroCard, { backgroundColor: theme.navy }]}>
-          <View style={styles.heroTop}>
+        <View style={[styles.heroCard, isDesktop && styles.heroCardDesktop, { backgroundColor: theme.navy }]}>
+          <View style={[styles.heroTop, isDesktop && { flex: 1 }]}>
             <Image
               source={require('../../assets/owl-mascot.png')}
               style={styles.heroOwlAvatar}
@@ -206,7 +210,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             </Pressable>
           </View>
 
-          <View style={styles.heroStats}>
+          <View style={[styles.heroStats, isDesktop && styles.heroStatsDesktop]}>
             <View style={styles.heroStatItem}>
               <Text style={[styles.heroStatNum, { color: '#FFD966' }]}>{counts.matching}</Text>
               <Text style={styles.heroStatLbl}>Tam Uygun</Text>
@@ -299,38 +303,68 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           })}
         </View>
 
-        {/* Hızlı Filtre Çipleri */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipsScroll}
-        >
-          {chips.map((c) => {
-            const active = chip === c.key;
-            return (
-              <Pressable
-                key={c.key}
-                onPress={() => setChip(c.key)}
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: active ? theme.primary : theme.surface,
-                    borderColor: active ? theme.primary : theme.border,
-                  },
-                ]}
-              >
-                <Text
+        {/* Hızlı Filtre Çipleri (Masaüstünde kesilmeden sarar, mobilde yatay kayar) */}
+        {isDesktop ? (
+          <View style={styles.chipsWrapDesktop}>
+            {chips.map((c) => {
+              const active = chip === c.key;
+              return (
+                <Pressable
+                  key={c.key}
+                  onPress={() => setChip(c.key)}
                   style={[
-                    styles.chipText,
-                    { color: active ? theme.primaryText : theme.textMuted },
+                    styles.chip,
+                    {
+                      backgroundColor: active ? theme.primary : theme.surface,
+                      borderColor: active ? theme.primary : theme.border,
+                    },
                   ]}
                 >
-                  {c.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: active ? theme.primaryText : theme.textMuted },
+                    ]}
+                  >
+                    {c.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipsScroll}
+          >
+            {chips.map((c) => {
+              const active = chip === c.key;
+              return (
+                <Pressable
+                  key={c.key}
+                  onPress={() => setChip(c.key)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? theme.primary : theme.surface,
+                      borderColor: active ? theme.primary : theme.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: active ? theme.primaryText : theme.textMuted },
+                    ]}
+                  >
+                    {c.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
 
         {/* "1 Şartla Kaçanlar" Sekmesinde Eksik Tamamlama Radarı */}
         {feedTab === 'almost' && missingRadar.length > 0 && (
@@ -376,6 +410,25 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 Tüm İlanları Göster
               </Text>
             </Pressable>
+          </View>
+        ) : isDesktop ? (
+          <View style={styles.cardsGridDesktop}>
+            {filtered.map((ann) => (
+              <View key={ann.id} style={styles.cardGridCol}>
+                <AnnouncementCard
+                  announcement={ann}
+                  evaluation={evaluations[ann.id]}
+                  theme={theme}
+                  isSaved={savedIds.includes(ann.id)}
+                  isTracked={trackedIds.includes(ann.id)}
+                  isSelectedForCompare={compareIds.includes(ann.id)}
+                  onPress={() => onSelectAnnouncement(ann.id)}
+                  onToggleSave={() => onToggleSave(ann.id)}
+                  onToggleCompare={() => onToggleCompare(ann.id)}
+                  onAddToCalendar={() => onAddToCalendar(ann)}
+                />
+              </View>
+            ))}
           </View>
         ) : (
           filtered.map((ann) => (
@@ -440,6 +493,32 @@ const styles = StyleSheet.create({
     gap: 12,
     borderWidth: 1.2,
     borderColor: 'rgba(245, 183, 0, 0.35)',
+  },
+  heroCardDesktop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    gap: 20,
+  },
+  heroStatsDesktop: {
+    minWidth: 360,
+  },
+  chipsWrapDesktop: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    paddingVertical: 2,
+  },
+  cardsGridDesktop: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    alignItems: 'stretch',
+  },
+  cardGridCol: {
+    width: '49.2%',
   },
   heroOwlAvatar: {
     width: 44,

@@ -7,6 +7,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -228,6 +229,9 @@ function KadroBaykusuApp() {
     tone: 'success' | 'danger' | 'primary';
     announcementId?: string;
   } | null>(null);
+
+  const { width: windowWidth } = useWindowDimensions();
+  const isDesktopWeb = Platform.OS === 'web' && windowWidth >= 960;
 
   const theme = themeMode === 'dark' ? DARK_THEME : LIGHT_THEME;
 
@@ -903,10 +907,11 @@ function KadroBaykusuApp() {
     <SafeAreaView style={[styles.safeRoot, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
       <StatusBar barStyle={theme.mode === 'dark' ? 'light-content' : 'dark-content'} />
 
-      {/* Web geniş ekranlarda şık mobil uygulama konteyneri; telefonda tam ekran */}
+      {/* Masaüstünde tam genişlik modern web düzeni; telefonda tam ekran mobil uygulama */}
       <View
         style={[
           styles.appShell,
+          isDesktopWeb && styles.appShellDesktop,
           {
             backgroundColor: theme.bg,
             borderColor: theme.border,
@@ -923,6 +928,7 @@ function KadroBaykusuApp() {
             }}
             style={[
               styles.toastBanner,
+              isDesktopWeb && styles.toastBannerDesktop,
               {
                 backgroundColor:
                   toast.tone === 'danger'
@@ -950,64 +956,143 @@ function KadroBaykusuApp() {
 
         {/* Üst Uygulama Barı (Detay ekranında detayın kendi üst barı görünür) */}
         {!selectedAnnouncement && (
-          <View style={[styles.topHeader, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
-            <View style={styles.brandRow}>
-              <Image
-                source={require('./assets/icon.png')}
-                style={[styles.logoBadge, { borderRadius: 11, borderWidth: 1.5, borderColor: 'rgba(245,183,0,0.65)' }]}
-              />
-              <View>
-                <Text style={[styles.brandName, { color: theme.text }]}>Kadro Baykuşu</Text>
-                <Text style={[styles.brandTag, { color: theme.textMuted }]}>
-                  KPSS ve Kamu İlanları
-                </Text>
-              </View>
-            </View>
+          <View
+            style={[
+              styles.topHeaderOuter,
+              { backgroundColor: theme.surface, borderBottomColor: theme.border },
+            ]}
+          >
+            <View style={[styles.topHeader, isDesktopWeb && styles.topHeaderDesktop]}>
+              <Pressable onPress={() => setActiveTab('feed')} style={styles.brandRow}>
+                <Image
+                  source={require('./assets/icon.png')}
+                  style={[
+                    styles.logoBadge,
+                    { borderRadius: 11, borderWidth: 1.5, borderColor: 'rgba(245,183,0,0.65)' },
+                  ]}
+                />
+                <View>
+                  <Text style={[styles.brandName, { color: theme.text }]}>Kadro Baykuşu</Text>
+                  <Text style={[styles.brandTag, { color: theme.textMuted }]}>
+                    KPSS ve Kamu İlanları
+                  </Text>
+                </View>
+              </Pressable>
 
-            <View style={styles.headerActions}>
-              {!authSession && (
-                <Pressable
-                  onPress={() => {
-                    setAuthReasonMessage(null);
-                    setAuthModalVisible(true);
-                  }}
-                  style={[styles.loginHeaderPill, { backgroundColor: '#0B2545' }]}
-                >
-                  <Ionicons name="person-add-outline" size={14} color="#FFD966" />
-                  <Text style={styles.loginHeaderPillText}>Giriş Yap</Text>
-                </Pressable>
+              {/* Masaüstü Web Üst Menü Sekmeleri */}
+              {isDesktopWeb && (
+                <View style={styles.desktopNavRow}>
+                  {navTabs.map((t) => {
+                    const active = activeTab === t.key;
+                    return (
+                      <Pressable
+                        key={t.key}
+                        onPress={() => setActiveTab(t.key)}
+                        style={[
+                          styles.desktopNavBtn,
+                          active && {
+                            backgroundColor:
+                              t.key === 'ai'
+                                ? theme.goldSoft
+                                : theme.primarySoft,
+                          },
+                        ]}
+                      >
+                        {t.key === 'ai' ? (
+                          <Image
+                            source={require('./assets/owl-mascot.png')}
+                            style={{
+                              width: 20,
+                              height: 20,
+                              borderRadius: 10,
+                              borderWidth: active ? 1.8 : 1,
+                              borderColor: active ? '#F5B700' : theme.border,
+                            }}
+                          />
+                        ) : (
+                          <Ionicons
+                            name={t.icon}
+                            size={17}
+                            color={active ? theme.primary : theme.textMuted}
+                          />
+                        )}
+                        <Text
+                          style={[
+                            styles.desktopNavLabel,
+                            {
+                              color:
+                                t.key === 'ai' && active
+                                  ? theme.goldText
+                                  : active
+                                    ? theme.primary
+                                    : theme.textMuted,
+                              fontWeight: active ? '800' : '600',
+                            },
+                          ]}
+                        >
+                          {t.label}
+                        </Text>
+                        {t.key === 'track' && trackedApps.length > 0 && (
+                          <View
+                            style={[
+                              styles.desktopNavBadge,
+                              { backgroundColor: theme.accent },
+                            ]}
+                          >
+                            <Text style={styles.tabBadgeText}>{trackedApps.length}</Text>
+                          </View>
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                </View>
               )}
 
-              <Pressable
-                onPress={handleToggleTheme}
-                style={[styles.headerIconBtn, { backgroundColor: theme.surfaceAlt }]}
-                accessibilityLabel="Tema Değiştir"
-              >
-                <Ionicons
-                  name={theme.mode === 'dark' ? 'sunny-outline' : 'moon-outline'}
-                  size={18}
-                  color={theme.text}
-                />
-              </Pressable>
-
-              <Pressable
-                onPress={() => setNotifModalVisible(true)}
-                style={[styles.headerIconBtn, { backgroundColor: theme.surfaceAlt }]}
-                accessibilityLabel="Bildirimler"
-              >
-                <Ionicons name="notifications-outline" size={19} color={theme.text} />
-                {unreadNotifCount > 0 && (
-                  <View style={[styles.notifDot, { backgroundColor: theme.danger }]}>
-                    <Text style={styles.notifDotText}>{unreadNotifCount}</Text>
-                  </View>
+              <View style={styles.headerActions}>
+                {!authSession && (
+                  <Pressable
+                    onPress={() => {
+                      setAuthReasonMessage(null);
+                      setAuthModalVisible(true);
+                    }}
+                    style={[styles.loginHeaderPill, { backgroundColor: '#0B2545' }]}
+                  >
+                    <Ionicons name="person-add-outline" size={14} color="#FFD966" />
+                    <Text style={styles.loginHeaderPillText}>Giriş Yap</Text>
+                  </Pressable>
                 )}
-              </Pressable>
+
+                <Pressable
+                  onPress={handleToggleTheme}
+                  style={[styles.headerIconBtn, { backgroundColor: theme.surfaceAlt }]}
+                  accessibilityLabel="Tema Değiştir"
+                >
+                  <Ionicons
+                    name={theme.mode === 'dark' ? 'sunny-outline' : 'moon-outline'}
+                    size={18}
+                    color={theme.text}
+                  />
+                </Pressable>
+
+                <Pressable
+                  onPress={() => setNotifModalVisible(true)}
+                  style={[styles.headerIconBtn, { backgroundColor: theme.surfaceAlt }]}
+                  accessibilityLabel="Bildirimler"
+                >
+                  <Ionicons name="notifications-outline" size={19} color={theme.text} />
+                  {unreadNotifCount > 0 && (
+                    <View style={[styles.notifDot, { backgroundColor: theme.danger }]}>
+                      <Text style={styles.notifDotText}>{unreadNotifCount}</Text>
+                    </View>
+                  )}
+                </Pressable>
+              </View>
             </View>
           </View>
         )}
 
-        {/* Ana Ekran Alanı */}
-        <View style={{ flex: 1 }}>
+        {/* Ana Ekran Alanı (Masaüstünde 1240px ortalı geniş içerik) */}
+        <View style={[styles.mainContentArea, isDesktopWeb && styles.mainContentDesktop]}>
           {selectedAnnouncement ? (
             <DetailScreen
               announcement={selectedAnnouncement}
@@ -1168,8 +1253,8 @@ function KadroBaykusuApp() {
           )}
         </View>
 
-        {/* Alt Navigasyon (5 Ana Sekme) */}
-        {!selectedAnnouncement && (
+        {/* Alt Navigasyon (Mobil & Dar Ekranlarda 5 Ana Sekme; Masaüstünde üst menüde yer alır) */}
+        {!selectedAnnouncement && !isDesktopWeb && (
           <View style={[styles.bottomNav, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
             {navTabs.map((t) => {
               const active = activeTab === t.key;
@@ -1372,6 +1457,11 @@ const styles = StyleSheet.create({
     borderRightWidth: Platform.OS === 'web' ? 1 : 0,
     overflow: 'hidden',
   },
+  appShellDesktop: {
+    maxWidth: '100%',
+    borderLeftWidth: 0,
+    borderRightWidth: 0,
+  },
   toastBanner: {
     position: 'absolute',
     top: 10,
@@ -1386,6 +1476,12 @@ const styles = StyleSheet.create({
     gap: 10,
     elevation: 8,
   },
+  toastBannerDesktop: {
+    maxWidth: 520,
+    left: undefined,
+    right: 24,
+    top: 76,
+  },
   toastTitle: {
     color: '#FFFFFF',
     fontSize: 13,
@@ -1396,13 +1492,56 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     marginTop: 1,
   },
+  topHeaderOuter: {
+    width: '100%',
+    borderBottomWidth: 1,
+    alignItems: 'center',
+  },
   topHeader: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderBottomWidth: 1,
+  },
+  topHeaderDesktop: {
+    maxWidth: 1240,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+  },
+  desktopNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  desktopNavBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 11,
+  },
+  desktopNavLabel: {
+    fontSize: 13.5,
+  },
+  desktopNavBadge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  mainContentArea: {
+    flex: 1,
+    width: '100%',
+  },
+  mainContentDesktop: {
+    maxWidth: 1240,
+    alignSelf: 'center',
+    paddingHorizontal: 10,
   },
   brandRow: {
     flexDirection: 'row',

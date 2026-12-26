@@ -131,6 +131,23 @@ app.get('/sitemap.xml', (req, res) => {
 
 // Web Uygulaması Üretim Statik Dosyaları (backend/web-dist varsa tüm alan adında canlı web uygulaması çalışır)
 const webDistDir = path.resolve(process.cwd(), 'web-dist');
+
+// Eski tarayıcı önbelleğindeki /assets/node_modules/.../Ionicons*.ttf isteklerini de canlı /fonts/ dosyasına bağla
+app.get(/^\/assets\/node_modules\/.*\/(Ionicons[^/]*\.ttf)$/i, (_req, res, next) => {
+  const fontsDir = path.join(webDistDir, 'fonts');
+  if (fs.existsSync(fontsDir)) {
+    const ionFont = fs.readdirSync(fontsDir).find((f) => /^Ionicons.*\.ttf$/i.test(f));
+    if (ionFont) {
+      res.setHeader('Content-Type', 'font/ttf');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.sendFile(path.join(fontsDir, ionFont));
+      return;
+    }
+  }
+  next();
+});
+
 if (fs.existsSync(webDistDir)) {
   app.use(
     express.static(webDistDir, {

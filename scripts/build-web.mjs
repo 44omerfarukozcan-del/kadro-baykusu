@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
 
 const root = process.cwd();
@@ -44,15 +45,32 @@ if (fs.existsSync(oldFontsDir)) {
   fs.rmSync(path.join(outDir, 'assets', 'node_modules'), { recursive: true, force: true });
 
   const jsDir = path.join(outDir, '_expo', 'static', 'js', 'web');
+  const indexHtmlPath = path.join(outDir, 'index.html');
   if (fs.existsSync(jsDir)) {
     const oldPrefix =
       '/assets/node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/';
     for (const file of fs.readdirSync(jsDir)) {
       if (!file.endsWith('.js')) continue;
       const full = path.join(jsDir, file);
-      const js = fs.readFileSync(full, 'utf8');
+      let js = fs.readFileSync(full, 'utf8');
       if (js.includes(oldPrefix)) {
-        fs.writeFileSync(full, js.split(oldPrefix).join('/fonts/'), 'utf8');
+        js = js.split(oldPrefix).join('/fonts/');
+        // İçerik değiştiği için tarayıcı eski immutable önbellekte kalmasın diye dosya adını yeniden hash'le
+        const newHash = crypto.createHash('sha256').update(js).digest('hex').slice(0, 12);
+        const hashedName = `index-${newHash}.js`;
+        const hashedPath = path.join(jsDir, hashedName);
+        fs.writeFileSync(hashedPath, js, 'utf8');
+        if (hashedName !== file) {
+          fs.unlinkSync(full);
+          if (fs.existsSync(indexHtmlPath)) {
+            const idxHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+            fs.writeFileSync(
+              indexHtmlPath,
+              idxHtml.split(`/${file}`).join(`/${hashedName}`),
+              'utf8'
+            );
+          }
+        }
       }
     }
   }
@@ -122,6 +140,11 @@ if (fs.existsSync(indexPath)) {
       background-color: #F4F7FA;
       overscroll-behavior-y: none;
       -webkit-tap-highlight-color: transparent;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    input:focus, textarea:focus {
+      outline: none;
     }
     #root {
       height: 100%;
