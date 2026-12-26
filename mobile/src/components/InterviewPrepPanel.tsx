@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThemePalette } from '../theme';
 import { API_BASE_URL } from '../config';
 import {
+  BULK_EXAM_QUESTIONS,
   BULK_EXAMS,
   BulkExamDefinition,
   INTERVIEW_CATEGORIES,
@@ -51,6 +52,8 @@ interface PrepStats {
   bestStreak: number;
   wrongTfIds: string[];
   wrongQuizIds: string[];
+  wrongExamIds: string[];
+  seenExamIds: string[];
   wrongNotes: WrongNoteRecord[];
   masteredCardIds: string[];
   aiGenCount: number;
@@ -58,7 +61,7 @@ interface PrepStats {
 
 interface UnifiedExamItem {
   id: string;
-  kind: 'tf' | 'quiz';
+  kind: 'tf' | 'quiz' | 'exam';
   prompt: string;
   options: string[];
   correctIndex: number;
@@ -74,6 +77,8 @@ const INITIAL_STATS: PrepStats = {
   bestStreak: 0,
   wrongTfIds: [],
   wrongQuizIds: [],
+  wrongExamIds: [],
+  seenExamIds: [],
   wrongNotes: [],
   masteredCardIds: [],
   aiGenCount: 0,
@@ -347,17 +352,30 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
     setCardIndex((prev) => (prev + 1 < flashcardPool.length ? prev + 1 : 0));
   };
 
-  // --- TOPLU DENEME SINAVI MOTORU ---
+  // --- TOPLU DENEME SINAVI MOTORU (Doğru/Yanlış & 4 Şıklı alıştırmadan TAMAMEN AYRI özel deneme havuzu!) ---
   const handleStartBulkExam = (exam: BulkExamDefinition) => {
     if (exam.isPro && !isPro) {
       onOpenPaywall(exam.title);
       return;
     }
 
+    const dedicatedExamUnified: UnifiedExamItem[] = BULK_EXAM_QUESTIONS.filter((q) =>
+      exam.categories.includes(q.category)
+    ).map((q) => ({
+      id: q.id,
+      kind: 'exam',
+      prompt: q.question,
+      options: [...q.options],
+      correctIndex: q.correctIndex,
+      explanation: q.explanation,
+      sourceRef: q.sourceRef,
+    }));
+
     let pool: UnifiedExamItem[] = [];
-    const tfUnified: UnifiedExamItem[] = allTfQuestions
-      .filter((q) => exam.categories.includes(q.category))
-      .map((q) => ({
+
+    if (exam.mode === 'mistakes_only') {
+      // Hata Defteri sınavı: D/Y, 4 Şıklı Test ve Toplu Sınavların tamamında yanlış yaptığın soruları toplar
+      const tfUnified: UnifiedExamItem[] = allTfQuestions.map((q) => ({
         id: q.id,
         kind: 'tf',
         prompt: q.statement,
@@ -366,9 +384,7 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
         explanation: q.explanation,
         sourceRef: q.sourceRef,
       }));
-    const quizUnified: UnifiedExamItem[] = allQuizQuestions
-      .filter((q) => exam.categories.includes(q.category))
-      .map((q) => ({
+      const quizUnified: UnifiedExamItem[] = allQuizQuestions.map((q) => ({
         id: q.id,
         kind: 'quiz',
         prompt: q.question,
@@ -377,15 +393,23 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
         explanation: q.explanation,
         sourceRef: q.sourceRef,
       }));
-
-    if (exam.mode === 'mistakes_only') {
-      const wrongSet = new Set([...stats.wrongTfIds, ...stats.wrongQuizIds]);
-      pool = shuffleArray([...quizUnified, ...tfUnified].filter((i) => wrongSet.has(i.id)));
+      const wrongSet = new Set([
+        ...stats.wrongTfIds,
+        ...stats.wrongQuizIds,
+        ...(stats.wrongExamIds || []),
+      ]);
+      pool = shuffleArray(
+        [...dedicatedExamUnified, ...quizUnified, ...tfUnified].filter((i) => wrongSet.has(i.id))
+      ).slice(0, exam.questionCount);
       if (pool.length === 0) {
-        pool = shuffleArray([...quizUnified, ...tfUnified]).slice(0, 10);
+        pool = shuffleArray(dedicatedExamUnified).slice(0, Math.min(10, dedicatedExamUnified.length));
       }
     } else {
-      pool = shuffleArray([...quizUnified, ...tfUnified]).slice(0, exam.questionCount);
+      // Standart Toplu Sınavlar: YALNIZCA özel deneme havuzundan (BULK_EXAM_QUESTIONS) çeker — D/Y ve 4 şıklı alıştırmayla asla çakışmaz!
+      const seenSet = new Set(stats.seenExamIds || []);
+      const unseen = shuffleArray(dedicatedExamUnified.filter((i) => !seenSet.has(i.id)));
+      const seen = shuffleArray(dedicatedExamUnified.filter((i) => seenSet.has(i.id)));
+      pool = [...unseen, ...seen].slice(0, Math.min(exam.questionCount, dedicatedExamUnified.length));
     }
 
     setActiveExam(exam);
@@ -402,6 +426,17 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
     let addedTotal = 0;
     let nextWrongTf = [...stats.wrongTfIds];
     let nextWrongQuiz = [...stats.wrongQuizIds];
+    let nextWrongExam = [...(stats.wrongExamIds || [])];
+    let nextSeenExam = Array.from(
+      new Set([
+        ...(stats.seenExamIds || []),
+        ...examItems.filter((i) => i.kind === 'exam').map((i) => i.id),
+      ])
+    );
+    // Tüm 32 deneme sorusu görüldüyse döngüyü temizle ki yeni sınavlar taze başlasın
+    if (nextSeenExam.length >= BULK_EXAM_QUESTIONS.length) {
+      nextSeenExam = [];
+    }
     let nextNotes = [...stats.wrongNotes];
 
     examItems.forEach((item, idx) => {
@@ -412,13 +447,15 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
         addedCorrect += 1;
         nextWrongTf = nextWrongTf.filter((id) => id !== item.id);
         nextWrongQuiz = nextWrongQuiz.filter((id) => id !== item.id);
+        nextWrongExam = nextWrongExam.filter((id) => id !== item.id);
         nextNotes = nextNotes.filter((n) => n.id !== item.id);
       } else {
         if (item.kind === 'tf') nextWrongTf = Array.from(new Set([...nextWrongTf, item.id]));
+        else if (item.kind === 'exam') nextWrongExam = Array.from(new Set([...nextWrongExam, item.id]));
         else nextWrongQuiz = Array.from(new Set([...nextWrongQuiz, item.id]));
         nextNotes = upsertWrongNote(nextNotes, {
           id: item.id,
-          kind: item.kind,
+          kind: item.kind === 'tf' ? 'tf' : 'quiz',
           prompt: item.prompt,
           userAnswer: item.options[ans],
           correctAnswer: item.options[item.correctIndex],
@@ -429,13 +466,15 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
       }
     });
 
-    if (addedTotal > 0) {
+    if (addedTotal > 0 || nextSeenExam.length !== (stats.seenExamIds || []).length) {
       persistStats({
         ...stats,
         totalAnswered: stats.totalAnswered + addedTotal,
         totalCorrect: stats.totalCorrect + addedCorrect,
         wrongTfIds: nextWrongTf,
         wrongQuizIds: nextWrongQuiz,
+        wrongExamIds: nextWrongExam,
+        seenExamIds: nextSeenExam,
         wrongNotes: nextNotes,
       });
     }
