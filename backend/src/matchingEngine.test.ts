@@ -434,4 +434,36 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.equal(emailLogin2.user.fullName, 'Ömer Faruk');
     assert.equal(db.getStats().usersCount, 1);
   });
+
+  it('Lise adayı KPSS A Grubu (P48) ilanıyla eşleşemez ve çoklu düzey ilanlarda P94 etiketiyle değerlendirilir', () => {
+    const liseProfile: UserProfile = {
+      ...baseProfile,
+      educationLevel: 'ortaogretim',
+      departmentCode: '2001',
+      departmentName: 'Anadolu Lisesi',
+      scores: { P3: 0, P93: 0, P94: 72.5, P48: 90.0, EKPSS: 0 },
+      isAGroupCandidate: false,
+      ydsScore: 0,
+    };
+
+    const aGroupJob = ANNOUNCEMENTS_DATA.find((a) => a.scoreType === 'P48')!;
+    const aEval = evaluateAnnouncementMatch(aGroupJob, liseProfile);
+    assert.equal(aEval.tier, 'ineligible');
+    assert.equal(aEval.checks.find((c) => c.id === 'education')?.status, 'fail');
+    assert.equal(aEval.checks.find((c) => c.id === 'score')?.status, 'fail');
+
+    const multiLevelJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      eduReq: 'ortaogretim' as const,
+      scoreType: 'P3' as const,
+      minScore: 60,
+      qualCodes: ['2001', '3001', '4001'],
+      acceptedDeptCodes: ['2001', '3001', '4001'],
+    };
+    const multiEval = evaluateAnnouncementMatch(multiLevelJob, liseProfile);
+    const scoreCheck = multiEval.checks.find((c) => c.id === 'score');
+    assert.equal(scoreCheck?.status, 'pass');
+    assert.ok(scoreCheck?.label.includes('P94'));
+    assert.ok(scoreCheck?.detail.includes('P94'));
+  });
 });

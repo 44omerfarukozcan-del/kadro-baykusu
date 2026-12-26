@@ -23,13 +23,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [citySearch, setCitySearch] = useState('');
   const [draft, setDraft] = useState<UserProfile>(initialProfile);
-
-  useEffect(() => {
-    if (visible) {
-      setDraft(initialProfile);
-      setStep(1);
-    }
-  }, [visible, initialProfile]);
+  const [scoreText, setScoreText] = useState('');
 
   const scoreKey =
     draft.educationLevel === 'lisans'
@@ -37,6 +31,20 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       : draft.educationLevel === 'onlisans'
         ? 'P93'
         : 'P94';
+
+  useEffect(() => {
+    if (visible) {
+      setDraft(initialProfile);
+      const initKey =
+        initialProfile.educationLevel === 'lisans'
+          ? 'P3'
+          : initialProfile.educationLevel === 'onlisans'
+            ? 'P93'
+            : 'P94';
+      setScoreText(initialProfile.scores[initKey] > 0 ? String(initialProfile.scores[initKey]) : '');
+      setStep(1);
+    }
+  }, [visible, initialProfile]);
 
   const finish = () => {
     onComplete({ ...draft, onboardingCompleted: true });
@@ -108,11 +116,16 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         const first =
                           defaultByLevel[lvl] ||
                           FULL_DEPARTMENT_OPTIONS.find((d) => d.edu === lvl)!;
+                        const isLisans = lvl === 'lisans';
+                        const nextKey = lvl === 'lisans' ? 'P3' : lvl === 'onlisans' ? 'P93' : 'P94';
+                        setScoreText(draft.scores[nextKey] > 0 ? String(draft.scores[nextKey]) : '');
                         setDraft({
                           ...draft,
                           educationLevel: lvl,
                           departmentCode: first.code,
                           departmentName: first.name,
+                          isAGroupCandidate: isLisans ? draft.isAGroupCandidate : false,
+                          scores: isLisans ? draft.scores : { ...draft.scores, P48: 0 },
                         });
                       }}
                       style={[
@@ -157,12 +170,19 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 <Text style={[styles.lbl, { color: theme.textMuted }]}>KPSS {scoreKey} Puanın</Text>
                 <TextInput
                   keyboardType="decimal-pad"
-                  value={String(draft.scores[scoreKey])}
+                  value={scoreText}
+                  placeholder="Örn: 76,5"
+                  placeholderTextColor={theme.textMuted}
                   onChangeText={(v) => {
-                    const num = parseFloat(v.replace(',', '.'));
+                    const cleaned = v.replace(/[^0-9.,]/g, '');
+                    setScoreText(cleaned);
+                    const num = parseFloat(cleaned.replace(',', '.'));
                     setDraft({
                       ...draft,
-                      scores: { ...draft.scores, [scoreKey]: Number.isNaN(num) ? 0 : num },
+                      scores: {
+                        ...draft.scores,
+                        [scoreKey]: Number.isNaN(num) ? 0 : Math.min(100, Math.max(0, num)),
+                      },
                     });
                   }}
                   style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}

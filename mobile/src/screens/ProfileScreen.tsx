@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Image,
@@ -80,6 +80,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [openSection, setOpenSection] = useState<EditableSection>(null);
   const [cityQuery, setCityQuery] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [scoreInputs, setScoreInputs] = useState({
+    primary: '',
+    P48: '',
+    EKPSS: '',
+  });
   const { width: windowWidth } = useWindowDimensions();
   const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
 
@@ -91,13 +96,21 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const primaryScoreInfo = useMemo(() => {
     if (profile.educationLevel === 'lisans') {
-      return { key: 'P3', value: profile.scores.P3, label: 'Lisans' };
+      return { key: 'P3' as const, value: profile.scores.P3, label: 'Lisans' };
     }
     if (profile.educationLevel === 'onlisans') {
-      return { key: 'P93', value: profile.scores.P93, label: 'Önlisans' };
+      return { key: 'P93' as const, value: profile.scores.P93, label: 'Önlisans' };
     }
-    return { key: 'P94', value: profile.scores.P94, label: 'Lise' };
+    return { key: 'P94' as const, value: profile.scores.P94, label: 'Lise' };
   }, [profile.educationLevel, profile.scores]);
+
+  useEffect(() => {
+    setScoreInputs({
+      primary: primaryScoreInfo.value > 0 ? String(primaryScoreInfo.value) : '',
+      P48: profile.scores.P48 > 0 ? String(profile.scores.P48) : '',
+      EKPSS: profile.scores.EKPSS > 0 ? String(profile.scores.EKPSS) : '',
+    });
+  }, [profile.educationLevel, openSection]);
 
   const completionPct = useMemo(() => {
     let score = 20;
@@ -450,7 +463,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             {primaryScoreInfo.value.toFixed(1).replace('.', ',')}
           </Text>
           <Text style={[styles.tileFoot, { color: theme.textMuted }]}>
-            {profile.examYear} · {primaryScoreInfo.key}
+            {profile.educationLevel === 'lisans' && profile.isAGroupCandidate && profile.scores.P48 > 0
+              ? `${profile.examYear} · P3 · P48: ${profile.scores.P48.toFixed(1).replace('.', ',')}`
+              : `${profile.examYear} · ${primaryScoreInfo.key}`}
           </Text>
         </Pressable>
       </View>
@@ -480,11 +495,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     const first =
                       defaultByLevel[lvl] ||
                       FULL_DEPARTMENT_OPTIONS.find((d) => d.edu === lvl)!;
+                    const isLisans = lvl === 'lisans';
                     onUpdateProfile({
                       ...profile,
                       educationLevel: lvl,
                       departmentCode: first.code,
                       departmentName: first.name,
+                      isAGroupCandidate: isLisans ? profile.isAGroupCandidate : false,
+                      scores: isLisans
+                        ? profile.scores
+                        : { ...profile.scores, P48: 0 },
                     });
                   }}
                   style={[
@@ -515,50 +535,99 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </View>
       )}
 
-      {/* Açılır Editör: KPSS Puanları */}
+      {/* Açılır Editör: Sadece Seçili Eğitim Düzeyinin KPSS Puanı */}
       {openSection === 'scores' && (
         <View style={[styles.editorCard, { backgroundColor: theme.surface, borderColor: theme.success }]}>
-          <Text style={[styles.editorTitle, { color: theme.text }]}>KPSS Puanların</Text>
-          <View style={styles.grid2}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: theme.textMuted }]}>Lisans (P3)</Text>
-              <TextInput
-                keyboardType="decimal-pad"
-                value={String(profile.scores.P3)}
-                onChangeText={(v) => updateScore('P3', v)}
-                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: theme.textMuted }]}>Önlisans (P93)</Text>
-              <TextInput
-                keyboardType="decimal-pad"
-                value={String(profile.scores.P93)}
-                onChangeText={(v) => updateScore('P93', v)}
-                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-              />
-            </View>
+          <Text style={[styles.editorTitle, { color: theme.text }]}>
+            KPSS {primaryScoreInfo.label} Puanın ({primaryScoreInfo.key})
+          </Text>
+
+          <View style={{ gap: 6 }}>
+            <Text style={[styles.label, { color: theme.textMuted }]}>
+              {profile.educationLevel === 'lisans'
+                ? 'KPSS Lisans B Grubu Puanın (P3)'
+                : profile.educationLevel === 'onlisans'
+                  ? 'KPSS Önlisans Puanın (P93)'
+                  : 'KPSS Ortaöğretim / Lise Puanın (P94)'}
+            </Text>
+            <TextInput
+              keyboardType="decimal-pad"
+              value={scoreInputs.primary}
+              placeholder="Örn: 76,5"
+              placeholderTextColor={theme.textMuted}
+              onChangeText={(v) => {
+                const cleaned = v.replace(/[^0-9.,]/g, '');
+                setScoreInputs((prev) => ({ ...prev, primary: cleaned }));
+                updateScore(primaryScoreInfo.key, cleaned);
+              }}
+              style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+            />
           </View>
-          <View style={styles.grid2}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: theme.textMuted }]}>Lise (P94)</Text>
-              <TextInput
-                keyboardType="decimal-pad"
-                value={String(profile.scores.P94)}
-                onChangeText={(v) => updateScore('P94', v)}
-                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-              />
+
+          {profile.educationLevel === 'lisans' ? (
+            <>
+              <View style={[styles.switchRow, { marginTop: 4 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.switchTitle, { color: theme.text }]}>
+                    KPSS A Grubu (P48) puanım da var
+                  </Text>
+                  <Text style={[styles.switchSub, { color: theme.textMuted }]}>
+                    Uzman Yardımcılığı ve Müfettişlik gibi kariyer kadroları için (sadece Lisans).
+                  </Text>
+                </View>
+                <Switch
+                  value={profile.isAGroupCandidate}
+                  onValueChange={(v) => {
+                    if (!v) {
+                      setScoreInputs((prev) => ({ ...prev, P48: '' }));
+                    }
+                    onUpdateProfile({
+                      ...profile,
+                      isAGroupCandidate: v,
+                      scores: v ? profile.scores : { ...profile.scores, P48: 0 },
+                    });
+                  }}
+                  trackColor={{ true: theme.primary }}
+                />
+              </View>
+
+              {profile.isAGroupCandidate && (
+                <View style={{ gap: 6 }}>
+                  <Text style={[styles.label, { color: theme.textMuted }]}>KPSS A Grubu (P48)</Text>
+                  <TextInput
+                    keyboardType="decimal-pad"
+                    value={scoreInputs.P48}
+                    placeholder="Örn: 81,4"
+                    placeholderTextColor={theme.textMuted}
+                    onChangeText={(v) => {
+                      const cleaned = v.replace(/[^0-9.,]/g, '');
+                      setScoreInputs((prev) => ({ ...prev, P48: cleaned }));
+                      updateScore('P48', cleaned);
+                    }}
+                    style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+                  />
+                </View>
+              )}
+            </>
+          ) : (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'flex-start',
+                gap: 8,
+                padding: 10,
+                borderRadius: 12,
+                backgroundColor: theme.surfaceAlt,
+              }}
+            >
+              <Ionicons name="information-circle-outline" size={16} color={theme.textMuted} style={{ marginTop: 1 }} />
+              <Text style={{ flex: 1, fontSize: 12, lineHeight: 17, color: theme.textMuted }}>
+                {profile.educationLevel === 'ortaogretim'
+                  ? 'Lise (Ortaöğretim) mezunları yalnızca KPSS P94 puanıyla başvurur. KPSS A Grubu (P48) sadece Lisans mezunları içindir.'
+                  : 'Önlisans mezunları yalnızca KPSS P93 puanıyla başvurur. KPSS A Grubu (P48) sadece Lisans mezunları içindir.'}
+              </Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: theme.textMuted }]}>A Grubu (P48)</Text>
-              <TextInput
-                keyboardType="decimal-pad"
-                value={String(profile.scores.P48)}
-                onChangeText={(v) => updateScore('P48', v)}
-                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
-              />
-            </View>
-          </View>
+          )}
         </View>
       )}
 
@@ -901,8 +970,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               <Text style={[styles.label, { color: theme.textMuted }]}>EKPSS Puanın</Text>
               <TextInput
                 keyboardType="decimal-pad"
-                value={String(profile.scores.EKPSS)}
-                onChangeText={(v) => updateScore('EKPSS', v)}
+                value={scoreInputs.EKPSS}
+                placeholder="Örn: 79,5"
+                placeholderTextColor={theme.textMuted}
+                onChangeText={(v) => {
+                  const cleaned = v.replace(/[^0-9.,]/g, '');
+                  setScoreInputs((prev) => ({ ...prev, EKPSS: cleaned }));
+                  updateScore('EKPSS', cleaned);
+                }}
                 style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
               />
             </View>

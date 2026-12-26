@@ -74,7 +74,7 @@ export function getUserScoreForAnnouncement(profile: UserProfile, announcement: 
       return profile.scores.P94;
     case 'P1':
     case 'P48':
-      return profile.scores.P48;
+      return profile.educationLevel === 'lisans' ? profile.scores.P48 : 0;
     case 'EKPSS':
       return profile.scores.EKPSS;
     case 'KPSS_SIZ':
@@ -104,17 +104,20 @@ export function evaluateAnnouncementMatch(
   const explicitKpssEduCodes: string[] = announcement.qualCodes.filter(
     (c) => c === '2001' || c === '3001' || c === '4001'
   );
-  const eduOk =
-    announcement.scoreType !== 'KPSS_SIZ' &&
-    announcement.statusCode !== 'iskur' &&
-    explicitKpssEduCodes.length > 0
+  const isAGroupAnnouncement = announcement.scoreType === 'P48' || announcement.scoreType === 'P1';
+  const eduOk = isAGroupAnnouncement
+    ? profile.educationLevel === 'lisans'
+    : announcement.scoreType !== 'KPSS_SIZ' &&
+        announcement.statusCode !== 'iskur' &&
+        explicitKpssEduCodes.length > 0
       ? explicitKpssEduCodes.includes(userGenericCode)
       : announcement.allowsHigherEdu
         ? EDU_RANK[profile.educationLevel] >= EDU_RANK[announcement.eduReq]
         : profile.educationLevel === announcement.eduReq;
 
-  const allowedLevelsLabel =
-    explicitKpssEduCodes.length > 0 && announcement.scoreType !== 'KPSS_SIZ'
+  const allowedLevelsLabel = isAGroupAnnouncement
+    ? 'Lisans (KPSS A Grubu)'
+    : explicitKpssEduCodes.length > 0 && announcement.scoreType !== 'KPSS_SIZ'
       ? explicitKpssEduCodes
           .map((c) => (c === '2001' ? 'Lise (P94)' : c === '3001' ? 'Önlisans (P93)' : 'Lisans (P3)'))
           .join(' / ')
@@ -145,6 +148,14 @@ export function evaluateAnnouncementMatch(
   });
 
   const userScore = getUserScoreForAnnouncement(profile, announcement);
+  const effectiveScoreType =
+    announcement.scoreType !== 'KPSS_SIZ' && explicitKpssEduCodes.length >= 2
+      ? profile.educationLevel === 'lisans'
+        ? 'P3'
+        : profile.educationLevel === 'onlisans'
+          ? 'P93'
+          : 'P94'
+      : announcement.scoreType;
   if (announcement.scoreType === 'KPSS_SIZ' || announcement.minScore === 0) {
     checks.push({
       id: 'score',
@@ -153,17 +164,17 @@ export function evaluateAnnouncementMatch(
       detail:
         announcement.scoreType === 'KPSS_SIZ'
           ? 'KPSS puanı aranmaz (İŞKUR noter kurası ile alım).'
-          : `Merkezi atama: taban baraj yok (Puanın ${announcement.scoreType}: ${userScore.toFixed(2)}).`,
+          : `Merkezi atama: taban baraj yok (Puanın ${effectiveScoreType}: ${userScore.toFixed(2)}).`,
     });
   } else {
     const scoreOk = userScore >= announcement.minScore;
     checks.push({
       id: 'score',
-      label: `KPSS ${announcement.scoreType} Taban Puanı`,
+      label: `KPSS ${effectiveScoreType} Taban Puanı`,
       status: scoreOk ? 'pass' : 'fail',
       detail: scoreOk
-        ? `${announcement.scoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) üzerinde (+${(userScore - announcement.minScore).toFixed(2)}).`
-        : `${announcement.scoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) altında (${(announcement.minScore - userScore).toFixed(2)} puan eksik).`,
+        ? `${effectiveScoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) üzerinde (+${(userScore - announcement.minScore).toFixed(2)}).`
+        : `${effectiveScoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) altında (${(announcement.minScore - userScore).toFixed(2)} puan eksik).`,
       actionTip: scoreOk ? undefined : 'Araçlar > KPSS Puan Hesaplayıcı ile hedef netlerini planlayabilirsin.',
     });
   }
