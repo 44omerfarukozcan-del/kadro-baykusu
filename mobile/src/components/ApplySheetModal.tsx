@@ -27,6 +27,32 @@ export const ApplySheetModal: React.FC<ApplySheetModalProps> = ({
   onMarkApplied,
 }) => {
   const totalDocs = announcement.documents.length;
+
+  // Başvuru URL'si ile PDF/Duyuru URL'sinin aynı olması durumunda iki kez aynı linki açma
+  const isSameUrl =
+    Boolean(announcement.officialApplyUrl) &&
+    Boolean(announcement.officialPdfUrl) &&
+    announcement.officialApplyUrl.trim() === announcement.officialPdfUrl.trim();
+  const applyIsPdf = announcement.officialApplyUrl.toLowerCase().endsWith('.pdf');
+
+  const applyButtonLabel = (() => {
+    const u = announcement.officialApplyUrl.toLowerCase();
+    if (u.includes('kariyerkapisi')) return 'Kariyer Kapısı Başvuru Sayfasını Aç';
+    if (u.includes('iskur.gov.tr')) return 'İŞKUR e-Şube Başvuru Sayfasını Aç';
+    if (u.includes('personeltemin.msb.gov.tr')) return 'MSB Personel Temin Sayfasını Aç';
+    if (u.includes('vakifilan.aile.gov.tr')) return 'SYDV Resmî Başvuru Portalını Aç';
+    if (u.includes('ais.osym.gov.tr')) return 'ÖSYM AİS Başvuru Sayfasını Aç';
+    if (u.includes('jandarma.gov.tr')) return 'Jandarma PTS Başvuru Sayfasını Aç';
+    if (u.includes('turkiye.gov.tr')) return 'e-Devlet Başvuru Sayfasını Aç';
+    if (applyIsPdf) return 'Resmî İlan Metnini (PDF) Aç';
+    try {
+      const host = new URL(announcement.officialApplyUrl).hostname.replace(/^www\./, '');
+      return `${host} Başvuru Sayfasını Aç`;
+    } catch {
+      return `${announcement.sourceLabel} Başvuru Sayfasını Aç`;
+    }
+  })();
+
   const openOfficialPage = async (url: string) => {
     try {
       if (Platform.OS === 'web') {
@@ -121,27 +147,29 @@ export const ApplySheetModal: React.FC<ApplySheetModalProps> = ({
               </View>
             </View>
 
-            {/* Doğrudan Resmi Sayfaya Git Butonu */}
+            {/* Doğrudan Resmi Başvuru Sayfasına Git Butonu */}
             <Pressable
               onPress={() => openOfficialPage(announcement.officialApplyUrl)}
               style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
             >
               <Ionicons name="open-outline" size={18} color={theme.primaryText} />
               <Text style={[styles.primaryBtnText, { color: theme.primaryText }]}>
-                {announcement.sourceLabel} Başvuru Sayfasını Aç
+                {applyButtonLabel}
               </Text>
             </Pressable>
 
-            {/* Resmi PDF Metnini Aç */}
-            <Pressable
-              onPress={() => openOfficialPage(announcement.officialPdfUrl)}
-              style={[styles.secondaryBtn, { borderColor: theme.border, backgroundColor: theme.surfaceAlt }]}
-            >
-              <Ionicons name="reader-outline" size={16} color={theme.text} />
-              <Text style={[styles.secondaryBtnText, { color: theme.text }]}>
-                Resmi Kaynak / PDF Duyurusunu İncele
-              </Text>
-            </Pressable>
+            {/* Resmi PDF / Duyuru Metnini Aç (Başvuru linkinden farklıysa göster!) */}
+            {Boolean(announcement.officialPdfUrl) && !isSameUrl && (
+              <Pressable
+                onPress={() => openOfficialPage(announcement.officialPdfUrl)}
+                style={[styles.secondaryBtn, { borderColor: theme.border, backgroundColor: theme.surfaceAlt }]}
+              >
+                <Ionicons name="reader-outline" size={16} color={theme.text} />
+                <Text style={[styles.secondaryBtnText, { color: theme.text }]}>
+                  Resmî İlan Metni / PDF Duyurusunu İncele
+                </Text>
+              </Pressable>
+            )}
 
             {/* Başvuru Sonrası Süreç & Yedek Takibine Al */}
             <Pressable

@@ -882,7 +882,7 @@ export async function fetchLiveSbbAnnouncements(
           workMode: `${c.cities.join(', ')} • Başvuru: ${c.rawDateRange}`,
           sourceLabel: 'T.C. SBB Kamu İlan',
           sourceDomain: 'kamuilan.sbb.gov.tr',
-          officialApplyUrl: details.officialApplyUrl,
+          officialApplyUrl: pdfInfo?.extractedApplyUrl || details.officialApplyUrl,
           officialPdfUrl,
           verifiedAtIso: new Date().toISOString(),
           amendmentNote: pdfInfo
@@ -1391,7 +1391,13 @@ export async function fetchLiveResmiGazeteAnnouncements(
     const settled = await Promise.allSettled(
       batch.map(async (c): Promise<Announcement | null> => {
         const cached = cachedById?.get(c.id);
-        if (cached && cached.amendmentNote?.includes('Resmî PDF şartları doğrulandı')) {
+        if (
+          cached &&
+          cached.amendmentNote?.includes('Resmî PDF şartları doğrulandı') &&
+          cached.officialApplyUrl &&
+          cached.officialApplyUrl !== cached.officialPdfUrl &&
+          !cached.officialApplyUrl.toLowerCase().endsWith('.pdf')
+        ) {
           if (cached.deadlineDate && cached.deadlineDate < todayIso) return null;
           return cached;
         }
@@ -1428,6 +1434,21 @@ export async function fetchLiveResmiGazeteAnnouncements(
           : c.category === 'belediye'
             ? '4a'
             : '4b';
+
+        const fallbackApplyUrl =
+          statusCode === 'iskur'
+            ? 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx'
+            : c.category === 'valilik'
+              ? 'https://vakifilan.aile.gov.tr'
+              : 'https://kariyerkapisi.gov.tr';
+        const resolvedApplyUrl = pdfInfo.extractedApplyUrl || fallbackApplyUrl;
+        const resolvedApplyLabel =
+          pdfInfo.extractedApplyChannel ||
+          (statusCode === 'iskur'
+            ? 'İŞKUR e-Şube'
+            : c.category === 'valilik'
+              ? 'SYDV Resmî Portal'
+              : 'Kariyer Kapısı (e-Devlet)');
 
         return {
           id: c.id,
@@ -1473,10 +1494,10 @@ export async function fetchLiveResmiGazeteAnnouncements(
           salaryMinNet: 48000,
           salaryMaxNet: 60000,
           salaryNote: 'Kadro unvanı ve başvuru şartları doğrudan Resmî Gazete PDF dosyasında yer alır.',
-          workMode: `${c.cities.join(', ')} • Resmî Gazete (${c.dd}.${c.mm}.${c.yyyy})`,
-          sourceLabel: 'T.C. Resmî Gazete',
+          workMode: `${c.cities.join(', ')} • ${resolvedApplyLabel}`,
+          sourceLabel: resolvedApplyLabel,
           sourceDomain: 'resmigazete.gov.tr',
-          officialApplyUrl: c.fullPdfUrl,
+          officialApplyUrl: resolvedApplyUrl,
           officialPdfUrl: c.fullPdfUrl,
           verifiedAtIso: new Date().toISOString(),
           amendmentNote: `${pdfInfo.pdfSummaryLine} · Resmî Gazete (${c.dd}.${c.mm}.${c.yyyy})`,
@@ -1668,7 +1689,9 @@ export async function fetchLive81ValilikAnnouncements(limit = 35): Promise<Annou
             sourceDomain: `${slug}.gov.tr`,
             officialApplyUrl: isIskurProgram
               ? 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx'
-              : fullUrl,
+              : isSydv
+                ? 'https://vakifilan.aile.gov.tr'
+                : fullUrl,
             officialPdfUrl: fullUrl,
             verifiedAtIso: new Date().toISOString(),
             amendmentNote: `${slug}.gov.tr/duyurular resmi Valilik sayfasından canlı çekildi`,

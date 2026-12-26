@@ -23,6 +23,8 @@ export interface ParsedPdfRequirements {
   extractedTitleHint: string | null;
   extractedQuota: number | null;
   extractedDeadlineIso: string | null;
+  extractedApplyUrl: string | null;
+  extractedApplyChannel: string | null;
   pdfSummaryLine: string;
 }
 
@@ -98,6 +100,8 @@ export async function analyzeOfficialPdfBuffer(
       extractedTitleHint: null,
       extractedQuota: null,
       extractedDeadlineIso: null,
+      extractedApplyUrl: null,
+      extractedApplyChannel: null,
       pdfSummaryLine: '',
     };
   }
@@ -372,6 +376,70 @@ export async function analyzeOfficialPdfBuffer(
   const extractedDeadlineIso =
     deadlineCandidates.length > 0 ? deadlineCandidates.sort().at(-1) || null : null;
 
+  // 10) Gerçek Resmî Başvuru Adresi Çıkarımı (PDF dosyasının kendisi DEĞİL, başvuru yapılacak portal / kurum sitesi!)
+  let extractedApplyUrl: string | null = null;
+  let extractedApplyChannel: string | null = null;
+
+  if (/isealimkariyerkapisi\.cbiko\.gov\.tr|kariyerkapisi\.gov\.tr|kariyer\s+kapısı/.test(low)) {
+    extractedApplyUrl = 'https://kariyerkapisi.gov.tr';
+    extractedApplyChannel = 'Kariyer Kapısı (e-Devlet)';
+  } else if (/esube\.iskur\.gov\.tr|iskur\.gov\.tr|türkiye iş kurumu/.test(low) && isIskurWorker) {
+    extractedApplyUrl = 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx';
+    extractedApplyChannel = 'İŞKUR e-Şube';
+  } else if (/personeltemin\.msb\.gov\.tr/.test(low)) {
+    extractedApplyUrl = 'https://personeltemin.msb.gov.tr';
+    extractedApplyChannel = 'MSB Personel Temin';
+  } else if (/vakifilan\.aile\.gov\.tr/.test(low)) {
+    extractedApplyUrl = 'https://vakifilan.aile.gov.tr';
+    extractedApplyChannel = 'SYDV Resmî Portal';
+  } else if (/vatandas\.jandarma\.gov\.tr/.test(low)) {
+    extractedApplyUrl = 'https://vatandas.jandarma.gov.tr';
+    extractedApplyChannel = 'Jandarma PTS';
+  } else if (/ais\.osym\.gov\.tr/.test(low)) {
+    extractedApplyUrl = 'https://ais.osym.gov.tr';
+    extractedApplyChannel = 'ÖSYM AİS';
+  } else {
+    // PDF metni içinde kurumun kendi resmi web / başvuru adresi geçiyorsa yakala (.bel.tr, .edu.tr, .gov.tr)
+    const urlMatches = cleanText.matchAll(
+      /\b((?:https?:\/\/)?(?:www\.)?[a-z0-9][a-z0-9.-]{1,60}\.(?:bel\.tr|edu\.tr|gov\.tr)(?:\/[a-zA-Z0-9._~:/?#[\]@!$&'()*+,;=%-]*)?)/gi
+    );
+    const skipDomains = new Set([
+      'resmigazete.gov.tr',
+      'www.resmigazete.gov.tr',
+      'kamuilan.sbb.gov.tr',
+      'www.kamuilan.sbb.gov.tr',
+      'ilan.gov.tr',
+      'www.ilan.gov.tr',
+      'osym.gov.tr',
+      'www.osym.gov.tr',
+      'yok.gov.tr',
+      'www.yok.gov.tr',
+      'nvi.gov.tr',
+      'www.nvi.gov.tr',
+      'mevzuat.gov.tr',
+    ]);
+    for (const um of urlMatches) {
+      let rawUrl = um[1].replace(/[.,;:)"']+$/g, '');
+      if (rawUrl.toLowerCase().endsWith('.pdf')) continue;
+      const withProto = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+      try {
+        const parsed = new URL(withProto);
+        const hostLower = parsed.hostname.toLowerCase();
+        if (skipDomains.has(hostLower)) continue;
+        if (hostLower.includes('turkiye.gov.tr')) {
+          extractedApplyUrl = 'https://www.turkiye.gov.tr';
+          extractedApplyChannel = 'e-Devlet Kapısı';
+          break;
+        }
+        extractedApplyUrl = parsed.toString();
+        extractedApplyChannel = hostLower.replace(/^www\./, '');
+        break;
+      } catch {
+        // Geçersiz URL parçasını atla
+      }
+    }
+  }
+
   const levelNames = allowedEduLevels
     .map((l) => (l === 'ortaogretim' ? 'Lise (P94)' : l === 'onlisans' ? 'Önlisans (P93)' : 'Lisans (P3)'))
     .join(', ');
@@ -401,6 +469,8 @@ export async function analyzeOfficialPdfBuffer(
     extractedTitleHint,
     extractedQuota,
     extractedDeadlineIso,
+    extractedApplyUrl,
+    extractedApplyChannel,
     pdfSummaryLine,
   };
 }
