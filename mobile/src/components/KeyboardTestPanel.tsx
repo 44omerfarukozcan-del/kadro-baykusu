@@ -258,10 +258,10 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
         <View style={styles.headRow}>
           <View style={{ flex: 1 }}>
             <Text style={{ color: '#FFD966', fontSize: 15.5, fontWeight: '900' }}>
-              ⌨️ Adliye Zabıt Katibi Klavye Pro
+              ⌨️ Zabıt Katibi Klavye Testi
             </Text>
             <Text style={{ color: '#CBD5E1', fontSize: 11.5, marginTop: 2 }}>
-              Adalet Bakanlığı Yönetmeliği • 3 Dk 90+ Doğru Kelime & %40 Hata Kalkanı
+              3 dakikada 90 doğru kelime barajı ve %40 hata sınırı
             </Text>
           </View>
           <View
@@ -293,7 +293,7 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
           </View>
           <View style={styles.recordPill}>
             <Text style={styles.recordNum}>{bestWpm}</Text>
-            <Text style={styles.recordLbl}>En İyi WPM</Text>
+            <Text style={styles.recordLbl}>En İyi Kelime/Dk</Text>
           </View>
           <View style={styles.recordPill}>
             <Text style={styles.recordNum}>{history.length}</Text>
@@ -702,7 +702,7 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
                 </Text>
               </View>
               <Text style={{ fontSize: 13, fontWeight: '900', color: theme.primary }}>
-                {h.correct} kl. ({h.wpm} WPM)
+                {h.correct} kl. ({h.wpm} kl/dk)
               </Text>
             </View>
           ))}

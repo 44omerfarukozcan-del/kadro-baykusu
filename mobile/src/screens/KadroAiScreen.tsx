@@ -203,12 +203,12 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
           />
           <View style={{ flex: 1 }}>
             <Text style={[styles.headerTitle, { color: '#FFD966' }]}>
-              🦉 Baykuş AI — Bilge KPSS Asistanın
+              Baykuş AI — Tercih ve İlan Yardımcın
             </Text>
             <Text style={styles.headerSub}>
               {aiModeLabel === 'gemini'
-                ? '✨ Google Gemini Canlı • 7/24 Kılavuz & Tercih Nöbetinde'
-                : '🦉 Baykuş AI Yerel Motor Aktif • Mevzuat Kanıtlı'}
+                ? 'Canlı yapay zeka bağlı • İlan ve tercih desteği'
+                : 'Yerel destek aktif • İlan maddelerine göre yanıtlar'}
             </Text>
           </View>
         </View>
@@ -269,7 +269,7 @@ export const KadroAiScreen: React.FC<KadroAiScreenProps> = ({
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <View style={styles.cardHead}>
               <Text style={[styles.cardTitle, { color: theme.text }]}>
-                Kişisel KPSS Atama Strateji Raporun
+                Sana Özel Başvuru Özeti
               </Text>
               <Pressable onPress={loadCoach}>
                 <Ionicons name="refresh" size={18} color={theme.primary} />

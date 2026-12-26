@@ -109,11 +109,11 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
   const isWeb = Platform.OS === 'web';
 
   const benefits = [
-    '♾️ Sınırsız Değişen Soru Havuzu & Baykuş AI Canlı Yeni Soru Üretici',
-    '🏆 Tüm Toplu Mülakat Deneme Sınavları (Adalet, Genel Kamu 25’li, Hata Defteri Sınavı)',
-    '🔍 Her Yanlış Sorunun Altında Ayrıntılı Mevzuat Çözümü & Hata Tekrar Modu',
-    '⌨️ Adliye Katiplik Pro: Tüm 6 Resmi Hukuk Metni + Kendi Metnini Yapıştır',
-    '✨ Baykuş AI Öncelikli Tercih Listesi & Komisyon Simülatörü',
+    'Her açılışta değişen mülakat soruları ve sınırsız yeni soru üretimi',
+    'Tüm süreli deneme sınavları (Adalet, Genel Kamu ve Hata Defteri sınavı)',
+    'Yanlış yaptığın her sorunun altında açıklamalı çözümü ve tekrar defteri',
+    'Katiplik klavye testinde 6 hukuk metni ve kendi metninle çalışma',
+    'ÖSYM taslak tercih listesi ve sözlü mülakat provası',
   ];
 
   return (
@@ -133,10 +133,10 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
             />
             <View>
               <Text style={{ color: '#FFD966', fontSize: 16, fontWeight: '900' }}>
-                👑 Kadro Baykuşu Pro
+                Kadro Baykuşu Pro
               </Text>
               <Text style={{ color: '#CBD5E1', fontSize: 11.5 }}>
-                Cüzi Üyelikle Sınırsız Sınav, Klavye Pro & Baykuş AI
+                Sınırsız deneme sınavı, klavye çalışması ve tercih desteği
               </Text>
             </View>
           </View>
@@ -188,9 +188,9 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
             </View>
           </View>
 
-          {/* 4 Cüzi Paket Seçeneği: Aylık • 3 Aylık • 6 Aylık • Yıllık */}
+          {/* 4 Paket Seçeneği: Aylık • 3 Aylık • 6 Aylık • Yıllık */}
           <Text style={[styles.sectionTitle, { color: theme.text, marginTop: 2 }]}>
-            Sana Uygun Cüzi Paketi Seç
+            Sana uygun paketi seç
           </Text>
 
           <View style={{ gap: 9 }}>
@@ -284,7 +284,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
                 </Text>
                 <Text style={styles.ctaSubText}>
                   {isWeb
-                    ? '3D Secure Kart ile Güvenli Ödeme • Tek hesapla Web & Mobilde geçerli'
+                    ? 'Kartla güvenli ödeme • Tek hesapla web ve mobilde geçerli'
                     : 'Google Play / App Store güvenli ödeme • İstediğin zaman iptal et'}
                 </Text>
               </>

@@ -70,10 +70,10 @@ export const BranchRankPanel: React.FC<BranchRankPanelProps> = ({
   return (
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <Text style={[styles.title, { color: theme.text }]}>
-        📊 Branş Sıralaması & Önümden Kaç Kişi Atandı Analizi
+        Branş Sıralaması Hesaplama
       </Text>
       <Text style={[styles.sub, { color: theme.textMuted }]}>
-        Bölümün ({profile.departmentCode} — {profile.departmentName}) için ÖSYM AİS’teki branş sıralamanı gir; önceki merkezi ve 4/B atamalardan önünden düşen adayları hesaplayarak gerçek güncel sıranı gör.
+        Bölümün ({profile.departmentCode} — {profile.departmentName}) için ÖSYM branş sıralamanı gir; önünden atananları düşünce yaklaşık kaçıncı sırada kaldığını gör.
       </Text>
 
       <View style={styles.grid2}>

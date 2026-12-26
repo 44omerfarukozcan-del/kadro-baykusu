@@ -127,8 +127,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     ? 'Apple ile bağlı'
                     : authSession.user.provider === 'google'
                       ? 'Google ile bağlı'
-                      : 'E-posta OTP ile doğrulandı'}{' '}
-                  • Bulut profil senkronize
+                      : 'E-posta ile giriş yapıldı'}{' '}
+                  • Bilgilerin kayıtlı
                 </Text>
               </View>
             </View>
@@ -253,8 +253,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </Text>
             <Text style={{ fontSize: 11.5, color: theme.text, marginTop: 2, lineHeight: 16 }}>
               {subscription.active
-                ? 'Tüm toplu mülakat sınavları, sınırsız AI soru üretimi ve Adliye Klavye Pro açık.'
-                : 'Aylık • 3 Aylık • 6 Aylık • Yıllık cüzi paketlerle tüm toplu sınavlar & AI soru üreticiyi aç!'}
+                ? 'Tüm süreli mülakat sınavları, sınırsız soru üretimi ve Katiplik Klavye Pro açık.'
+                : 'Aylık, 3 aylık, 6 aylık veya yıllık paketle tüm deneme sınavlarını ve klavye metinlerini aç.'}
             </Text>
           </View>
           <View
@@ -319,7 +319,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </Text>
           <Pressable onPress={onOpenOnboarding}>
             <Text style={{ fontSize: 12, fontWeight: '800', color: theme.primary }}>
-              Hızlı Sihirbaz
+              Hızlı Kurulum
             </Text>
           </Pressable>
         </View>
@@ -630,10 +630,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </View>
       </View>
 
-      {/* Mevzuat Koruma Kalkanları (Fark Yaratan!) */}
+      {/* Atama Kısıtı Uyarıları */}
       <View style={[styles.card, { backgroundColor: theme.dangerSoft, borderColor: theme.danger }]}>
         <Text style={[styles.cardTitle, { color: theme.danger }]}>
-          🛡️ Mevzuat Koruma Kalkanları
+          Atama Kısıtı Uyarıları
         </Text>
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
@@ -672,11 +672,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
           <Ionicons name="lock-closed" size={16} color={theme.success} />
           <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.success }}>
-            KVKK & Bağımsız Platform Şeffaflık Beyanı
+            Gizlilik ve Bilgilendirme
           </Text>
         </View>
         <Text style={{ fontSize: 12, color: theme.text, lineHeight: 18 }}>
-          Kadro Baykuşu hiçbir kamu kurumunun resmi uygulaması değildir. Profil bilgileriniz yalnızca cihazınızda size uygun ilanları eşleştirmek için saklanır; T.C. kimlik numarası, diploma fotoğrafı veya başvuru ücreti asla istenmez.
+          Kadro Baykuşu herhangi bir devlet kurumunun resmi uygulaması değildir. Girdiğin puan ve bölüm bilgileri sadece sana uyan ilanları göstermek için kullanılır; T.C. kimlik numarası, belge fotoğrafı veya başvuru ücreti istenmez.
         </Text>
         <Pressable onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}>
           <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.primary, marginTop: 2 }}>

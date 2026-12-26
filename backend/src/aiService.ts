@@ -118,8 +118,8 @@ export async function askAboutAnnouncement(
   question: string
 ): Promise<AiAnswerResponse> {
   const cleanQ = question.trim();
-  const prompt = `Sen Kadro Baykuşu'nun KPSS ve Türk kamu personel mevzuatı uzman yapay zeka asistanısın.
-Yalnızca aşağıda verilen resmi ilan metni, maddeler ve kullanıcının profiline dayanarak kısa, net, maddeli Türkçe yanıt ver. Uydurma bilgi verme.
+  const prompt = `Sen Kadro Baykuşu'nun KPSS ve kamu alımları rehberisin.
+Yalnızca aşağıda verilen ilan metnine ve adayın profiline bakarak kısa, net, doğal ve samimi bir insan Türkçesiyle yanıt ver. Yapay zeka kalıpları ("Harika bir soru", "Elbette yardımcı olayım", süslü giriş cümleleri) ve ** işareti kullanma. Uydurma bilgi verme.
 
 İLAN: ${announcement.institution} — ${announcement.title}
 STATÜ: ${announcement.statusType}, KADRO: ${announcement.quota}, MÜLAKAT: ${
@@ -298,7 +298,7 @@ export async function generateCareerCoachReport(
   }
   if (perfect.some((a) => !a.interview)) {
     strategicAdvice.push(
-      '🎯 Mülakatsız Öncelik: Puanınla doğrudan sıralamaya girebildiğin mülakatsız alımlara kesinlikle başvur ve başvuru sonrası Yedek Liste Avcısını aktif tut (asil feragatleriyle yedekler sıkça çağrılır).'
+      'Mülakatsız öncelik: Puanınla doğrudan sıralamaya girebildiğin mülakatsız alımlara mutlaka başvur ve başvuru sonrası yedek duyurularını takibe al; feragatlerle yedekler sıkça çağrılır.'
     );
   }
 
@@ -307,7 +307,7 @@ export async function generateCareerCoachReport(
       ? `Tek şartla kaçırdığın en büyük fırsat: ${radar[0].reason} (${radar[0].unlockedCount} yeni ilan açılır). ${radar[0].recommendation}`
       : 'Harika! Profilinde tek şartla kaçırdığın belirgin bir sertifika/belge açığı görünmüyor.';
 
-  const prompt = `Sen Kadro Baykuşu AI Kariyer Koçusun. ${profile.fullName} (Eğitim: ${profile.educationLevel}, Bölüm: ${profile.departmentCode}, P3: ${profile.scores.P3}, P93: ${profile.scores.P93}, P94: ${profile.scores.P94}, 4/B Çalışıyor: ${profile.currentlyWorking4B}) için 2 cümlelik motive edici ve somut KPSS başvuru stratejisi özeti yaz. Uygun ilan sayısı: ${perfect.length}.`;
+  const prompt = `Sen gerçek bir KPSS tercih rehberisin. ${profile.fullName} (Eğitim: ${profile.educationLevel}, Bölüm: ${profile.departmentCode}, P3: ${profile.scores.P3}, P93: ${profile.scores.P93}, P94: ${profile.scores.P94}, 4/B Çalışıyor: ${profile.currentlyWorking4B}, uygun ilan sayısı: ${perfect.length}) için 2 cümlelik samimi, abartısız ve doğrudan bir yol haritası yaz. Yapay zeka kalıbı ve ** işareti kullanma.`;
 
   const geminiHeadline = await callGeminiIfConfigured(prompt);
 
@@ -559,11 +559,11 @@ export async function generateAiDraftPreferences(
   const basePlan = buildLocalDraftPreferencePlan(profile, announcements, evaluations, options);
   if (basePlan.slots.length === 0) return basePlan;
 
-  const prompt = `Sen Türkiye'nin en deneyimli KPSS ve ÖSYM Merkezi Atama Tercih Danışmanısın.
+  const prompt = `Sen tecrübeli bir KPSS ve ÖSYM tercih rehberisin.
 Aday: ${profile.fullName}, Eğitim: ${profile.educationLevel}, Bölüm: ${profile.departmentCode}, P3: ${profile.scores.P3}, İkamet: ${profile.residenceCity}, 4/B Çalışıyor: ${profile.currentlyWorking4B}.
 Strateji: ${basePlan.strategyLabel}. Özel istek: ${options.customInstruction || 'Yok'}.
 Hazırlanan Sıra: ${basePlan.slots.map((s) => `#${s.rank} ${s.institutionShort} (${s.recommendedCity}, kapanış:${s.lastCutoff}, ${s.riskLabel})`).join(' | ')}.
-Adaya samimi ve net danışman üslubuyla ("1. sıraya şunu yazalım çünkü...", "listenin altına şunu emniyet kemeri yapalım") 2-3 cümlelik Türkçe tavsiye özeti yaz. Markdown yıldız (**) kullanma.`;
+Adaya sohbet eder gibi sade, doğal bir Türkçeyle ("İlk sıraya şunu koyalım, puanın yetmezse alttaki garanti olur" gibi) 2-3 cümle yaz. Yapay zeka kalıbı ve ** işareti kullanma.`;
 
   const geminiIntro = await callGeminiIfConfigured(prompt);
   if (geminiIntro) {

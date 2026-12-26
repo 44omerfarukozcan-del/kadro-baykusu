@@ -212,11 +212,11 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             <View style={styles.heroStatDivider} />
             <View style={styles.heroStatItem}>
               <Text style={[styles.heroStatNum, { color: '#6EE7B7' }]}>{counts.almost}</Text>
-              <Text style={styles.heroStatLbl}>1 Şartla Kaçan</Text>
+              <Text style={styles.heroStatLbl}>1 Eksik Şart</Text>
             </View>
             <View style={styles.heroStatDivider} />
             <Pressable onPress={onOpenAiCoach} style={styles.heroAiCta}>
-              <Text style={styles.heroAiCtaText}>🦉 Baykuş AI</Text>
+              <Text style={styles.heroAiCtaText}>Baykuş AI</Text>
             </Pressable>
           </View>
         </View>
@@ -231,17 +231,17 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
               ]}
             />
             <Text style={[styles.syncText, { color: theme.textMuted }]} numberOfLines={1}>
-              {backendConnected ? '🦉 7 Resmi Kanal Nöbette' : '🦉 Doğrulanmış Veri'} • 81 İl & 1 Kontenjan • {lastSyncedAt}
+              {backendConnected ? '7 resmi kaynak güncel' : 'İlanlar hazır'} • 81 İl • {lastSyncedAt}
             </Text>
           </Pressable>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <Pressable onPress={onOpenLiveRadar} style={styles.syncBtn}>
               <Ionicons name="radio" size={14} color={theme.accent} />
-              <Text style={[styles.syncBtnText, { color: theme.accent }]}>Radar / Ekle</Text>
+              <Text style={[styles.syncBtnText, { color: theme.accent }]}>İlan Ekle</Text>
             </Pressable>
             <Pressable onPress={onSyncNow} style={styles.syncBtn}>
               <Ionicons name="refresh" size={14} color={theme.primary} />
-              <Text style={[styles.syncBtnText, { color: theme.primary }]}>Tara</Text>
+              <Text style={[styles.syncBtnText, { color: theme.primary }]}>Yenile</Text>
             </Pressable>
           </View>
         </View>
@@ -252,7 +252,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder="Kurum, unvan, şehir veya nitelik kodu (örn: 6225, VHKİ)..."
+            placeholder="Kurum, kadro, şehir veya kod ara (örn: VHKİ, 6225)..."
             placeholderTextColor={theme.textMuted}
             style={[styles.searchInput, { color: theme.text }]}
           />

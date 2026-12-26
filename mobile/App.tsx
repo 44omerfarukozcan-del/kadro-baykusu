@@ -350,8 +350,8 @@ function KadroBaykusuApp() {
     if (announceUser) {
       const matchingCount = announcements.filter((a) => evaluations[a.id]?.tier === 'perfect').length;
       showInAppBanner(
-        res.connected ? 'Resmi Kaynaklar Güncellendi' : 'Doğrulanmış İlanlar Tarandı',
-        `Profilinle %100 uyumlu ${matchingCount} güncel ilan hazır.`,
+        res.connected ? 'İlanlar güncellendi' : 'İlanlar kontrol edildi',
+        `Profiline uyan ${matchingCount} güncel ilan var.`,
         'primary'
       );
     }
@@ -397,8 +397,8 @@ function KadroBaykusuApp() {
     }
 
     showInAppBanner(
-      isNewUser ? '🦉 Kadro Baykuşu’na Hoş Geldin!' : '🦉 Tekrar Hoş Geldin!',
-      `${session.user.email} ile oturum açıldı. Profilin güvenle senkronize edildi.`,
+      isNewUser ? 'Kadro Baykuşu’na hoş geldin' : 'Tekrar hoş geldin',
+      `${session.user.email} ile giriş yapıldı. Bilgilerin kaydedildi.`,
       'success'
     );
   };
@@ -417,7 +417,7 @@ function KadroBaykusuApp() {
       if (!authSession) {
         setPaywallVisible(false);
         setAuthReasonMessage(
-          `👑 ${plan.title} (${plan.priceTotal}) paketini hesabına tanımlamak için önce Apple, Google veya E-posta ile giriş yap.`
+          `${plan.title} (${plan.priceTotal}) paketini hesabına tanımlamak için önce giriş yapman gerekiyor.`
         );
         setAuthModalVisible(true);
         return;
@@ -512,7 +512,7 @@ function KadroBaykusuApp() {
     setAuthSession(null);
     await saveAuthSession(null);
     setAuthReasonMessage(
-      'Hesabınızdan çıkış yaptınız. Tekrar giriş yapmak için Apple, Google veya e-posta kodlu girişi kullanabilirsiniz.'
+      'Hesaptan çıkış yaptın. İstediğin yöntemle tekrar giriş yapabilirsin.'
     );
     setAuthModalVisible(true);
   };
@@ -593,7 +593,7 @@ function KadroBaykusuApp() {
       setTrackedApps(next);
       saveTrackedApps(next);
       showInAppBanner(
-        'Yedek Liste Avcısı Aktif!',
+        'Yedek takibi açıldı',
         `${ann.institutionShort} başvurunuz takibe alındı. Mülakat veya yedek çağrısında alarm alacaksınız.`,
         'success',
         announcementId
@@ -872,7 +872,7 @@ function KadroBaykusuApp() {
               <View>
                 <Text style={[styles.brandName, { color: theme.text }]}>Kadro Baykuşu</Text>
                 <Text style={[styles.brandTag, { color: theme.textMuted }]}>
-                  Gece Uyumayan KPSS & Kamu İlan Radarı
+                  KPSS ve Kamu İlanları
                 </Text>
               </View>
             </View>
@@ -1054,7 +1054,7 @@ function KadroBaykusuApp() {
                 syncWidgetSnapshotStorage(widgetSnapshot);
                 showInAppBanner(
                   '📱 Widget Verisi Güncellendi',
-                  `Ana ekran & kilit ekranı widgetları (${widgetSnapshot.matchingCount} ilan) senkronize edildi.`,
+                  `Ana ekran ve kilit ekranı widget bilgilerin (${widgetSnapshot.matchingCount} ilan) güncellendi.`,
                   'primary'
                 );
               }}
@@ -1182,8 +1182,8 @@ function KadroBaykusuApp() {
           handleUpdateProfile(p);
           setOnboardingVisible(false);
           showInAppBanner(
-            'Profilin Hazır!',
-            'Milimetrik eşleştirme motoru tüm ilanları profiline göre sıraladı.',
+            'Profilin hazır',
+            'Sana uyan ilanları en üste sıraladık.',
             'success'
           );
         }}

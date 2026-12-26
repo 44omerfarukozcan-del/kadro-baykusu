@@ -499,10 +499,10 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
           />
           <View style={{ flex: 1 }}>
             <Text style={{ color: '#FFD966', fontSize: 15.5, fontWeight: '900' }}>
-              🎯 Genel Kamu Mülakatı Hazırlık
+              Kamu Mülakatı Hazırlık
             </Text>
             <Text style={{ color: '#CBD5E1', fontSize: 11.5, marginTop: 2 }}>
-              Sürekli Değişen Sorular • Toplu Sınavlar • Açıklamalı Hata Defteri
+              Her seferinde karışan sorular, süreli denemeler ve hata defteri
             </Text>
           </View>
           <Pressable
@@ -850,7 +850,7 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
               </Text>
             </View>
             <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.textMuted }}>
-              Skor: {quizSessionScore.correct}/{quizSessionScore.total}
+              Doğru: {quizSessionScore.correct}/{quizSessionScore.total}
             </Text>
           </View>
 
@@ -1466,10 +1466,10 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
           />
           <View style={{ flex: 1 }}>
             <Text style={{ color: '#FFD966', fontSize: 13, fontWeight: '900' }}>
-              🦉 Baykuş AI Canlı Komisyon Simülatörü
+              Sözlü Mülakat Provası (Baykuş AI)
             </Text>
             <Text style={{ color: '#CBD5E1', fontSize: 11.5 }}>
-              Kendi cevabını yaz, Gemini AI 100 üzerinden puanlayıp iyileştirsin →
+              Soruya kendi cevabını yaz, eksik ve güçlü yanlarını görelim →
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="#FFD966" />

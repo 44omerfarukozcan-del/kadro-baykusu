@@ -48,7 +48,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         <View style={[styles.header, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
           <Pressable onPress={onClose} style={styles.closeRow}>
             <Ionicons name="arrow-back" size={20} color={theme.text} />
-            <Text style={[styles.title, { color: theme.text }]}>Akıllı Bildirim Merkezi</Text>
+            <Text style={[styles.title, { color: theme.text }]}>Bildirimler</Text>
           </Pressable>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Pressable onPress={() => setShowPrefs((s) => !s)}>
@@ -82,7 +82,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           {showPrefs && (
             <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
               <Text style={[styles.cardTitle, { color: theme.text }]}>
-                4 Seviyeli Sıfır-Spam Bildirim Ayarları
+                Bildirim Tercihleri
               </Text>
               <View style={styles.prefLine}>
                 <View style={{ flex: 1 }}>

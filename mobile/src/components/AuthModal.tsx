@@ -305,7 +305,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             />
             <Text style={[styles.brandTitle, { color: theme.text }]}>Kadro Baykuşu</Text>
             <Text style={[styles.brandSub, { color: theme.textMuted }]}>
-              81 ildeki KPSS, Valilik, Adliye ve Belediye ilanlarını kaçırma; profilini güvenle sakla.
+              KPSS, valilik, adliye ve belediye ilanlarını tek yerden takip et.
             </Text>
           </View>
 
@@ -340,7 +340,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 Üye Ol veya Giriş Yap
               </Text>
               <Text style={[styles.cardDesc, { color: theme.textMuted }]}>
-                Tercih ettiğin yöntemle saniyeler içinde devam et. E-posta ile girişte her seferinde tek kullanımlık 6 haneli güvenlik kodu gönderilir.
+                Nasıl devam etmek istersin? E-posta ile girersen her seferinde mailine 6 haneli tek kullanımlık kod gönderiyoruz.
               </Text>
 
               {/* 1. Apple ile Giriş Yap */}
@@ -417,7 +417,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </Pressable>
 
               <Text style={[styles.securityFoot, { color: theme.textMuted }]}>
-                🔒 Şifre ezberlemeye gerek yok — e-posta girişinde her seferinde 6 haneli tek kullanımlık kod gönderilir. T.C. kimlik veya ücret asla istenmez.
+                Şifre ezberlemene gerek yok; T.C. kimlik numaran veya ücret istenmez.
               </Text>
             </View>
           )}
@@ -746,7 +746,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {/* Misafir Gezinme (App Store 5.1.1 uyumu) */}
           <Pressable onPress={onContinueAsGuest} style={styles.guestBtn}>
             <Text style={[styles.guestBtnText, { color: theme.textMuted }]}>
-              Şimdilik üye olmadan ilanlara göz at →
+              Üye olmadan devam et →
             </Text>
           </Pressable>
         </ScrollView>

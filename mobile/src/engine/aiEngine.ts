@@ -190,7 +190,7 @@ export async function getKadroAiCareerCoach(
   }
   if (perfect.some((a) => !a.interview)) {
     strategicAdvice.push(
-      '🎯 Mülakatsız Öncelik: Puanınla doğrudan sıralamaya girdiğin mülakatsız kadrolara başvurup Yedek Liste Avcısını aktif tut; feragatlerle yedekler sıkça çağrılır.'
+      'Mülakatsız öncelik: Puanınla doğrudan sıralamaya girdiğin mülakatsız kadrolara başvurup yedek duyurularını takibe al; feragatlerle yedekler sıkça çağrılır.'
     );
   }
 

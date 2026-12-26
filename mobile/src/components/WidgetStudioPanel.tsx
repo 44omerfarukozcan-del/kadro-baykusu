@@ -377,7 +377,7 @@ export const WidgetStudioPanel: React.FC<WidgetStudioPanelProps> = ({
           <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
             {syncedNotice
               ? '✓ Widget Köprüsü Güncellendi!'
-              : 'Widget Verisini Şimdi Senkronize Et'}
+              : 'Widget Bilgilerini Güncelle'}
           </Text>
         </Pressable>
 

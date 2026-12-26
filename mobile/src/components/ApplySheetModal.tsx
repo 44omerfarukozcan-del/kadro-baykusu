@@ -61,14 +61,14 @@ export const ApplySheetModal: React.FC<ApplySheetModalProps> = ({
               <View style={styles.boxRow}>
                 <Ionicons name="lock-closed" size={16} color={theme.success} />
                 <Text style={[styles.boxTitle, { color: theme.success }]}>
-                  Doğrulanmış Resmi Devlet Portalı
+                  Resmi Başvuru Adresi
                 </Text>
               </View>
               <Text style={[styles.boxText, { color: theme.text }]}>
-                Hedef Adres: <Text style={{ fontWeight: '700' }}>{announcement.officialApplyUrl}</Text>
+                Adres: <Text style={{ fontWeight: '700' }}>{announcement.officialApplyUrl}</Text>
               </Text>
               <Text style={[styles.boxSub, { color: theme.textMuted }]}>
-                Kadro Baykuşu bağımsız bir takip asistanıdır; sizden asla T.C. kimlik, şifre veya başvuru ücreti istemez. Doğrudan resmi {announcement.sourceLabel} sayfasına yönlendirilirsiniz.
+                Kadro Baykuşu bağımsız bir uygulamadır; senden T.C. kimlik, şifre veya başvuru ücreti istemez. Başvurunu doğrudan resmi {announcement.sourceLabel} sayfasından yaparsın.
               </Text>
             </View>
 
@@ -78,7 +78,7 @@ export const ApplySheetModal: React.FC<ApplySheetModalProps> = ({
                 <View style={styles.boxRow}>
                   <Ionicons name="shield-half" size={16} color={theme.danger} />
                   <Text style={[styles.boxTitle, { color: theme.danger }]}>
-                    4/B 1 Yıl Ceza Kalkanı Aktif!
+                    4/B 1 Yıl Bekleme Uyarısı
                   </Text>
                 </View>
                 <Text style={[styles.boxSub, { color: theme.text }]}>
@@ -152,7 +152,7 @@ export const ApplySheetModal: React.FC<ApplySheetModalProps> = ({
               <Text style={[styles.trackBtnText, { color: theme.success }]}>
                 {isAlreadyTracked
                   ? 'Takibimde Kayıtlı — Süreç Ekranına Git'
-                  : 'Başvurdum! Süreç & Yedek Avcısına Ekle'}
+                  : 'Başvurdum, takibe al'}
               </Text>
             </Pressable>
           </ScrollView>

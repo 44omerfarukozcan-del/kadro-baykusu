@@ -133,17 +133,17 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
               }}
             />
             <Text style={[styles.title, { color: theme.text, flex: 1 }]}>
-              Baykuş AI Taslak Tercih Danışmanı
+              Taslak Tercih Listesi Hazırla
             </Text>
           </View>
           <View style={[styles.pillBadge, { backgroundColor: theme.goldSoft }]}>
             <Text style={{ fontSize: 11, fontWeight: '800', color: theme.goldText }}>
-              🦉 ÖSYM Stratejisi
+              ÖSYM Sıralaması
             </Text>
           </View>
         </View>
         <Text style={[styles.sub, { color: theme.textMuted }]}>
-          Puanına, bölüm koduna, 4/B durumuna ve şehir önceliğine göre hangi kadroyu kaçıncı sıraya yazmanın daha mantıklı olduğunu gerekçesiyle oluşturur.
+          Puanına, bölümüne ve istediğin şehirlere göre hangi kadroyu üste, hangisini alta yazman gerektiğini tek tek açıklar.
         </Text>
 
         {/* Kapsam Seçimi */}

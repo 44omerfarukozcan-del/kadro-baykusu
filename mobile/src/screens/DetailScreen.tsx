@@ -568,11 +568,11 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                 </Text>
               </View>
               <Text style={{ fontSize: 11, fontWeight: '800', color: theme.goldText }}>
-                🦉 Madde Kanıtlı
+                İlan maddesine göre
               </Text>
             </View>
             <Text style={[styles.bodyText, { color: theme.textMuted }]}>
-              15 sayfalık PDF'i tek tek aramak yerine aklındaki soruyu yaz; Baykuş AI resmi maddelerden ve profilinden yola çıkarak yanıtlasın.
+              Uzun kılavuzu tek tek okumakla uğraşma; merak ettiğini sor, ilanın ilgili maddesine bakıp kısa ve net cevaplayalım.
             </Text>
 
             {/* Hızlı Sorular */}

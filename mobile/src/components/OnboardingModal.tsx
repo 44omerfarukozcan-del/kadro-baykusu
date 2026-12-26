@@ -150,7 +150,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   2/3 — KPSS Puanın, Yaşın ve Şehrin
                 </Text>
                 <Text style={[styles.sub, { color: theme.textMuted }]}>
-                  Doğum tarihine göre 35 yaş sınırını gün bazlı kontrol eder, puanına göre atanma şansını hesaplarız.
+                  Doğum tarihine göre yaş şartını gün gün kontrol eder, puanına uyan ilanları çıkarırız.
                 </Text>
 
                 <Text style={[styles.lbl, { color: theme.textMuted }]}>KPSS {scoreKey} Puanın</Text>

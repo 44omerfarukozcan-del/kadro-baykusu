@@ -52,15 +52,15 @@ export const TrackScreen: React.FC<TrackScreenProps> = ({
             <Ionicons name="radio" size={20} color="#5EEAD4" />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.heroTitle}>Başvurularım & Yedek Liste Avcısı</Text>
+            <Text style={styles.heroTitle}>Başvurularım ve Kurum Duyuruları</Text>
             <Text style={styles.heroSub}>
-              Kurumların .gov.tr duyurularını takip eder; 3 günlük yedek çağrılarını kaçırmaman için kritik alarm gönderir.
+              Başvurduğun kurumların sonuç, mülakat ve yedek çağrı duyurularını tek yerden takip et.
             </Text>
           </View>
         </View>
         <Pressable onPress={onSimulateReserveCall} style={styles.testBtn}>
           <Ionicons name="notifications-outline" size={15} color="#FFFFFF" />
-          <Text style={styles.testBtnText}>Canlı Yedek Çağrı Alarmını Test Et</Text>
+          <Text style={styles.testBtnText}>Örnek Yedek Çağrı Bildirimi Dene</Text>
         </Pressable>
       </View>
 

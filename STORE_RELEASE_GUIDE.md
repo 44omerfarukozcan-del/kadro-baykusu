@@ -59,13 +59,14 @@ eas build -p ios --profile production
 - **Kısa Açıklama (79/80 krk):** `KPSS, Adliye, Valilik ilanları, AI tercih listesi ve Zabıt Katibi klavye testi.`
 
 ### Tam Açıklama (Google Play Government Apps Politikasına %100 Uyumlu)
-> **Kadro Baykuşu** ile Türkiye’deki tüm KPSS (Lisans P3, Önlisans P93, Ortaöğretim P94, A Grubu, EKPSS), Valilik, Kaymakamlık SYDV, Adliye, İlçe/Büyükşehir Belediyesi, İl Özel İdaresi ve İŞKUR alımlarını — **1 kontenjanlık alımlar dahil** — tek yerden takip edin!
+> **Kadro Baykuşu** ile 81 ildeki KPSS (Lisans P3, Önlisans P93, Lise P94, A Grubu, EKPSS), valilik, kaymakamlık, adliye, belediye ve İŞKUR alımlarını — 1 kontenjanlı ilanlar dahil — tek yerden takip et.
 >
-> **Neden Kadro Baykuşu?**
-> - **Milimetrik 3 Renkli Şart Matrisi:** Puan, bölüm nitelik kodu, gün bazlı yaş hesabı ve 6225 transkript bilgisayar dersi eşdeğerliğini anında analiz eder.
-> - **Baykuş AI Yapay Zeka Merkezi:** ÖSYM Merkezi Atama için gerekçeli **Taslak Tercih Listesi** oluşturur, **Ölü Tercih Denetimi** yapar, PDF/metin ilanları çözümler ve komisyon mülakat provası yaptırır.
-> - **4/B 1 Yıl Ceza Kalkanı & Yedek Liste Avcısı:** Hatalı istifa cezasına karşı uyarır, başvuru sonrası kurum duyurularını ve yedek çağrılarını takip eder.
-> - **KPSS Araçları:** Puan/Net hesaplayıcı, Branş Sıralaması analizörü, 3 dakikalık Adliye Zabıt Katibi klavye hız testi ve tek tıkla takvime ekleme.
+> **Uygulamada Neler Var?**
+> - **Sana Uyan İlanları Hemen Gör:** Puanını, bölüm kodunu, doğum tarihini ve şehir tercihini gir; hangi ilana başvurabileceğini, hangisinde 1 şartının eksik kaldığını tek bakışta gör.
+> - **Taslak Tercih Listesi ve Mülakat Provası:** ÖSYM merkezi atamalarda puanına göre taslak tercih sırası çıkar, sözlü mülakatlar için pratik yap.
+> - **Zabıt Katibi Klavye Testi:** 3 dakikalık 90 kelime barajlı F/Q klavye hız testi, imlasız/imlalı çalışma ve anlık hata takibi.
+> - **Kamu Mülakatı Denemeleri:** Her açılışta değişen Doğru/Yanlış ve 4 şıklı sorular, süreli deneme sınavları ve yanlış yaptığın soruların çözümleriyle biriktiği hata defteri.
+> - **4/B Uyarıları ve Başvuru Takibi:** 4/B 1 yıl bekleme kuralını hatırlatır, başvurduğun kurumların sonuç ve yedek duyurularını takip etmene yardımcı olur.
 >
-> **ÖNEMLİ SORUMLULUK REDDİ (DEVLET KURUMU DEĞİLDİR):**
-> Kadro Baykuşu hiçbir devlet kurumunun, T.C. Cumhurbaşkanlığının, ÖSYM’nin veya İŞKUR’un resmi uygulaması değildir ve hiçbir kamu kurumunu temsil etmez. Tüm ilan bilgileri kamuya açık resmi kaynaklardan (`kamuilan.sbb.gov.tr`, `kariyerkapisi.cbiko.gov.tr`, `ais.osym.gov.tr`, `ilan.gov.tr`, `resmigazete.gov.tr`, `esube.iskur.gov.tr`, `vakifilan.aile.gov.tr`, `pgm.adalet.gov.tr`) derlenir. Başvurular doğrudan ilgili resmi `.gov.tr` / `.bel.tr` adresine yönlendirilir; uygulama içinden T.C. kimlik numarası veya ücret talep edilmez.
+> **ÖNEMLİ BİLGİLENDİRME (DEVLET KURUMU DEĞİLDİR):**
+> Kadro Baykuşu hiçbir devlet kurumunun, T.C. Cumhurbaşkanlığının, ÖSYM’nin veya İŞKUR’un resmi uygulaması değildir ve hiçbir kamu kurumunu temsil etmez. İlan bilgileri kamuya açık resmi kaynaklardan (`kamuilan.sbb.gov.tr`, `kariyerkapisi.cbiko.gov.tr`, `ais.osym.gov.tr`, `ilan.gov.tr`, `resmigazete.gov.tr`, `esube.iskur.gov.tr`, `vakifilan.aile.gov.tr`, `pgm.adalet.gov.tr`) derlenir. Başvurular doğrudan ilgili kurumun resmi `.gov.tr` / `.bel.tr` adresinden yapılır; uygulama içinden T.C. kimlik numarası veya başvuru ücreti istenmez.
