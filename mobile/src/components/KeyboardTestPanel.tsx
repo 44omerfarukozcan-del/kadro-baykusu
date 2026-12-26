@@ -484,7 +484,11 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
         </View>
 
         {/* Canlı Kelime-Kelime Renklendirmeli Metin Kutusu */}
-        <View style={[styles.passageBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+        <ScrollView
+          nestedScrollEnabled
+          style={[styles.passageBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+          contentContainerStyle={{ paddingBottom: 8 }}
+        >
           <Text style={[styles.passageText, { color: theme.text }]}>
             {targetWords.map((w, i) => {
               const st = analysis.statuses[i];
@@ -514,7 +518,7 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
               );
             })}
           </Text>
-        </View>
+        </ScrollView>
 
         {/* Yazma Alanı */}
         <TextInput
@@ -757,7 +761,7 @@ const styles = StyleSheet.create({
   progressHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   progressTrack: { height: 8, borderRadius: 999, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 999 },
-  passageBox: { borderRadius: 12, borderWidth: 1, padding: 11, maxHeight: 170 },
+  passageBox: { borderRadius: 12, borderWidth: 1, padding: 11, height: 156, overflow: 'hidden' },
   passageText: { fontSize: 13, lineHeight: 21 },
   inputArea: {
     borderWidth: 1.4,

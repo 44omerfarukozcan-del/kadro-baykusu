@@ -963,7 +963,7 @@ export const InterviewPrepPanel: React.FC<InterviewPrepPanelProps> = ({
               🏆 Süreli Toplu Mülakat Deneme Sınavları
             </Text>
             <Text style={{ fontSize: 12.5, color: theme.textMuted, lineHeight: 18 }}>
-              Her sınav açıldığında sorular yeniden karıştırılır. Sınav sonunda 100 üzerinden puanın ve **her yanlış sorunun altında ayrıntılı çözümü** çıkar.
+              Her sınav açıldığında sorular yeniden karıştırılır. Sınav sonunda 100 üzerinden puanın ve her yanlış sorunun altında ayrıntılı çözümü çıkar.
             </Text>
 
             {BULK_EXAMS.map((exam) => {
