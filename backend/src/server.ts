@@ -173,15 +173,19 @@ if (fs.existsSync(webDistDir)) {
 // AI günlük kota koruyucu (maliyet & hız güvenliği)
 const aiLimiter = createAiRateLimiter(db, Number(process.env.AI_DAILY_LIMIT) || 80);
 
-// Canlı resmi kaynak durumu (T.C. SBB Kamu İlan + T.C. Resmî Gazete)
+// Canlı resmi kaynak durumu (SBB Kamu İlan + ÇŞİDB Yerel Yönetimler + Adalet PGM/CTE + Resmî Gazete)
 let realFeedStatus = {
   sbbCount: 0,
+  csbCount: 0,
+  adaletCount: 0,
   rgCount: 0,
   lastSyncedAt: null as string | null,
 };
 
 async function syncRealGovernmentAnnouncements(): Promise<{
   sbbCount: number;
+  csbCount: number;
+  adaletCount: number;
   rgCount: number;
   totalActive: number;
 }> {
@@ -191,16 +195,26 @@ async function syncRealGovernmentAnnouncements(): Promise<{
     const summary = await db.syncRealOfficialAnnouncements(fetched.announcements, todayIso);
     realFeedStatus = {
       sbbCount: fetched.sbbCount,
+      csbCount: fetched.csbCount,
+      adaletCount: fetched.adaletCount,
       rgCount: fetched.rgCount,
       lastSyncedAt: new Date().toISOString(),
     };
     console.log(
-      `[Canlı Resmî İlanlar] SBB: ${fetched.sbbCount} • Resmî Gazete: ${fetched.rgCount} • Silinen eski/demo: ${summary.removedCount} • Toplam aktif gerçek ilan: ${summary.totalActive}`
+      `[Canlı Resmî İlanlar] SBB: ${fetched.sbbCount} • Yerel Yönetimler (Belediye): ${fetched.csbCount} • Adalet PGM/CTE: ${fetched.adaletCount} • Resmî Gazete: ${fetched.rgCount} • Silinen eski/demo: ${summary.removedCount} • Toplam aktif gerçek ilan: ${summary.totalActive}`
     );
-    return { sbbCount: fetched.sbbCount, rgCount: fetched.rgCount, totalActive: summary.totalActive };
+    return {
+      sbbCount: fetched.sbbCount,
+      csbCount: fetched.csbCount,
+      adaletCount: fetched.adaletCount,
+      rgCount: fetched.rgCount,
+      totalActive: summary.totalActive,
+    };
   }
   return {
     sbbCount: realFeedStatus.sbbCount,
+    csbCount: realFeedStatus.csbCount,
+    adaletCount: realFeedStatus.adaletCount,
     rgCount: realFeedStatus.rgCount,
     totalActive: db.listAnnouncements().length,
   };
@@ -238,7 +252,7 @@ app.get('/api/health', (_req, res) => {
         ? 'Kadro Baykuşu API (PostgreSQL Bulut Kalıcı • %100 Gerçek İlanlar)'
         : 'Kadro Baykuşu API (SQLite Yerel • %100 Gerçek İlanlar)',
     dbMode,
-    aiMode: process.env.GEMINI_API_KEY?.trim() ? 'gemini' : 'baykus-ai-local',
+    aiMode: process.env.GEMINI_API_KEY?.trim() ? 'baykus-ai-cloud' : 'baykus-ai-local',
     mailMode: process.env.RESEND_API_KEY?.trim()
       ? 'resend'
       : process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()
@@ -909,7 +923,7 @@ async function startServer() {
       db.getDbMode() === 'postgres-cloud' ? 'PostgreSQL Bulut Kalıcı' : 'SQLite Yerel';
     console.log(
       `[Kadro Baykuşu API] http://localhost:${PORT} (${modeLabel}: ${db.getStats().announcementsCount} gerçek resmî ilan • Admin: /admin • KVKK: /privacy • AI: ${
-        process.env.GEMINI_API_KEY?.trim() ? 'Gemini Canlı' : 'Baykuş AI Yerel Motor'
+        process.env.GEMINI_API_KEY?.trim() ? 'Baykuş AI Bulut' : 'Baykuş AI Yerel Motor'
       })`
     );
   });
