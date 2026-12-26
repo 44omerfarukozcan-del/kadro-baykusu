@@ -280,14 +280,18 @@ function inferCategory(inst: string, title: string): InstitutionCategory {
 }
 
 function extractQuota(title: string): number {
-  const m = title
-    .toLocaleLowerCase('tr-TR')
-    .match(
-      /\b(\d{1,5})\s+(?:adet\s+)?(?:sözleşmeli|sürekli|kadrolu|personel|memur|işçi|müfettiş|uzman|denetçi|kontrolör|komiser|mühendis|mimar|veri|muhasebeci|destek|bilişim|gemi|içişleri|çevre|hazine|vergi|diyanet|din|stajyer|itfaiye|zabıta|zabıt|infaz|mübaşir|restoratör|alacak|alınacak)/
-    );
+  const low = title.toLocaleLowerCase('tr-TR');
+  const parenKisi = low.match(/\(\s*(\d{1,5})\s*(?:kişi|adet|personel|kadro)\s*\)/);
+  if (parenKisi) return Math.max(1, Number(parenKisi[1]));
+  const m = low.match(
+    /\b(\d{1,5})\s+(?:adet\s+)?(?:kişi|sözleşmeli|sürekli|kadrolu|personel|memur|işçi|müfettiş|uzman|denetçi|kontrolör|komiser|mühendis|mimar|veri|muhasebeci|destek|bilişim|gemi|içişleri|çevre|hazine|vergi|diyanet|din|stajyer|itfaiye|zabıta|zabıt|infaz|mübaşir|restoratör|alacak|alınacak)/
+  );
   if (m) return Math.max(1, Number(m[1]));
-  const leading = title.match(/^(\d{1,5})\b/);
-  if (leading) return Math.max(1, Number(leading[1]));
+  // Yıl ifadelerini (örn. "2026 Yılı", "2026/5 Dönem") kontenjan sanma!
+  if (!/^(?:202\d|203\d)\s*(?:yıl|\/|dönem|sayılı)/.test(low)) {
+    const leading = title.match(/^(\d{1,5})\b/);
+    if (leading && Number(leading[1]) < 2000) return Math.max(1, Number(leading[1]));
+  }
   return 1;
 }
 
@@ -616,8 +620,10 @@ export async function fetchLiveSbbAnnouncements(limit = 110): Promise<Announceme
     // İptal ve tek başına düzeltme duyurularını aktif alım listesinden ayıkla
     if (/\biptal\b|iptali|iptal edilmiştir|düzeltme ilanı/.test(lowTitleCheck)) continue;
 
-    const dedupKey = `${rawInst}|${rawTitle}|${rawDateRange}`
+    // Slider ve düz metin arasında kurum/başlık bölünme farkı olsa da aynı ilanı tekilleştir
+    const dedupKey = `${rawInst} ${rawTitle}|${rawDateRange}`
       .toLocaleLowerCase('tr-TR')
+      .replace(/[^a-zçğıöşü0-9|]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     if (seenKeys.has(dedupKey)) continue;
@@ -634,7 +640,7 @@ export async function fetchLiveSbbAnnouncements(limit = 110): Promise<Announceme
       .trim();
     if (/^\d{1,5}$/.test(titleStripped)) {
       titleStripped = `${titleStripped} personel alımı`;
-    } else if (!/alım|sınav|ilan/.test(titleStripped)) {
+    } else if (!/alım|sınav|ilan|temin/.test(titleStripped)) {
       titleStripped = `${titleStripped} alımı`;
     }
     const titleClean = toTitleCaseTr(titleStripped);
@@ -1263,19 +1269,235 @@ export async function fetchLiveResmiGazeteAnnouncements(
   return results;
 }
 
+const ALL_81_VALILIK: Array<[string, string]> = [
+  ['Adana', 'adana'], ['Adıyaman', 'adiyaman'], ['Afyonkarahisar', 'afyonkarahisar'], ['Ağrı', 'agri'],
+  ['Aksaray', 'aksaray'], ['Amasya', 'amasya'], ['Ankara', 'ankara'], ['Antalya', 'antalya'],
+  ['Ardahan', 'ardahan'], ['Artvin', 'artvin'], ['Aydın', 'aydin'], ['Balıkesir', 'balikesir'],
+  ['Bartın', 'bartin'], ['Batman', 'batman'], ['Bayburt', 'bayburt'], ['Bilecik', 'bilecik'],
+  ['Bingöl', 'bingol'], ['Bitlis', 'bitlis'], ['Bolu', 'bolu'], ['Burdur', 'burdur'],
+  ['Bursa', 'bursa'], ['Çanakkale', 'canakkale'], ['Çankırı', 'cankiri'], ['Çorum', 'corum'],
+  ['Denizli', 'denizli'], ['Diyarbakır', 'diyarbakir'], ['Düzce', 'duzce'], ['Edirne', 'edirne'],
+  ['Elazığ', 'elazig'], ['Erzincan', 'erzincan'], ['Erzurum', 'erzurum'], ['Eskişehir', 'eskisehir'],
+  ['Gaziantep', 'gaziantep'], ['Giresun', 'giresun'], ['Gümüşhane', 'gumushane'], ['Hakkari', 'hakkari'],
+  ['Hatay', 'hatay'], ['Iğdır', 'igdir'], ['Isparta', 'isparta'], ['İstanbul', 'istanbul'],
+  ['İzmir', 'izmir'], ['Kahramanmaraş', 'kahramanmaras'], ['Karabük', 'karabuk'], ['Karaman', 'karaman'],
+  ['Kars', 'kars'], ['Kastamonu', 'kastamonu'], ['Kayseri', 'kayseri'], ['Kırıkkale', 'kirikkale'],
+  ['Kırklareli', 'kirklareli'], ['Kırşehir', 'kirsehir'], ['Kilis', 'kilis'], ['Kocaeli', 'kocaeli'],
+  ['Konya', 'konya'], ['Kütahya', 'kutahya'], ['Malatya', 'malatya'], ['Manisa', 'manisa'],
+  ['Mardin', 'mardin'], ['Mersin', 'mersin'], ['Muğla', 'mugla'], ['Muş', 'mus'],
+  ['Nevşehir', 'nevsehir'], ['Niğde', 'nigde'], ['Ordu', 'ordu'], ['Osmaniye', 'osmaniye'],
+  ['Rize', 'rize'], ['Sakarya', 'sakarya'], ['Samsun', 'samsun'], ['Siirt', 'siirt'],
+  ['Sinop', 'sinop'], ['Sivas', 'sivas'], ['Şanlıurfa', 'sanliurfa'], ['Şırnak', 'sirnak'],
+  ['Tekirdağ', 'tekirdag'], ['Tokat', 'tokat'], ['Trabzon', 'trabzon'], ['Tunceli', 'tunceli'],
+  ['Uşak', 'usak'], ['Van', 'van'], ['Yalova', 'yalova'], ['Yozgat', 'yozgat'], ['Zonguldak', 'zonguldak'],
+];
+
+const SHORT_TR_MONTHS: Record<string, number> = {
+  oca: 1, şub: 2, sub: 2, mar: 3, nis: 4, may: 5, haz: 6,
+  tem: 7, ağu: 8, agu: 8, eyl: 9, eki: 10, kas: 11, ara: 12,
+};
+
+/**
+ * 5) 81 İl Valiliği Resmî Duyuru Portalları (www.<il>.gov.tr/duyurular)
+ *    Tüm 81 Valilikten yerel Valilik, SYDV (Sosyal Yardımlaşma Vakfı) ve İŞKUR İUP / TYP personel alımlarını
+ *    paralel olarak (~3 sn) CANLI tarar!
+ */
+export async function fetchLive81ValilikAnnouncements(limit = 35): Promise<Announcement[]> {
+  const todayIso = getTodayTurkeyIso();
+  const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
+  const results: Announcement[] = [];
+  const seenUrls = new Set<string>();
+
+  for (let i = 0; i < ALL_81_VALILIK.length && results.length < limit; i += 20) {
+    const batch = ALL_81_VALILIK.slice(i, i + 20);
+    const settled = await Promise.allSettled(
+      batch.map(async ([city, slug]) => {
+        const url = `https://www.${slug}.gov.tr/duyurular`;
+        const res = await fetch(url, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!res.ok) return [];
+        const html = await res.text();
+        const found: Announcement[] = [];
+        const cardRe =
+          /<div class="day">\s*(\d{1,2})\s*<\/div>\s*<div class="month">\s*([^<]+?)\s*<\/div>[\s\S]{0,220}?<a[^>]*class="[^"]*announce-text[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+
+        for (const m of html.matchAll(cardRe)) {
+          const rawHref = m[3].trim();
+          // Merkezi bakanlık kopyalarını (-merkezicerik) 81 kez tekrarlamamak için atla
+          if (rawHref.includes('merkezicerik')) continue;
+
+          const day = Number(m[1]);
+          const monParts = m[2].trim().split(/\s+/);
+          const mon = SHORT_TR_MONTHS[(monParts[0] || '').toLocaleLowerCase('tr-TR').slice(0, 3)];
+          const yr = Number(monParts[1]);
+          if (!mon || !yr || day < 1 || day > 31) continue;
+
+          const publishDate = `${yr}-${pad2(mon)}-${pad2(day)}`;
+          const ageDays = Math.floor((todayMs - Date.parse(`${publishDate}T00:00:00Z`)) / 86400000);
+          if (ageDays > 21 || ageDays < -2) continue;
+
+          const rawTitle = decodeHtmlEntities(m[4].replace(/<[^>]+>/g, ' '));
+          const low = rawTitle.toLocaleLowerCase('tr-TR');
+
+          const isRecruit =
+            /(?:personel alım|memur alım|işçi alım|sözleşmeli personel|işgücü uyum|\biup\b|\btyp\b|toplum yararına|sydv.*(?:alım|personel|koordinatör|ilan)|sosyal yardımlaşma.*(?:alım|personel|koordinatör)|işkur.*(?:alım|ilan)|bekçi alım|koruma ve güvenlik görevlisi|destek personeli|sınav ilan|kadro alım|koordinatörü alım)/.test(
+              low
+            );
+          const isNoise =
+            /(?:sonuç|kura sonuç|yerleştirme|mülakat sonuç|mülakat listesi|aday belirlemesine|sınav listesi|sınav giriş|kazananlar|görevde yükselme|mütevelli heyet|faaliyet raporu|iptal|ihale|satış|kiralama|ipard|güvenlik tedbir|kar tatili|fırtına|genel emir|nüfus müdürlüğ)/.test(
+              low
+            );
+          if (!isRecruit || isNoise) continue;
+
+          const fullUrl = rawHref.startsWith('//')
+            ? `https:${rawHref}`
+            : rawHref.startsWith('http')
+              ? rawHref
+              : `https://www.${slug}.gov.tr/${rawHref.replace(/^\//, '')}`;
+          if (seenUrls.has(fullUrl)) continue;
+          seenUrls.add(fullUrl);
+
+          const isIskurProgram = /işgücü uyum|\biup\b|\btyp\b|toplum yararına|işkur|işçi/.test(low);
+          const isSydv = /sydv|sosyal yardımlaşma|adem/.test(low);
+          const quota = extractQuota(rawTitle);
+          const deadlineDate = new Date(Date.parse(`${publishDate}T00:00:00Z`) + 21 * 86400000)
+            .toISOString()
+            .slice(0, 10);
+          if (deadlineDate < todayIso) continue;
+
+          const idHash = crypto.createHash('sha1').update(fullUrl).digest('hex').slice(0, 12);
+          const instName = isSydv
+            ? `${city} Valiliği • SYDV (Sosyal Yardımlaşma Vakfı)`
+            : `${city} Valiliği`;
+
+          found.push({
+            id: `val-${idHash}`,
+            institution: instName,
+            institutionShort: isSydv ? `${city} Valiliği SYDV` : `${city} Valiliği`,
+            institutionCategory: 'valilik',
+            title: rawTitle,
+            positionCode: `VAL-${idHash.slice(0, 6).toUpperCase()}`,
+            statusType: isIskurProgram
+              ? 'İŞKUR Kamu Programı (İUP / TYP / İşçi)'
+              : isSydv
+                ? 'SYDV Sözleşmeli Personel'
+                : 'Valilik Resmî Personel İlanı',
+            statusCode: isIskurProgram ? 'iskur' : '4b',
+            isCentralAtama: false,
+            isEkpss: /ekpss|engelli/.test(low),
+            eduReq: isIskurProgram ? 'ortaogretim' : 'lisans',
+            allowsHigherEdu: true,
+            acceptedDeptCodes: ['ANY'],
+            qualCodes: isIskurProgram ? ['İŞKUR'] : ['4001', '3001', '2001'],
+            scoreType: isIskurProgram ? 'KPSS_SIZ' : 'P3',
+            minScore: isIskurProgram ? 0 : 60,
+            quota,
+            interview: !isIskurProgram,
+            interviewMultiplier: isIskurProgram ? 0 : 5,
+            maxAge: isIskurProgram ? 65 : 35,
+            ageCutoffMode: 'deadline_date',
+            ageCutoffLabel: `${city} Valiliği resmî duyuru metnindeki yaş şartı geçerlidir`,
+            needs6225: false,
+            allowsTranscriptFor6225: true,
+            requiredLicenses: [],
+            minYds: null,
+            genderReq: 'any',
+            requiresMilitaryDoneOrExempt: false,
+            residenceCityReq: city,
+            cities: [city],
+            publishDate,
+            deadlineDate,
+            deadlineTime: '17:00',
+            salaryMinNet: isIskurProgram ? 30000 : 48000,
+            salaryMaxNet: isIskurProgram ? 44000 : 58000,
+            salaryNote: isIskurProgram
+              ? 'İŞKUR İUP/TYP veya kamu işçisi ödenek/maaş bilgisi resmî duyuruda yer alır.'
+              : 'Tahmini yerel vakıf/valilik personel maaş aralığıdır.',
+            workMode: `${city} • Resmî Valilik Duyurusu (${publishDate})`,
+            sourceLabel: `${city} Valiliği`,
+            sourceDomain: `${slug}.gov.tr`,
+            officialApplyUrl: isIskurProgram
+              ? 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx'
+              : fullUrl,
+            officialPdfUrl: fullUrl,
+            verifiedAtIso: new Date().toISOString(),
+            amendmentNote: `${slug}.gov.tr/duyurular resmi Valilik sayfasından canlı çekildi`,
+            hasTekzip: false,
+            summary: `${instName} resmi duyurularında ${publishDate} tarihinde yayımlanan "${rawTitle}" ilanı.${
+              isIskurProgram ? ' Başvurular İŞKUR e-Şube veya ilgili il müdürlüğü üzerinden yapılır.' : ''
+            }`,
+            fullDescription: `${instName} tarafından ${publishDate} tarihinde resmî Valilik duyurularında (${slug}.gov.tr) yayımlanan güncel alım ilanıdır.\n\n• Şehir / İkamet: ${city}\n• Kontenjan: ${quota} kişi\n• Kaynak: ${fullUrl}\n\nBaşvuru tarihleri, ikamet ve özel belgeler için doğrudan Valilik duyuru sayfasını açabilirsiniz.`,
+            generalConditions: [
+              `${city} Valiliği duyurusunda belirtilen genel ve ikamet şartlarını taşımak.`,
+            ],
+            specialConditions: [
+              isIskurProgram
+                ? 'İŞKUR İşgücü Uyum Programı (İUP) / TYP başvuruları e-Şube veya ALO 170 üzerinden alınır.'
+                : 'SYDV / Valilik başvuru şartları ve istenen evraklar resmî duyuru sayfasındadır.',
+            ],
+            documents: [
+              {
+                id: `${idHash}-d1`,
+                name: `${city} Valiliği Resmî Duyuru Sayfası`,
+                edevletPath: fullUrl,
+                mandatory: true,
+              },
+            ],
+            historicalCutoffs: [],
+            poolScores: [],
+            clauses: [
+              {
+                clauseRef: `${city} Valiliği (${publishDate})`,
+                keywords: ['valilik', 'sydv', 'işkur', 'iup', 'başvuru'],
+                text: `${instName} — ${rawTitle} (${fullUrl}).`,
+              },
+            ],
+            institutionRating: 4.3,
+            perks: [
+              `${city} Valiliği Resmî`,
+              isIskurProgram ? 'İŞKUR / KPSS’siz' : isSydv ? 'SYDV Yerel İlan' : '81 İl Valilik Radarı',
+            ],
+            sampleInterviewQuestions: isIskurProgram
+              ? []
+              : ['Sosyal Yardımlaşma ve Dayanışma Vakıflarının (SYDV) temel görevleri nelerdir?'],
+            communityNotes: [],
+          });
+        }
+        return found;
+      })
+    );
+
+    for (const item of settled) {
+      if (item.status === 'fulfilled') {
+        for (const a of item.value) {
+          results.push(a);
+          if (results.length >= limit) break;
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
 /**
  * Tüm canlı resmi kaynakları tek seferde çeker ve çift kayıtları temizler:
- * 1) T.C. SBB Kamu İlan (kamuilan.sbb.gov.tr)
- * 2) T.C. ÇŞİDB Yerel Yönetimler GM — 81 İl Belediye & İl Özel İdaresi (yerelyonetimler.csb.gov.tr)
- * 3) T.C. Adalet Bakanlığı PGM & CTE — Adliye & Cezaevi Alımları (pgm/cte.adalet.gov.tr)
- * 4) T.C. Resmî Gazete — Son 3 günün Çeşitli İlanları (resmigazete.gov.tr)
+ * 1) T.C. SBB Kamu İlan (kamuilan.sbb.gov.tr — Bakanlık, Belediye, Adalet, Üniversite, KİT, İŞKUR Sürekli İşçi)
+ * 2) 81 İl Valiliği Duyuruları (www.<il>.gov.tr/duyurular — Valilik, SYDV, İŞKUR İUP/TYP)
+ * 3) T.C. ÇŞİDB Yerel Yönetimler GM — 81 İl Belediye & İl Özel İdaresi (yerelyonetimler.csb.gov.tr)
+ * 4) T.C. Adalet Bakanlığı PGM & CTE — Adliye & Cezaevi Alımları (pgm/cte.adalet.gov.tr)
+ * 5) T.C. Resmî Gazete — Son 3 günün Çeşitli İlanları (resmigazete.gov.tr)
  */
 export async function fetchAllLiveOfficialAnnouncements(): Promise<{
   announcements: Announcement[];
   sbbCount: number;
+  valilikCount: number;
   csbCount: number;
   adaletCount: number;
   rgCount: number;
+  iskurCount: number;
   errors: string[];
 }> {
   const errors: string[] = [];
@@ -1302,11 +1524,15 @@ export async function fetchAllLiveOfficialAnnouncements(): Promise<{
     }
   }
 
-  const [csbRes, adaletRes, rgRes] = await Promise.allSettled([
+  const [valilikRes, csbRes, adaletRes, rgRes] = await Promise.allSettled([
+    fetchLive81ValilikAnnouncements(35),
     fetchLiveCsbYerelYonetimlerAnnouncements(seenInstKeys, 20),
     fetchLiveAdaletPgmCteAnnouncements(seenAdaletKeys, 10),
     fetchLiveResmiGazeteAnnouncements(seenInstKeys, 16),
   ]);
+
+  const valilik = valilikRes.status === 'fulfilled' ? valilikRes.value : [];
+  if (valilikRes.status === 'rejected') errors.push(`81 Valilik: ${String(valilikRes.reason)}`);
 
   const csb = csbRes.status === 'fulfilled' ? csbRes.value : [];
   if (csbRes.status === 'rejected') errors.push(`Yerel Yönetimler: ${String(csbRes.reason)}`);
@@ -1317,12 +1543,17 @@ export async function fetchAllLiveOfficialAnnouncements(): Promise<{
   const rg = rgRes.status === 'fulfilled' ? rgRes.value : [];
   if (rgRes.status === 'rejected') errors.push(`Resmî Gazete: ${String(rgRes.reason)}`);
 
+  const combined = [...sbb, ...valilik, ...csb, ...adalet, ...rg];
+  const iskurCount = combined.filter((a) => a.statusCode === 'iskur').length;
+
   return {
-    announcements: [...sbb, ...csb, ...adalet, ...rg],
+    announcements: combined,
     sbbCount: sbb.length,
+    valilikCount: valilik.length,
     csbCount: csb.length,
     adaletCount: adalet.length,
     rgCount: rg.length,
+    iskurCount,
     errors,
   };
 }

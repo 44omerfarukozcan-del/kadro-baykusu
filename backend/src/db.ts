@@ -182,11 +182,21 @@ export class KadroDatabase {
     todayIso: string
   ): Promise<{ addedOrUpdated: number; removedCount: number; totalActive: number }> {
     let removedCount = 0;
+    const freshIds = new Set(liveAnnouncements.map((a) => a.id));
+    // Hangi otomatik kaynaklar bu turda taze veri döndürdüyse, o kaynağın artık geçersiz/çift eski kayıtlarını temizle
+    const autoPrefixes = ['sbb-', 'val-', 'csb-', 'adl-', 'rg-'];
+    const activeAutoPrefixes = new Set(
+      autoPrefixes.filter((pfx) => liveAnnouncements.some((a) => a.id.startsWith(pfx)))
+    );
+
     const current = this.listAnnouncements();
     for (const ann of current) {
       const isDemo = DEMO_ANNOUNCEMENT_IDS.has(ann.id);
       const isExpired = Boolean(ann.deadlineDate && ann.deadlineDate < todayIso);
-      if (isDemo || isExpired) {
+      const staleAuto =
+        autoPrefixes.some((pfx) => ann.id.startsWith(pfx) && activeAutoPrefixes.has(pfx)) &&
+        !freshIds.has(ann.id);
+      if (isDemo || isExpired || staleAuto) {
         if (this.deleteAnnouncement(ann.id)) {
           removedCount += 1;
         }

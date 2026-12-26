@@ -173,20 +173,24 @@ if (fs.existsSync(webDistDir)) {
 // AI günlük kota koruyucu (maliyet & hız güvenliği)
 const aiLimiter = createAiRateLimiter(db, Number(process.env.AI_DAILY_LIMIT) || 80);
 
-// Canlı resmi kaynak durumu (SBB Kamu İlan + ÇŞİDB Yerel Yönetimler + Adalet PGM/CTE + Resmî Gazete)
+// Canlı resmi kaynak durumu (SBB Kamu İlan + 81 Valilik + ÇŞİDB Yerel Yönetimler + Adalet PGM/CTE + Resmî Gazete)
 let realFeedStatus = {
   sbbCount: 0,
+  valilikCount: 0,
   csbCount: 0,
   adaletCount: 0,
   rgCount: 0,
+  iskurCount: 0,
   lastSyncedAt: null as string | null,
 };
 
 async function syncRealGovernmentAnnouncements(): Promise<{
   sbbCount: number;
+  valilikCount: number;
   csbCount: number;
   adaletCount: number;
   rgCount: number;
+  iskurCount: number;
   totalActive: number;
 }> {
   const todayIso = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -195,27 +199,33 @@ async function syncRealGovernmentAnnouncements(): Promise<{
     const summary = await db.syncRealOfficialAnnouncements(fetched.announcements, todayIso);
     realFeedStatus = {
       sbbCount: fetched.sbbCount,
+      valilikCount: fetched.valilikCount,
       csbCount: fetched.csbCount,
       adaletCount: fetched.adaletCount,
       rgCount: fetched.rgCount,
+      iskurCount: fetched.iskurCount,
       lastSyncedAt: new Date().toISOString(),
     };
     console.log(
-      `[Canlı Resmî İlanlar] SBB: ${fetched.sbbCount} • Yerel Yönetimler (Belediye): ${fetched.csbCount} • Adalet PGM/CTE: ${fetched.adaletCount} • Resmî Gazete: ${fetched.rgCount} • Silinen eski/demo: ${summary.removedCount} • Toplam aktif gerçek ilan: ${summary.totalActive}`
+      `[Canlı Resmî İlanlar] SBB: ${fetched.sbbCount} • 81 Valilik/SYDV: ${fetched.valilikCount} • Yerel Yönetimler (Belediye): ${fetched.csbCount} • Adalet PGM/CTE: ${fetched.adaletCount} • Resmî Gazete: ${fetched.rgCount} • İŞKUR/İşçi: ${fetched.iskurCount} • Temizlenen eski/çift: ${summary.removedCount} • Toplam aktif gerçek ilan: ${summary.totalActive}`
     );
     return {
       sbbCount: fetched.sbbCount,
+      valilikCount: fetched.valilikCount,
       csbCount: fetched.csbCount,
       adaletCount: fetched.adaletCount,
       rgCount: fetched.rgCount,
+      iskurCount: fetched.iskurCount,
       totalActive: summary.totalActive,
     };
   }
   return {
     sbbCount: realFeedStatus.sbbCount,
+    valilikCount: realFeedStatus.valilikCount,
     csbCount: realFeedStatus.csbCount,
     adaletCount: realFeedStatus.adaletCount,
     rgCount: realFeedStatus.rgCount,
+    iskurCount: realFeedStatus.iskurCount,
     totalActive: db.listAnnouncements().length,
   };
 }

@@ -133,13 +133,15 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         if (chip === 'mulakatsiz' && a.interview) return false;
         if (chip === '4a' && a.statusCode !== '4a' && a.statusCode !== 'a_grubu') return false;
         if (chip === '4b' && a.statusCode !== '4b') return false;
-        if (chip === 'iskur' && a.statusCode !== 'iskur') return false;
+        if (chip === 'iskur' && a.statusCode !== 'iskur' && a.scoreType !== 'KPSS_SIZ') return false;
         if (chip === 'merkezi' && !a.isCentralAtama) return false;
         if (chip === 'ekpss' && !a.isEkpss) return false;
         if (
           chip === 'city' &&
           !a.cities.includes(profile.residenceCity) &&
-          !a.cities.includes('Tüm Türkiye')
+          !a.cities.includes('Tüm Türkiye') &&
+          !a.cities.includes('81 İl') &&
+          !a.cities.includes('Türkiye Geneli')
         ) {
           return false;
         }
@@ -241,7 +243,10 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
               ]}
             />
             <Text style={[styles.syncText, { color: theme.textMuted }]} numberOfLines={1}>
-              {backendConnected ? '7 resmi kaynak güncel' : 'İlanlar hazır'} • 81 İl • {lastSyncedAt}
+              {backendConnected
+                ? 'SBB • 81 Valilik • Belediye • Adalet • İŞKUR • Resmî Gazete'
+                : 'Resmî ilanlar hazır'}{' '}
+              • {lastSyncedAt}
             </Text>
           </Pressable>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -389,6 +394,46 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
                 </Text>
               </View>
             ))}
+          </View>
+        )}
+
+        {/* İŞKUR veya Valilik & SYDV seçildiğinde e-Devlet kapılı portallara tek tıkla doğrudan erişim */}
+        {(chip === 'iskur' || chip === 'valilik') && (
+          <View
+            style={[
+              styles.portalQuickBox,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.portalQuickTitle, { color: theme.text }]}>
+                {chip === 'iskur'
+                  ? 'İŞKUR e-Şube Canlı Kamu İşçi & İUP İlanları'
+                  : '81 İl Valiliği + e-Devlet SYDV Vakıf İlanları'}
+              </Text>
+              <Text style={[styles.portalQuickSub, { color: theme.textMuted }]}>
+                {chip === 'iskur'
+                  ? 'SBB ve 81 Valilikten gelen sürekli işçi / İUP ilanları aşağıda. Tüm e-Şube kamu ilanlarına tek tıkla ulaş:'
+                  : '81 Valiliğin herkese açık SYDV/personel duyuruları otomatik taranır. e-Devlet girişli SYDV portalı için:'}
+              </Text>
+            </View>
+            <View style={styles.portalQuickBtns}>
+              <Pressable
+                onPress={() =>
+                  Linking.openURL(
+                    chip === 'iskur'
+                      ? 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx'
+                      : 'https://vakifilan.aile.gov.tr'
+                  )
+                }
+                style={[styles.portalBtnPrimary, { backgroundColor: theme.primary }]}
+              >
+                <Ionicons name="open-outline" size={14} color={theme.primaryText} />
+                <Text style={[styles.portalBtnPrimaryText, { color: theme.primaryText }]}>
+                  {chip === 'iskur' ? 'İŞKUR e-Şube Aç' : 'SYDV (e-Devlet) Aç'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         )}
 
@@ -588,6 +633,44 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             </View>
           </View>
         )}
+
+        {/* Resmî Devlet Portallarına Tek Tıkla Doğrudan Erişim */}
+        <View
+          style={[
+            styles.officialPortalsStrip,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}
+        >
+          <View style={{ gap: 2 }}>
+            <Text style={[styles.portalQuickTitle, { color: theme.text }]}>
+              Resmî Başvuru & Canlı İlan Portalları
+            </Text>
+            <Text style={[styles.portalQuickSub, { color: theme.textMuted }]}>
+              Otomatik taranan ilanlara ek olarak e-Devlet girişi gerektiren resmi devlet portallarına tek tıkla geç:
+            </Text>
+          </View>
+          <View style={styles.officialPortalRow}>
+            {[
+              { label: 'İŞKUR e-Şube (Kamu)', url: 'https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx', icon: 'briefcase-outline' as const },
+              { label: 'SYDV Vakıf İlan', url: 'https://vakifilan.aile.gov.tr', icon: 'business-outline' as const },
+              { label: 'Kariyer Kapısı', url: 'https://kariyerkapisi.gov.tr', icon: 'shield-checkmark-outline' as const },
+              { label: 'SBB Kamu İlan', url: 'https://kamuilan.sbb.gov.tr', icon: 'document-text-outline' as const },
+            ].map((p) => (
+              <Pressable
+                key={p.label}
+                onPress={() => Linking.openURL(p.url)}
+                style={[
+                  styles.officialPortalChip,
+                  { backgroundColor: theme.surfaceAlt, borderColor: theme.border },
+                ]}
+              >
+                <Ionicons name={p.icon} size={14} color={theme.primary} />
+                <Text style={[styles.officialPortalChipText, { color: theme.text }]}>{p.label}</Text>
+                <Ionicons name="open-outline" size={12} color={theme.textMuted} />
+              </Pressable>
+            ))}
+          </View>
+        </View>
 
         {/* Profesyonel Web Alt Bilgisi (Footer) */}
         {Platform.OS === 'web' && (
@@ -1005,6 +1088,66 @@ const styles = StyleSheet.create({
   compareClear: {
     paddingHorizontal: 6,
     paddingVertical: 4,
+  },
+  portalQuickBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 13,
+    gap: 10,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  portalQuickTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  portalQuickSub: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  portalQuickBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  portalBtnPrimary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  portalBtnPrimaryText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  officialPortalsStrip: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+    marginTop: 10,
+  },
+  officialPortalRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  officialPortalChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  officialPortalChipText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   compareGoBtn: {
     paddingHorizontal: 12,
