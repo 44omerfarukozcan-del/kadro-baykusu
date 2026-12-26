@@ -19,6 +19,7 @@ import {
   requestEmailOtp,
   verifyEmailOtp,
 } from './authService.ts';
+import { createWebCheckoutOrActivate } from './billingService.ts';
 import {
   askAboutAnnouncement,
   auditAiPreferences,
@@ -360,5 +361,26 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     db.deleteUserAccount(appleRes.user.id);
     assert.equal(getAuthenticatedUser(db, `Bearer ${appleRes.token}`), null);
     assert.equal(db.getStats().usersCount, 1);
+  });
+
+  it('Web ve Mobilde ortak 4 paketli Baykuş Pro üyeliğini hesaba bağlar ve doğrular', async () => {
+    const db = new KadroDatabase(':memory:');
+    const auth = await authenticateWithOAuth(db, {
+      provider: 'google',
+      email: 'pro.web@gmail.com',
+      fullName: 'Pro Aday',
+      providerSub: 'g-pro-1',
+    });
+    assert.equal(auth.user.subscription.active, false);
+
+    const checkout = createWebCheckoutOrActivate(db, auth.user, 'semiannual');
+    assert.equal(checkout.ok, true);
+    assert.equal(checkout.subscription?.active, true);
+    assert.equal(checkout.subscription?.planId, 'semiannual');
+
+    // Aynı token ile mobilde/webde /api/auth/me çağrıldığında Pro aktif görünmeli
+    const me = getAuthenticatedUser(db, `Bearer ${auth.token}`);
+    assert.equal(me?.user.subscription.active, true);
+    assert.equal(me?.user.subscription.planId, 'semiannual');
   });
 });

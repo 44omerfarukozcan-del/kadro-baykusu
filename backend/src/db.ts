@@ -43,6 +43,15 @@ export interface EmailOtpRecord {
   createdAt: string;
 }
 
+export interface UserSubscriptionRecord {
+  planId: 'free' | 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+  active: boolean;
+  provider: string;
+  activatedAt?: string;
+  expiresAt?: string;
+  orderRef?: string;
+}
+
 export class KadroDatabase {
   private db: DatabaseSync;
 
@@ -123,6 +132,15 @@ export class KadroDatabase {
         user_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
         expires_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS user_subscriptions (
+        user_id TEXT PRIMARY KEY,
+        plan_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        activated_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        order_ref TEXT
       );
     `);
   }
@@ -468,9 +486,70 @@ export class KadroDatabase {
     const user = this.findUserById(userId);
     if (!user) return false;
     this.db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
+    this.db.prepare('DELETE FROM user_subscriptions WHERE user_id = ?').run(userId);
     this.db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(user.email);
     const res = this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);
     return Number(res.changes) > 0;
+  }
+
+  // --- CROSS-PLATFORM PRO SUBSCRIPTIONS (WEB + iOS + ANDROID ORTAK) ---
+  getUserSubscription(userId: string): UserSubscriptionRecord {
+    const row = this.db
+      .prepare('SELECT * FROM user_subscriptions WHERE user_id = ? LIMIT 1')
+      .get(userId) as
+      | {
+          user_id: string;
+          plan_id: 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+          provider: string;
+          activated_at: string;
+          expires_at: string;
+          order_ref: string | null;
+        }
+      | undefined;
+    if (!row) {
+      return { planId: 'free', active: false, provider: 'none' };
+    }
+    const isActive = Date.parse(row.expires_at) > Date.now();
+    return {
+      planId: isActive ? row.plan_id : 'free',
+      active: isActive,
+      provider: row.provider,
+      activatedAt: row.activated_at,
+      expiresAt: row.expires_at,
+      orderRef: row.order_ref || undefined,
+    };
+  }
+
+  upsertUserSubscription(
+    userId: string,
+    planId: 'monthly' | 'quarterly' | 'semiannual' | 'yearly',
+    provider: string,
+    days: number,
+    orderRef?: string
+  ): UserSubscriptionRecord {
+    const now = new Date();
+    const existing = this.getUserSubscription(userId);
+    const baseTime =
+      existing.active && existing.expiresAt && Date.parse(existing.expiresAt) > now.getTime()
+        ? Date.parse(existing.expiresAt)
+        : now.getTime();
+    const expiresAt = new Date(baseTime + days * 24 * 60 * 60 * 1000).toISOString();
+    const activatedAt = now.toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO user_subscriptions (user_id, plan_id, provider, activated_at, expires_at, order_ref)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           plan_id = excluded.plan_id,
+           provider = excluded.provider,
+           activated_at = excluded.activated_at,
+           expires_at = excluded.expires_at,
+           order_ref = excluded.order_ref`
+      )
+      .run(userId, planId, provider, activatedAt, expiresAt, orderRef || null);
+
+    return this.getUserSubscription(userId);
   }
 
   getLatestOtpForEmail(email: string): EmailOtpRecord | null {

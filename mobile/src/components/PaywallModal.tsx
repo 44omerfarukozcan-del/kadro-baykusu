@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -83,6 +85,8 @@ interface PaywallModalProps {
   theme: ThemePalette;
   currentPlan: SubscriptionState;
   contextFeature?: string | null;
+  statusMessage?: string | null;
+  loading?: boolean;
   onClose: () => void;
   onActivatePlan: (plan: PlanOption) => void;
   onRestorePurchases: () => void;
@@ -93,6 +97,8 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
   theme,
   currentPlan,
   contextFeature,
+  statusMessage,
+  loading = false,
   onClose,
   onActivatePlan,
   onRestorePurchases,
@@ -100,6 +106,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
   const [selectedId, setSelectedId] = useState<PlanOption['id']>('semiannual');
   const selectedPlan =
     SUBSCRIPTION_PLANS.find((p) => p.id === selectedId) || SUBSCRIPTION_PLANS[2];
+  const isWeb = Platform.OS === 'web';
 
   const benefits = [
     '♾️ Sınırsız Değişen Soru Havuzu & Baykuş AI Canlı Yeni Soru Üretici',
@@ -249,24 +256,46 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
             })}
           </View>
 
+          {statusMessage && (
+            <View
+              style={[
+                styles.contextBanner,
+                { backgroundColor: theme.primarySoft, borderColor: theme.primary },
+              ]}
+            >
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.text, lineHeight: 18 }}>
+                ℹ️ {statusMessage}
+              </Text>
+            </View>
+          )}
+
           {/* Satın Alma CTA */}
           <Pressable
             onPress={() => onActivatePlan(selectedPlan)}
-            style={styles.ctaBtn}
+            disabled={loading}
+            style={[styles.ctaBtn, { opacity: loading ? 0.75 : 1 }]}
           >
-            <Text style={styles.ctaBtnText}>
-              👑 {selectedPlan.title} Başlat ({selectedPlan.priceTotal})
-            </Text>
-            <Text style={styles.ctaSubText}>
-              Google Play / App Store güvenli ödeme • İstediğin zaman iptal et
-            </Text>
+            {loading ? (
+              <ActivityIndicator color="#FFD966" size="small" />
+            ) : (
+              <>
+                <Text style={styles.ctaBtnText}>
+                  👑 {selectedPlan.title} Başlat ({selectedPlan.priceTotal})
+                </Text>
+                <Text style={styles.ctaSubText}>
+                  {isWeb
+                    ? '3D Secure Kart ile Güvenli Ödeme • Tek hesapla Web & Mobilde geçerli'
+                    : 'Google Play / App Store güvenli ödeme • İstediğin zaman iptal et'}
+                </Text>
+              </>
+            )}
           </Pressable>
 
           {/* Mağaza Zorunlu Alt Bağlantılar (App Store & Google Play Uyumu) */}
           <View style={styles.footerLinks}>
             <Pressable onPress={onRestorePurchases}>
               <Text style={{ fontSize: 12, fontWeight: '800', color: theme.primary }}>
-                Satın Alımları Geri Yükle
+                {isWeb ? 'Hesap Üyeliğini Kontrol Et' : 'Satın Alımları Geri Yükle'}
               </Text>
             </Pressable>
             <Text style={{ color: theme.textMuted }}>•</Text>
@@ -278,7 +307,9 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
           </View>
 
           <Text style={[styles.legalNote, { color: theme.textMuted }]}>
-            Abonelikler Google Play veya Apple App Store hesabınız üzerinden faturalandırılır; dönem bitiminden en az 24 saat önce iptal edilmediği sürece otomatik yenilenir. Mağaza ürün kimliği: {selectedPlan.sku}.
+            {isWeb
+              ? `Web üzerinden alınan Baykuş Pro üyeliği hesabınıza tanımlanır ve hem web sitesinde hem iPhone / Android uygulamalarında ortak kullanılır. Paket kodu: ${selectedPlan.sku}.`
+              : `Abonelikler Google Play veya Apple App Store hesabınız üzerinden faturalandırılır; dönem bitiminden en az 24 saat önce iptal edilmediği sürece otomatik yenilenir. Mağaza ürün kimliği: ${selectedPlan.sku}.`}
           </Text>
         </ScrollView>
       </View>

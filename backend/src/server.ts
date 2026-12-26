@@ -33,6 +33,12 @@ import {
   requestEmailOtp,
   verifyEmailOtp,
 } from './authService.ts';
+import {
+  createWebCheckoutOrActivate,
+  getPlanById,
+  isWebGatewayConfigured,
+  SERVER_PLANS,
+} from './billingService.ts';
 import type {
   InstitutionCategory,
   MatchEvaluation,
@@ -67,6 +73,48 @@ app.get('/privacy', (_req, res) => {
 app.get('/owl-icon.png', (_req, res) => {
   res.sendFile(path.join(publicDir, 'owl-icon.png'));
 });
+
+// Google SEO: robots.txt ve dinamik sitemap.xml (Özel alan adınız bağlandığında otomatik algılar)
+app.get('/robots.txt', (req, res) => {
+  const siteUrl = (process.env.SITE_URL?.trim() || `${req.protocol}://${req.get('host')}`).replace(
+    /\/$/,
+    ''
+  );
+  res
+    .type('text/plain')
+    .send(
+      `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/admin/\nSitemap: ${siteUrl}/sitemap.xml\n`
+    );
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const siteUrl = (process.env.SITE_URL?.trim() || `${req.protocol}://${req.get('host')}`).replace(
+    /\/$/,
+    ''
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${siteUrl}/</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>${siteUrl}/privacy</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+</urlset>`);
+});
+
+// Web Uygulaması Üretim Statik Dosyaları (backend/web-dist varsa tüm alan adında canlı web uygulaması çalışır)
+const webDistDir = path.resolve(process.cwd(), 'web-dist');
+if (fs.existsSync(webDistDir)) {
+  app.use(express.static(webDistDir, { index: 'index.html', maxAge: '1h' }));
+}
 
 // AI günlük kota koruyucu (maliyet & hız güvenliği)
 const aiLimiter = createAiRateLimiter(db, Number(process.env.AI_DAILY_LIMIT) || 80);
@@ -176,6 +224,109 @@ app.delete('/api/auth/account', (req, res) => {
   }
   db.deleteUserAccount(auth.user.id);
   res.json({ ok: true, deleted: true });
+});
+
+// --- BAYKUŞ PRO ABONELİK & WEB ÖDEME UÇLARI (WEB + iOS + ANDROID ORTAK PRO) ---
+app.get('/api/billing/plans', (_req, res) => {
+  res.json({
+    webGatewayConfigured: isWebGatewayConfigured(),
+    plans: SERVER_PLANS.map((p) => ({
+      id: p.id,
+      sku: p.sku,
+      title: p.title,
+      priceTry: p.priceTry,
+      priceLabel: p.priceLabel,
+      days: p.days,
+    })),
+  });
+});
+
+app.get('/api/billing/status', (req, res) => {
+  const auth = getAuthenticatedUser(db, req.header('authorization'));
+  if (!auth) {
+    res.status(401).json({ error: 'Oturum gerekli.' });
+    return;
+  }
+  res.json({ ok: true, subscription: db.getUserSubscription(auth.user.id) });
+});
+
+app.post('/api/billing/checkout', (req, res) => {
+  const auth = getAuthenticatedUser(db, req.header('authorization'));
+  if (!auth) {
+    res.status(401).json({
+      error: 'Web üyeliği başlatmak için önce Apple, Google veya E-posta ile giriş yapmalısınız.',
+    });
+    return;
+  }
+  const { planId } = (req.body || {}) as { planId?: string };
+  try {
+    const result = createWebCheckoutOrActivate(db, auth.user, planId || '');
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || 'Ödeme başlatılamadı.' });
+  }
+});
+
+// Mobil IAP (Apple/Google) veya Web kart ödeme onayı sonrası hesaba ortak Pro yazma
+app.post('/api/billing/sync-mobile', (req, res) => {
+  const auth = getAuthenticatedUser(db, req.header('authorization'));
+  if (!auth) {
+    res.status(401).json({ error: 'Oturum gerekli.' });
+    return;
+  }
+  const { planId, provider, orderRef } = (req.body || {}) as {
+    planId?: string;
+    provider?: string;
+    orderRef?: string;
+  };
+  const plan = getPlanById(planId || '');
+  if (!plan) {
+    res.status(400).json({ error: 'Geçersiz paket kimliği.' });
+    return;
+  }
+  const subscription = db.upsertUserSubscription(
+    auth.user.id,
+    plan.id,
+    provider || 'mobile-iap',
+    plan.days,
+    orderRef
+  );
+  res.json({ ok: true, subscription });
+});
+
+// iyzico / PayTR / Shopier Webhook: Ödeme onaylandığında e-posta üzerinden Pro paketi otomatik açar
+app.post('/api/billing/webhook', (req, res) => {
+  const expectedSecret =
+    process.env.BILLING_WEBHOOK_SECRET?.trim() || process.env.ADMIN_SECRET?.trim();
+  const provided = String(req.header('x-webhook-secret') || req.query.secret || '').trim();
+  if (!expectedSecret || provided !== expectedSecret) {
+    res.status(401).json({ error: 'Geçersiz webhook imzası.' });
+    return;
+  }
+  const { email, planId, provider, orderRef } = (req.body || {}) as {
+    email?: string;
+    planId?: string;
+    provider?: string;
+    orderRef?: string;
+  };
+  const plan = getPlanById(planId || '');
+  if (!email || !plan) {
+    res.status(400).json({ error: 'email ve geçerli planId zorunludur.' });
+    return;
+  }
+  const user = db.findUserByEmail(email);
+  if (!user) {
+    res.status(404).json({ error: 'Bu e-posta ile kayıtlı kullanıcı bulunamadı.' });
+    return;
+  }
+  const subscription = db.upsertUserSubscription(
+    user.id,
+    plan.id,
+    provider || 'web-card',
+    plan.days,
+    orderRef
+  );
+  res.json({ ok: true, email: user.email, subscription });
 });
 
 app.get('/api/announcements', (_req, res) => {
@@ -514,6 +665,35 @@ app.post('/api/admin/pending/:id/reject', requireAdminAuth, (req, res) => {
 app.delete('/api/admin/announcements/:id', requireAdminAuth, (req, res) => {
   const ok = db.deleteAnnouncement(String(req.params.id));
   res.json({ ok });
+});
+
+app.post('/api/admin/subscriptions/grant', requireAdminAuth, (req, res) => {
+  const { email, planId } = (req.body || {}) as { email?: string; planId?: string };
+  const plan = getPlanById(planId || 'monthly');
+  if (!email || !plan) {
+    res.status(400).json({ error: 'Geçerli email ve planId girin.' });
+    return;
+  }
+  const user = db.findUserByEmail(email);
+  if (!user) {
+    res.status(404).json({ error: 'Bu e-posta ile kayıtlı kullanıcı bulunamadı.' });
+    return;
+  }
+  const subscription = db.upsertUserSubscription(user.id, plan.id, 'admin-grant', plan.days);
+  res.json({ ok: true, email: user.email, subscription });
+});
+
+// SPA Fallback: /api, /admin, /privacy dışındaki tüm web rotalarını web-dist/index.html'e yönlendir
+app.use((req, res, next) => {
+  if (
+    req.method === 'GET' &&
+    !req.path.startsWith('/api/') &&
+    fs.existsSync(path.join(webDistDir, 'index.html'))
+  ) {
+    res.sendFile(path.join(webDistDir, 'index.html'));
+    return;
+  }
+  next();
 });
 
 // 15 dakikada bir 7 resmi devlet kanalını arka planda tarayan zamanlayıcı

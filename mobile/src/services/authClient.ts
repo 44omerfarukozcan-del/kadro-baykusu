@@ -123,3 +123,54 @@ export async function deleteAccountPermanently(token: string): Promise<boolean> 
     return false;
   }
 }
+
+export interface WebCheckoutResponse {
+  ok: boolean;
+  mode: 'redirect' | 'sandbox-activated' | 'gateway-pending';
+  checkoutUrl?: string;
+  orderRef: string;
+  message: string;
+  subscription?: {
+    planId: 'free' | 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+    active: boolean;
+    provider?: string;
+    activatedAt?: string;
+    expiresAt?: string;
+  };
+}
+
+export async function startWebProCheckout(
+  token: string,
+  planId: 'monthly' | 'quarterly' | 'semiannual' | 'yearly'
+): Promise<WebCheckoutResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/billing/checkout`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ planId }),
+  });
+  const data = (await res.json().catch(() => ({}))) as WebCheckoutResponse & { error?: string };
+  if (!res.ok && !data.mode) {
+    throw new Error(data.error || 'Web ödeme oturumu başlatılamadı.');
+  }
+  return data;
+}
+
+export async function syncMobileProToServer(
+  token: string,
+  planId: 'monthly' | 'quarterly' | 'semiannual' | 'yearly',
+  provider: string
+): Promise<void> {
+  try {
+    await fetch(`${API_BASE_URL}/api/billing/sync-mobile`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ planId, provider }),
+    });
+  } catch {}
+}

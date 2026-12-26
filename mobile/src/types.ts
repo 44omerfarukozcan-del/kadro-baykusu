@@ -314,6 +314,13 @@ export interface AuthUser {
   fullName: string;
   provider: 'email' | 'google' | 'apple';
   profile: UserProfile | null;
+  subscription?: {
+    planId: 'free' | 'monthly' | 'quarterly' | 'semiannual' | 'yearly';
+    active: boolean;
+    provider?: string;
+    activatedAt?: string;
+    expiresAt?: string;
+  };
   createdAt: string;
   lastLoginAt: string;
 }

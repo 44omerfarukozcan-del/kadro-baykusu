@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Image,
+  Linking,
   Platform,
   Pressable,
   StatusBar,
@@ -46,6 +47,8 @@ import {
   deleteAccountPermanently,
   fetchCurrentAuthUser,
   logoutAccount,
+  startWebProCheckout,
+  syncMobileProToServer,
   syncProfileToAccount,
 } from './src/services/authClient';
 import {
@@ -161,6 +164,8 @@ function KadroBaykusuApp() {
   });
   const [paywallVisible, setPaywallVisible] = useState(false);
   const [paywallFeature, setPaywallFeature] = useState<string | null>(null);
+  const [paywallStatus, setPaywallStatus] = useState<string | null>(null);
+  const [paywallLoading, setPaywallLoading] = useState(false);
 
   const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
   const [notices, setNotices] = useState<InstitutionNotice[]>(INITIAL_INSTITUTION_NOTICES);
@@ -216,6 +221,10 @@ function KadroBaykusuApp() {
           if (liveUser.profile) {
             setProfile(liveUser.profile);
             saveProfile(liveUser.profile);
+          }
+          if (liveUser.subscription) {
+            setSubscription(liveUser.subscription);
+            saveSubscription(liveUser.subscription);
           }
         }
       } else if (!saved.guestAcknowledged) {
@@ -322,6 +331,11 @@ function KadroBaykusuApp() {
     setAuthModalVisible(false);
     setAuthReasonMessage(null);
 
+    if (session.user.subscription) {
+      setSubscription(session.user.subscription);
+      saveSubscription(session.user.subscription);
+    }
+
     if (session.user.profile) {
       setProfile(session.user.profile);
       saveProfile(session.user.profile);
@@ -349,10 +363,53 @@ function KadroBaykusuApp() {
 
   const handleOpenPaywall = (featureLabel?: string) => {
     setPaywallFeature(featureLabel || null);
+    setPaywallStatus(null);
     setPaywallVisible(true);
   };
 
-  const handleActivatePlan = (plan: PlanOption) => {
+  const handleActivatePlan = async (plan: PlanOption) => {
+    setPaywallStatus(null);
+
+    // WEB SİTESİ ÖDEME AKIŞI (Aynı hesapla Web + iOS + Android ortak Pro!)
+    if (Platform.OS === 'web') {
+      if (!authSession) {
+        setPaywallVisible(false);
+        setAuthReasonMessage(
+          `👑 ${plan.title} (${plan.priceTotal}) paketini hesabına tanımlamak için önce Apple, Google veya E-posta ile giriş yap.`
+        );
+        setAuthModalVisible(true);
+        return;
+      }
+      setPaywallLoading(true);
+      try {
+        const res = await startWebProCheckout(authSession.token, plan.id);
+        if (res.mode === 'redirect' && res.checkoutUrl) {
+          setPaywallStatus(res.message);
+          Linking.openURL(res.checkoutUrl);
+          return;
+        }
+        if (res.mode === 'sandbox-activated' && res.subscription) {
+          setSubscription(res.subscription);
+          saveSubscription(res.subscription);
+          setPaywallVisible(false);
+          setPaywallFeature(null);
+          showInAppBanner(
+            `👑 Baykuş Pro Aktif (${plan.title})!`,
+            res.message,
+            'success'
+          );
+          return;
+        }
+        setPaywallStatus(res.message);
+      } catch (err) {
+        setPaywallStatus((err as Error).message || 'Ödeme başlatılamadı.');
+      } finally {
+        setPaywallLoading(false);
+      }
+      return;
+    }
+
+    // iOS & ANDROID MAĞAZA İÇİ ABONELİK AKIŞI (Apple IAP / Google Play Billing)
     const now = new Date();
     const expires = new Date(now.getTime() + plan.days * 24 * 60 * 60 * 1000);
     const nextSub: SubscriptionState = {
@@ -363,6 +420,13 @@ function KadroBaykusuApp() {
     };
     setSubscription(nextSub);
     saveSubscription(nextSub);
+    if (authSession) {
+      syncMobileProToServer(
+        authSession.token,
+        plan.id,
+        Platform.OS === 'ios' ? 'apple-iap' : 'google-play'
+      );
+    }
     setPaywallVisible(false);
     setPaywallFeature(null);
     showInAppBanner(
@@ -372,15 +436,29 @@ function KadroBaykusuApp() {
     );
   };
 
-  const handleRestorePurchases = () => {
+  const handleRestorePurchases = async () => {
+    if (authSession) {
+      const liveUser = await fetchCurrentAuthUser(authSession.token);
+      if (liveUser?.subscription?.active) {
+        setSubscription(liveUser.subscription);
+        saveSubscription(liveUser.subscription);
+        setPaywallVisible(false);
+        showInAppBanner(
+          '👑 Baykuş Pro Doğrulandı!',
+          'Hesabına tanımlı aktif Baykuş Pro üyeliği geri yüklendi.',
+          'success'
+        );
+        return;
+      }
+    }
     if (subscription.active) {
       setPaywallVisible(false);
       showInAppBanner('Satın Alımlar Geri Yüklendi', 'Aktif Baykuş Pro üyeliğin doğrulandı.', 'success');
     } else {
-      showInAppBanner(
-        'Aktif Abonelik Bulunamadı',
-        'Bu Google Play / Apple hesabında kayıtlı aktif bir Baykuş Pro aboneliği bulunamadı.',
-        'primary'
+      setPaywallStatus(
+        Platform.OS === 'web'
+          ? 'Bu hesapta henüz aktif bir Baykuş Pro paketi görünmüyor. Ödeme yaptıysanız 1 dk içinde güncellenir.'
+          : 'Bu Google Play / Apple hesabında kayıtlı aktif bir Baykuş Pro aboneliği bulunamadı.'
       );
     }
   };
@@ -1074,9 +1152,12 @@ function KadroBaykusuApp() {
         theme={theme}
         currentPlan={subscription}
         contextFeature={paywallFeature}
+        statusMessage={paywallStatus}
+        loading={paywallLoading}
         onClose={() => {
           setPaywallVisible(false);
           setPaywallFeature(null);
+          setPaywallStatus(null);
         }}
         onActivatePlan={handleActivatePlan}
         onRestorePurchases={handleRestorePurchases}
@@ -1157,7 +1238,7 @@ const styles = StyleSheet.create({
   appShell: {
     flex: 1,
     width: '100%',
-    maxWidth: Platform.OS === 'web' ? 520 : undefined,
+    maxWidth: Platform.OS === 'web' ? 760 : undefined,
     borderLeftWidth: Platform.OS === 'web' ? 1 : 0,
     borderRightWidth: Platform.OS === 'web' ? 1 : 0,
     overflow: 'hidden',

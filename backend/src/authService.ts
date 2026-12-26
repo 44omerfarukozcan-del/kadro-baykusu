@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { KadroDatabase, UserRecord } from './db.ts';
+import type { KadroDatabase, UserRecord, UserSubscriptionRecord } from './db.ts';
 import { sendOtpEmail } from './mailer.ts';
 
 const OTP_EXPIRY_SECONDS = 10 * 60; // 10 dakika
@@ -13,6 +13,7 @@ export interface PublicAuthUser {
   fullName: string;
   provider: 'email' | 'google' | 'apple';
   profile: UserRecord['profile'];
+  subscription: UserSubscriptionRecord;
   createdAt: string;
   lastLoginAt: string;
 }
@@ -30,13 +31,14 @@ function hashOtp(email: string, code: string): string {
   return crypto.createHash('sha256').update(`${email}:${code}:${secret}`).digest('hex');
 }
 
-function toPublicUser(u: UserRecord): PublicAuthUser {
+function toPublicUser(db: KadroDatabase, u: UserRecord): PublicAuthUser {
   return {
     id: u.id,
     email: u.email,
     fullName: u.fullName,
     provider: u.provider,
     profile: u.profile,
+    subscription: db.getUserSubscription(u.id),
     createdAt: u.createdAt,
     lastLoginAt: u.lastLoginAt,
   };
@@ -178,7 +180,7 @@ export function verifyEmailOtp(
     ok: true,
     token,
     isNewUser,
-    user: toPublicUser(user),
+    user: toPublicUser(db, user),
   };
 }
 
@@ -346,7 +348,7 @@ export async function authenticateWithOAuth(
     ok: true,
     token,
     isNewUser: !existing,
-    user: toPublicUser(user),
+    user: toPublicUser(db, user),
   };
 }
 
@@ -368,6 +370,6 @@ export function getAuthenticatedUser(
   if (!session) return null;
   return {
     token,
-    user: toPublicUser(session.user),
+    user: toPublicUser(db, session.user),
   };
 }
