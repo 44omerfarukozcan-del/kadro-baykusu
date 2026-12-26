@@ -46,6 +46,7 @@ import {
 import {
   deleteAccountPermanently,
   fetchCurrentAuthUser,
+  loginWithOAuthProvider,
   logoutAccount,
   startWebProCheckout,
   syncMobileProToServer,
@@ -210,7 +211,48 @@ function KadroBaykusuApp() {
       if (saved.preferences) setPreferences(saved.preferences);
       if (saved.themeMode) setThemeMode(saved.themeMode);
       if (saved.subscription) setSubscription(saved.subscription);
-      if (saved.authSession) {
+      // Web OAuth dönüş yakalayıcı: Google veya Apple yönlendirmesi sonrası #id_token=... işle
+      let oauthHandled = false;
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location.hash) {
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const returnedIdToken = hashParams.get('id_token');
+        const oauthState = hashParams.get('state');
+        if (returnedIdToken) {
+          try {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            const provider = oauthState === 'apple_oauth' ? 'apple' : 'google';
+            const res = await loginWithOAuthProvider({
+              provider,
+              ...(provider === 'apple'
+                ? { identityToken: returnedIdToken }
+                : { idToken: returnedIdToken }),
+            });
+            const newSess: AuthSession = { token: res.token, user: res.user };
+            setAuthSession(newSess);
+            saveAuthSession(newSess);
+            saveGuestAcknowledged(true);
+            setAuthModalVisible(false);
+            oauthHandled = true;
+            if (res.user.profile) {
+              setProfile(res.user.profile);
+              saveProfile(res.user.profile);
+            }
+            if (res.user.subscription) {
+              setSubscription(res.user.subscription);
+              saveSubscription(res.user.subscription);
+            }
+            showInAppBanner(
+              res.isNewUser ? '🦉 Kadro Baykuşu’na Hoş Geldin!' : '🦉 Tekrar Hoş Geldin!',
+              `${res.user.email} ile tek dokunuşla giriş yapıldı.`,
+              'success'
+            );
+          } catch {
+            // Doğrulama başarısız olursa standart akışa devam et
+          }
+        }
+      }
+
+      if (!oauthHandled && saved.authSession) {
         setAuthSession(saved.authSession);
         // Sunucuda oturumu tazele ve varsa bulut profilini senkronize et
         const liveUser = await fetchCurrentAuthUser(saved.authSession.token);
@@ -227,7 +269,7 @@ function KadroBaykusuApp() {
             saveSubscription(liveUser.subscription);
           }
         }
-      } else if (!saved.guestAcknowledged) {
+      } else if (!oauthHandled && !saved.guestAcknowledged) {
         setAuthModalVisible(true);
       }
       const wCfg = await loadWidgetConfig();

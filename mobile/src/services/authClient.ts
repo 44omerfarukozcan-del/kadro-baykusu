@@ -27,6 +27,35 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   return data;
 }
 
+export interface AuthProvidersConfig {
+  googleClientId: string | null;
+  appleServiceId: string | null;
+  appleNativeSupported: boolean;
+  emailOtpEnabled: boolean;
+}
+
+export async function fetchAuthProvidersConfig(): Promise<AuthProvidersConfig> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/providers`);
+    if (!res.ok) {
+      return {
+        googleClientId: null,
+        appleServiceId: null,
+        appleNativeSupported: true,
+        emailOtpEnabled: true,
+      };
+    }
+    return (await res.json()) as AuthProvidersConfig;
+  } catch {
+    return {
+      googleClientId: null,
+      appleServiceId: null,
+      appleNativeSupported: true,
+      emailOtpEnabled: true,
+    };
+  }
+}
+
 export async function sendEmailAuthCode(
   email: string,
   fullName?: string

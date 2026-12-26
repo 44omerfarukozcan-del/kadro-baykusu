@@ -136,6 +136,15 @@ app.get('/api/health', (_req, res) => {
 });
 
 // --- KİMLİK DOĞRULAMA (APPLE • GOOGLE • E-POSTA 6 HANELİ OTP KODU) ---
+app.get('/api/auth/providers', (_req, res) => {
+  res.json({
+    googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || null,
+    appleServiceId: process.env.APPLE_SERVICE_ID?.trim() || null,
+    appleNativeSupported: true,
+    emailOtpEnabled: true,
+  });
+});
+
 app.post('/api/auth/email/send-code', async (req, res) => {
   const { email, fullName } = (req.body || {}) as { email?: string; fullName?: string };
   try {

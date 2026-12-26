@@ -19,6 +19,8 @@ import * as WebBrowser from 'expo-web-browser';
 import { ThemePalette } from '../theme';
 import { AuthSession as KadroAuthSession } from '../types';
 import {
+  AuthProvidersConfig,
+  fetchAuthProvidersConfig,
   loginWithOAuthProvider,
   sendEmailAuthCode,
   SendOtpResponse,
@@ -59,6 +61,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [socialPreviewProvider, setSocialPreviewProvider] = useState<'apple' | 'google'>('google');
   const [socialEmail, setSocialEmail] = useState('');
   const [socialName, setSocialName] = useState('');
+  const [serverProviders, setServerProviders] = useState<AuthProvidersConfig | null>(null);
 
   useEffect(() => {
     if (!visible) {
@@ -70,6 +73,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setOtpCode('');
     setOtpMeta(null);
     setErrorMsg(null);
+    fetchAuthProvidersConfig().then(setServerProviders).catch(() => {});
   }, [visible]);
 
   useEffect(() => {
@@ -110,6 +114,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
       }
 
+      // Web'de Apple Services ID tanımlıysa gerçek Apple OAuth sayfasına yönlendir
+      const appleServiceId =
+        serverProviders?.appleServiceId || process.env.EXPO_PUBLIC_APPLE_SERVICE_ID;
+      if (Platform.OS === 'web' && appleServiceId && typeof window !== 'undefined') {
+        const redirectUri = window.location.origin;
+        const appleUrl =
+          `https://appleid.apple.com/auth/authorize` +
+          `?client_id=${encodeURIComponent(appleServiceId)}` +
+          `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+          `&response_type=${encodeURIComponent('code id_token')}` +
+          `&scope=${encodeURIComponent('name email')}` +
+          `&response_mode=fragment` +
+          `&state=apple_oauth`;
+        window.location.href = appleUrl;
+        return;
+      }
+
       // iOS dışındaki platformlar (Web / Android): Apple hesabı doğrulama önizlemesi
       setSocialPreviewProvider('apple');
       setSocialEmail('aday@icloud.com');
@@ -125,29 +146,50 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  // 2) Google Hesabı ile Giriş Yap (Gerçek Google OAuth + yerel test önizlemesi)
+  // 2) Google Hesabı ile Giriş Yap (Gerçek Google Hesap Seçici OAuth + yerel test önizlemesi)
   const handleGooglePress = async () => {
     setErrorMsg(null);
     setLoadingProvider('google');
     try {
       const googleClientId =
-        Platform.OS === 'ios'
+        (Platform.OS === 'ios'
           ? process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
             process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
           : Platform.OS === 'android'
             ? process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ||
               process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
-            : process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+            : process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID) ||
+        serverProviders?.googleClientId ||
+        undefined;
 
       if (googleClientId) {
-        const redirectUri = AuthSession.makeRedirectUri({ scheme: 'kadrobaykusu' });
         const nonce = String(Date.now());
+
+        // WEB: Doğrudan gerçek Google Hesap Seçici (prompt=select_account) akışına git
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          const redirectUri = window.location.origin;
+          const authUrl =
+            `https://accounts.google.com/o/oauth2/v2/auth` +
+            `?client_id=${encodeURIComponent(googleClientId)}` +
+            `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+            `&response_type=id_token` +
+            `&scope=${encodeURIComponent('openid email profile')}` +
+            `&prompt=select_account` +
+            `&state=google_oauth` +
+            `&nonce=${encodeURIComponent(nonce)}`;
+          window.location.href = authUrl;
+          return;
+        }
+
+        // MOBİL (iOS / Android): Sistem tarayıcısı üzerinden Google Hesap Seçici
+        const redirectUri = AuthSession.makeRedirectUri({ scheme: 'kadrobaykusu' });
         const authUrl =
           `https://accounts.google.com/o/oauth2/v2/auth` +
           `?client_id=${encodeURIComponent(googleClientId)}` +
           `&redirect_uri=${encodeURIComponent(redirectUri)}` +
           `&response_type=id_token` +
           `&scope=${encodeURIComponent('openid email profile')}` +
+          `&prompt=select_account` +
           `&nonce=${encodeURIComponent(nonce)}`;
 
         const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
