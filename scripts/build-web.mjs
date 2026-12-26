@@ -47,7 +47,7 @@ if (fs.existsSync(indexPath)) {
       "@type": "AggregateOffer",
       "priceCurrency": "TRY",
       "lowPrice": "0",
-      "highPrice": "399.90"
+      "highPrice": "749.99"
     }
   }
   </script>`;

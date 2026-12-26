@@ -249,7 +249,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 ? `👑 Baykuş Pro Aktif (${
                     SUBSCRIPTION_PLANS.find((p) => p.id === subscription.planId)?.title || 'Pro'
                   })`
-                : '👑 Baykuş Pro’ya Geç (Aylık ₺49,90’dan)'}
+                : '👑 Baykuş Pro’ya Geç (Aylık ₺99,99’dan)'}
             </Text>
             <Text style={{ fontSize: 11.5, color: theme.text, marginTop: 2, lineHeight: 16 }}>
               {subscription.active
