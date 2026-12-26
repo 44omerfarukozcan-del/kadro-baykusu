@@ -33,7 +33,8 @@ export interface ParsedPdfRequirements {
 export async function analyzeOfficialPdfBuffer(
   buffer: Buffer,
   fallbackInst: string,
-  fallbackTitle: string
+  fallbackTitle: string,
+  publishDateIso?: string
 ): Promise<ParsedPdfRequirements | null> {
   if (!buffer || buffer.length < 400 || !buffer.subarray(0, 5).toString('ascii').startsWith('%PDF-')) {
     return null;
@@ -342,7 +343,7 @@ export async function analyzeOfficialPdfBuffer(
       deadlineCandidates.push(iso);
     }
   };
-  const dateCtxRe = /(?:son\s+başvuru|başvuru[^\n.]{0,90}?|tarihleri\s+arasında|tarihine\s+kadar|mesai\s+bitimine)([^\n]{0,120})/g;
+  const dateCtxRe = /(?:son\s+başvuru|başvuru[^\n.]{0,140}?|tarihleri\s+arasında|tarihine\s+kadar|mesai\s+bitimine)([^\n]{0,140})/g;
   for (const ctx of low.matchAll(dateCtxRe)) {
     const seg = ctx[0];
     for (const m of seg.matchAll(/(\d{1,2})[./](\d{1,2})[./](202[6-8])/g)) {
@@ -352,6 +353,20 @@ export async function analyzeOfficialPdfBuffer(
       /(\d{1,2})\s+(ocak|şubat|subat|mart|nisan|mayıs|mayis|haziran|temmuz|ağustos|agustos|eylül|eylul|ekim|kasım|kasim|aralık|aralik)\s+(202[6-8])/g
     )) {
       pushValidDate(Number(m[1]), trMonths[m[2]], Number(m[3]));
+    }
+  }
+  // "yayımlandığı tarihten itibaren 15 gün" gibi göreceli son tarih kalıplarını hesapla
+  if (deadlineCandidates.length === 0 && publishDateIso) {
+    const pubMs = Date.parse(`${publishDateIso}T00:00:00Z`);
+    const relMatch = low.match(
+      /(?:yay[ıi]mland[ıi]ğ[ıi]|yay[ıi]m[ıi])\s+tarihinden\s+itibaren\s*\(?(\d{1,2})\)?\s*(?:\([^)]+\)\s*)?(?:iş\s+)?gün/
+    );
+    if (!Number.isNaN(pubMs) && relMatch) {
+      const addDays = Number(relMatch[1]);
+      if (addDays >= 5 && addDays <= 45) {
+        const calcIso = new Date(pubMs + addDays * 86400000).toISOString().slice(0, 10);
+        deadlineCandidates.push(calcIso);
+      }
     }
   }
   const extractedDeadlineIso =

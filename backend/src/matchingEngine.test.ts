@@ -533,5 +533,34 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     const repeatPush = await dispatchMatchingPushNotifications(db, secondJob);
     assert.equal(repeatPush.matchedSubscribers, 0);
     assert.equal(repeatPush.skippedAlreadySent, 1);
+
+    // 5) Açık Resmî Gazete ilanı tarama penceresinden çıksa bile süresi dolana kadar korunur; süresi geçince silinir!
+    const openRgJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'rg-open-persist-1',
+      amendmentNote: 'Resmî PDF şartları doğrulandı · Lisans (P3)',
+      deadlineDate: '2027-01-20',
+    };
+    const expiredRgJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'rg-expired-clean-2',
+      amendmentNote: 'Resmî PDF şartları doğrulandı · Lisans (P3)',
+      deadlineDate: '2026-12-20',
+    };
+    const freshRgJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'rg-fresh-today-3',
+      amendmentNote: 'Resmî PDF şartları doğrulandı · Lisans (P3)',
+      deadlineDate: '2027-02-01',
+    };
+    await db.syncRealOfficialAnnouncements([openRgJob, expiredRgJob], '2026-12-19');
+    assert.ok(db.getAnnouncementById('rg-open-persist-1'));
+    assert.ok(db.getAnnouncementById('rg-expired-clean-2'));
+
+    // Yeni günde (2026-12-26) yalnızca freshRgJob dönse bile açık olan rg-open-persist-1 korunur, süresi geçen rg-expired-clean-2 otomatik silinir!
+    await db.syncRealOfficialAnnouncements([freshRgJob], '2026-12-26');
+    assert.ok(db.getAnnouncementById('rg-open-persist-1'));
+    assert.ok(db.getAnnouncementById('rg-fresh-today-3'));
+    assert.equal(db.getAnnouncementById('rg-expired-clean-2'), null);
   });
 });

@@ -1287,90 +1287,100 @@ export async function fetchLiveResmiGazeteAnnouncements(
     dd: string;
   }
   const candidates: RgCandidate[] = [];
-  const maxCandidates = Math.max(40, limit * 2);
+  const maxCandidates = Math.max(60, Math.min(360, limit * 3));
 
-  for (let daysAgo = 0; daysAgo < lookbackDays && candidates.length < maxCandidates; daysAgo++) {
-    const targetIso = new Date(Date.parse(`${todayIso}T00:00:00Z`) - daysAgo * 86400 * 1000)
-      .toISOString()
-      .slice(0, 10);
-    const [yyyy, mm, dd] = targetIso.split('-');
-    const baseUrl = `https://www.resmigazete.gov.tr/ilanlar/eskiilanlar/${yyyy}/${mm}/`;
-    const pageUrl = `${baseUrl}${yyyy}${mm}${dd}-4.htm`;
+  // Son N günü paralel 5'erli gruplarla hızla tara (tüm açık ilanlar eksiksiz yakalansın)
+  for (let dayStart = 0; dayStart < lookbackDays && candidates.length < maxCandidates; dayStart += 5) {
+    const dayBatch: number[] = [];
+    for (let d = dayStart; d < Math.min(lookbackDays, dayStart + 5); d++) dayBatch.push(d);
 
-    let res: Response;
-    try {
-      res = await fetch(pageUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(10000),
-      });
-    } catch {
-      continue;
-    }
-    if (!res.ok) continue;
+    const pages = await Promise.all(
+      dayBatch.map(async (daysAgo) => {
+        const targetIso = new Date(Date.parse(`${todayIso}T00:00:00Z`) - daysAgo * 86400 * 1000)
+          .toISOString()
+          .slice(0, 10);
+        const [yyyy, mm, dd] = targetIso.split('-');
+        const baseUrl = `https://www.resmigazete.gov.tr/ilanlar/eskiilanlar/${yyyy}/${mm}/`;
+        const pageUrl = `${baseUrl}${yyyy}${mm}${dd}-4.htm`;
+        try {
+          const res = await fetch(pageUrl, {
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(10000),
+          });
+          if (!res.ok) return null;
+          const buf = await res.arrayBuffer();
+          const html = new TextDecoder('windows-1254').decode(buf);
+          return { targetIso, yyyy, mm, dd, baseUrl, html };
+        } catch {
+          return null;
+        }
+      })
+    );
 
-    const buf = await res.arrayBuffer();
-    const html = new TextDecoder('windows-1254').decode(buf);
+    for (const page of pages) {
+      if (!page || candidates.length >= maxCandidates) continue;
+      const { targetIso, yyyy, mm, dd, baseUrl, html } = page;
+      const deadlineDate = new Date(Date.parse(`${targetIso}T00:00:00Z`) + 14 * 86400 * 1000)
+        .toISOString()
+        .slice(0, 10);
 
-    const deadlineDate = new Date(Date.parse(`${targetIso}T00:00:00Z`) + 14 * 86400 * 1000)
-      .toISOString()
-      .slice(0, 10);
+      for (const m of html.matchAll(/<a[^>]*href=["']([^"']+\.pdf)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+        const href = m[1];
+        const rawLabel = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ')).replace(/:$/, '').trim();
+        if (!rawLabel || rawLabel.length < 8) continue;
 
-    for (const m of html.matchAll(/<a[^>]*href=["']([^"']+\.pdf)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
-      const href = m[1];
-      const rawLabel = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ')).replace(/:$/, '').trim();
-      if (!rawLabel || rawLabel.length < 8) continue;
+        const lowLabel = rawLabel.toLocaleLowerCase('tr-TR');
+        if (
+          !/belediye|üniversite|bakanlığ|genel müdürlüğ|başkanlığ|valili|kaymakam|il özel idare|kurumu/.test(
+            lowLabel
+          )
+        ) {
+          continue;
+        }
+        if (
+          /ihale|satış|artırma|kiralama|mahkeme ilanı|icra|milli emlak|yapı işleri|sağlık yatırımları|destek hizmetleri|yatırım ve işletmeler|strateji geliştirme|koç üniversite|bilkent üniversite|avrasya üniversite|sabancı üniversite|yeditepe üniversite|başkent üniversite|bahçeşehir üniversite|bilgi üniversite|kültür üniversite|beykent üniversite|maltepe üniversite|medipol üniversite|istinye üniversite|fenerbahçe üniversite|altınbaş üniversite|arel üniversite|aydın üniversite|gelişim üniversite|kadir has|okan üniversite|özyeğin|tobb ekonomi|ted üniversite|acıbadem|haliç üniversite|nişantaşı üniversite|üsküdar üniversite|yaşar üniversite|izmir ekonomi|lokman hekim|ufuk üniversite|atılım üniversite|çankaya üniversite|toros üniversite/.test(
+            lowLabel
+          )
+        ) {
+          continue;
+        }
 
-      const lowLabel = rawLabel.toLocaleLowerCase('tr-TR');
-      if (
-        !/belediye|üniversite|bakanlığ|genel müdürlüğ|başkanlığ|valili|kaymakam|il özel idare|kurumu/.test(
-          lowLabel
-        )
-      ) {
-        continue;
+        const fullPdfUrl = href.startsWith('http') ? href : `${baseUrl}${href}`;
+        if (seen.has(fullPdfUrl)) continue;
+        seen.add(fullPdfUrl);
+
+        const instClean = toTitleCaseTr(
+          rawLabel
+            .replace(/ndan$|nden$|dan$|den$/i, '')
+            .replace(/Rektörlüğün$/i, 'Rektörlüğü')
+            .replace(/Başkanlığın$/i, 'Başkanlığı')
+            .replace(/Bakanlığın$/i, 'Bakanlığı')
+            .replace(/Müdürlüğün$/i, 'Müdürlüğü')
+            .replace(/Valiliğin$/i, 'Valiliği')
+            .replace(/Kaymakamlığın$/i, 'Kaymakamlığı')
+            .trim()
+        );
+
+        if (isDuplicateInstitution(instClean, existingInstKeys)) continue;
+
+        const category = inferCategory(rawLabel, rawLabel);
+        const cities = detectCities(rawLabel, category);
+        const idHash = crypto.createHash('sha1').update(fullPdfUrl).digest('hex').slice(0, 12);
+        candidates.push({
+          id: `rg-${idHash}`,
+          idHash,
+          instClean,
+          rawLabel,
+          fullPdfUrl,
+          category,
+          cities,
+          targetIso,
+          deadlineDate,
+          yyyy,
+          mm,
+          dd,
+        });
       }
-      if (
-        /ihale|satış|artırma|kiralama|mahkeme ilanı|icra|milli emlak|yapı işleri|sağlık yatırımları|destek hizmetleri|yatırım ve işletmeler|strateji geliştirme|koç üniversite|bilkent üniversite|avrasya üniversite|sabancı üniversite|yeditepe üniversite|başkent üniversite|bahçeşehir üniversite|bilgi üniversite|kültür üniversite|beykent üniversite|maltepe üniversite|medipol üniversite|istinye üniversite|fenerbahçe üniversite|altınbaş üniversite|arel üniversite|aydın üniversite|gelişim üniversite|kadir has|okan üniversite|özyeğin|tobb ekonomi|ted üniversite|acıbadem|haliç üniversite|nişantaşı üniversite|üsküdar üniversite|yaşar üniversite|izmir ekonomi|lokman hekim|ufuk üniversite|atılım üniversite|çankaya üniversite|toros üniversite/.test(
-          lowLabel
-        )
-      ) {
-        continue;
-      }
-
-      const fullPdfUrl = href.startsWith('http') ? href : `${baseUrl}${href}`;
-      if (seen.has(fullPdfUrl)) continue;
-      seen.add(fullPdfUrl);
-
-      const instClean = toTitleCaseTr(
-        rawLabel
-          .replace(/ndan$|nden$|dan$|den$/i, '')
-          .replace(/Rektörlüğün$/i, 'Rektörlüğü')
-          .replace(/Başkanlığın$/i, 'Başkanlığı')
-          .replace(/Bakanlığın$/i, 'Bakanlığı')
-          .replace(/Müdürlüğün$/i, 'Müdürlüğü')
-          .replace(/Valiliğin$/i, 'Valiliği')
-          .replace(/Kaymakamlığın$/i, 'Kaymakamlığı')
-          .trim()
-      );
-
-      if (isDuplicateInstitution(instClean, existingInstKeys)) continue;
-
-      const category = inferCategory(rawLabel, rawLabel);
-      const cities = detectCities(rawLabel, category);
-      const idHash = crypto.createHash('sha1').update(fullPdfUrl).digest('hex').slice(0, 12);
-      candidates.push({
-        id: `rg-${idHash}`,
-        idHash,
-        instClean,
-        rawLabel,
-        fullPdfUrl,
-        category,
-        cities,
-        targetIso,
-        deadlineDate,
-        yyyy,
-        mm,
-        dd,
-      });
     }
   }
 
@@ -1394,7 +1404,7 @@ export async function fetchLiveResmiGazeteAnnouncements(
           });
           if (pdfRes.ok) {
             const buf = Buffer.from(await pdfRes.arrayBuffer());
-            pdfInfo = await analyzeOfficialPdfBuffer(buf, c.instClean, c.rawLabel);
+            pdfInfo = await analyzeOfficialPdfBuffer(buf, c.instClean, c.rawLabel, c.targetIso);
           }
         } catch {
           return null;
@@ -1762,9 +1772,9 @@ export async function fetchAllLiveOfficialAnnouncements(
     }
   }
 
-  // Yurt dışı bulut sunucularında SBB engeli/zaman aşımı olursa Resmî Gazete'yi otomatik 14 gün geriye derin tara!
-  const rgLimit = sbb.length < 25 ? 85 : 20;
-  const rgLookbackDays = sbb.length < 25 ? 14 : 4;
+  // Yurt dışı bulut sunucularında SBB engeli/zaman aşımı olursa Resmî Gazete'yi otomatik 30 gün geriye derin tara (tüm açık ilanlar yakalansın!)
+  const rgLimit = sbb.length < 25 ? 140 : 25;
+  const rgLookbackDays = sbb.length < 25 ? 30 : 7;
 
   const [valilikRes, csbRes, adaletRes, rgRes] = await Promise.allSettled([
     fetchLive81ValilikAnnouncements(35),

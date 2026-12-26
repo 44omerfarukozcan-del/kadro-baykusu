@@ -215,10 +215,12 @@ export class KadroDatabase {
       const isExpired = Boolean(ann.deadlineDate && ann.deadlineDate < todayIso);
       const isUnverifiedLegacyRg =
         ann.id.startsWith('rg-') && !(ann.amendmentNote || '').includes('Resmî PDF şartları doğrulandı');
-      const staleAuto =
-        autoPrefixes.some((pfx) => ann.id.startsWith(pfx) && activeAutoPrefixes.has(pfx)) &&
-        !freshIds.has(ann.id);
-      if (isDemo || isExpired || isUnverifiedLegacyRg || staleAuto) {
+      // Süresi HENÜZ GEÇMEMİŞ gerçek ilanlar (deadlineDate >= todayIso) tarama penceresinden düşse bile
+      // son başvuru tarihine kadar veritabanında korunur; süresi geçince otomatik silinir!
+      // Yalnızca SBB canlı döndüğünde SBB'nin iptal/kaldırdığı eski sbb- kayıtları temizlenir.
+      const staleSbbCanceled =
+        ann.id.startsWith('sbb-') && activeAutoPrefixes.has('sbb-') && !freshIds.has(ann.id);
+      if (isDemo || isExpired || isUnverifiedLegacyRg || staleSbbCanceled) {
         if (this.deleteAnnouncement(ann.id)) {
           removedCount += 1;
         }
