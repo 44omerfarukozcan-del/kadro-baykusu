@@ -18,7 +18,7 @@ function resolveApiBaseUrl(): string {
     }
   }
 
-  return 'https://kadro-baykusu.onrender.com';
+  return 'https://kadrobaykusu.com';
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
