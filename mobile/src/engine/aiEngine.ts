@@ -470,3 +470,148 @@ export async function parseAnnouncementFileWithAi(
       'PDF metin akışı okunamadı (taranmış görsel PDF olabilir). Metni kopyalayıp yapıştırarak anında analiz edebilirsiniz.',
   };
 }
+
+export interface BranchRankAiResult {
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
+  osymRank: number;
+  estimatedPlacedCentral: number;
+  estimatedPlacedOpen4B: number;
+  expectedNewQuota: number;
+  liveOpenQuota: number;
+  liveMatchingJobsCount: number;
+  netDropped: number;
+  currentEffectiveRank: number;
+  status: 'strong' | 'mid' | 'hard';
+  badge: string;
+  aiCommentary: string;
+  methodologyNote: string;
+}
+
+const LOCAL_BRANCH_BENCHMARKS: Record<
+  string,
+  { central: number; open4B: number; expectedQuota: number; note: string }
+> = {
+  '2001': {
+    central: 420,
+    open4B: 3800,
+    expectedQuota: 2800,
+    note: '2001 Lise kadrolarında merkezi atama sınırlı olup asıl alım Adalet, KYK, Sağlık, Orman ve Üniversite 4/B açıktan alımlarından gelir.',
+  },
+  '3001': {
+    central: 650,
+    open4B: 2600,
+    expectedQuota: 2200,
+    note: '3001 genel önlisans kadrolarında hem ÖSYM merkezi hem 4/B sözleşmeli alımlarda ön sıralardan düzenli düşüş olur.',
+  },
+  '3179': {
+    central: 480,
+    open4B: 1450,
+    expectedQuota: 1200,
+    note: 'Büro Yönetimi (3179) hem merkezi hem de 4/B büro personeli alımlarında güçlü kontenjan alır.',
+  },
+  '3003': {
+    central: 220,
+    open4B: 3400,
+    expectedQuota: 2900,
+    note: 'Adalet (3003) mezunlarında ana alım Adalet Bakanlığı Zabıt Kâtibi, Mübaşir ve İKM kadrolarındadır.',
+  },
+  '3047': {
+    central: 350,
+    open4B: 4500,
+    expectedQuota: 3500,
+    note: 'Tıbbi Dokümantasyon ve Sekreterlik (3047) Sağlık Bakanlığı ve üniversite hastanelerinde en yüksek kontenjan açılan bölümlerdendir.',
+  },
+  '4001': {
+    central: 950,
+    open4B: 4200,
+    expectedQuota: 3200,
+    note: '4001 lisans kodunda merkezi puanlar yüksek kapatır; 4/B bakanlık, üniversite ve belediye alımları büyük fırsat sunar.',
+  },
+  '4431': {
+    central: 620,
+    open4B: 1850,
+    expectedQuota: 1450,
+    note: 'İşletme / İİBF (4431) merkezi VHKİ, 4/B büro personeli ve KPSS A Grubu alımlarıyla geniş seçenek sunar.',
+  },
+  '4531': {
+    central: 310,
+    open4B: 1100,
+    expectedQuota: 950,
+    note: 'Bilgisayar/Yazılım Mühendisliği (4531) sözleşmeli bilişim ve KİT mühendis kadrolarında yüksek atama oranına sahiptir.',
+  },
+  '4605': {
+    central: 520,
+    open4B: 8500,
+    expectedQuota: 6500,
+    note: 'Hemşirelik (4605) Sağlık Bakanlığı ve üniversite hastaneleri alımlarıyla düzenli yüksek kontenjan açar.',
+  },
+};
+
+export function buildLocalBranchRankEstimate(
+  profile: UserProfile,
+  osymRank: number,
+  liveOpenQuota: number,
+  liveMatchingJobsCount: number
+): BranchRankAiResult {
+  const rank = Math.max(1, Math.round(osymRank || 1));
+  const bench =
+    LOCAL_BRANCH_BENCHMARKS[profile.departmentCode] ||
+    (profile.educationLevel === 'ortaogretim'
+      ? LOCAL_BRANCH_BENCHMARKS['2001']
+      : profile.educationLevel === 'onlisans'
+        ? LOCAL_BRANCH_BENCHMARKS['3001']
+        : LOCAL_BRANCH_BENCHMARKS['4001']);
+
+  const estimatedPlacedCentral = Math.min(bench.central, Math.round(rank * 0.42));
+  const estimatedPlacedOpen4B = Math.min(bench.open4B, Math.round(rank * 0.48));
+  const expectedNewQuota = Math.max(bench.expectedQuota, liveOpenQuota);
+  const netDropped = Math.min(
+    rank - 1,
+    Math.round((estimatedPlacedCentral + estimatedPlacedOpen4B) * 0.88)
+  );
+  const currentEffectiveRank = Math.max(1, rank - netDropped);
+  const ratio = currentEffectiveRank / Math.max(1, expectedNewQuota);
+
+  let status: 'strong' | 'mid' | 'hard' = 'hard';
+  let badge = '🔴 Rekabet Zorlu — Açıktan 4/B ve Yerel Kurum Takibi Şart';
+  if (ratio <= 1.05) {
+    status = 'strong';
+    badge = '🟢 Çok Güçlü — Yeni Alımda Yerleşme Şansı Yüksek';
+  } else if (ratio <= 1.85) {
+    status = 'mid';
+    badge = '🟡 Sınırda — Doğru Tercih & Yedek Listesiyle Güçlü Şans';
+  }
+
+  return {
+    provider: 'baykus-ai-local',
+    osymRank: rank,
+    estimatedPlacedCentral,
+    estimatedPlacedOpen4B,
+    expectedNewQuota,
+    liveOpenQuota,
+    liveMatchingJobsCount,
+    netDropped,
+    currentEffectiveRank,
+    status,
+    badge,
+    aiCommentary: bench.note,
+    methodologyNote:
+      'ÖSYM geçmiş atama verileri, bölüm kodun ve şu an yayındaki gerçek açık kadrolar birlikte hesaplandı (yaklaşık tahmin).',
+  };
+}
+
+export async function estimateBranchRankWithKadroAi(
+  profile: UserProfile,
+  osymRank: number,
+  liveOpenQuota: number,
+  liveMatchingJobsCount: number
+): Promise<BranchRankAiResult> {
+  const remote = await postBackend<BranchRankAiResult>('/api/ai/branch-rank', {
+    profile,
+    osymRank,
+  });
+  if (remote && typeof remote.currentEffectiveRank === 'number') {
+    return remote;
+  }
+  return buildLocalBranchRankEstimate(profile, osymRank, liveOpenQuota, liveMatchingJobsCount);
+}

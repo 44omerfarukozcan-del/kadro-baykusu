@@ -355,7 +355,14 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
       )}
 
       {/* --- 1B. BRANŞ SIRALAMASI ANALİZÖRÜ --- */}
-      {toolTab === 'branch' && <BranchRankPanel profile={profile} theme={theme} />}
+      {toolTab === 'branch' && (
+        <BranchRankPanel
+          profile={profile}
+          announcements={announcements}
+          evaluations={evaluations}
+          theme={theme}
+        />
+      )}
 
       {/* --- 1C. ADLİYE ZABIT KATİBİ 3 DK KLAVYE HIZ TESTİ --- */}
       {toolTab === 'keyboard' && (

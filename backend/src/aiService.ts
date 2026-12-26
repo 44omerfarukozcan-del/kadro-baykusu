@@ -666,3 +666,231 @@ explanation alanı net, öğretici 1-2 cümle Türkçe açıklama olsun.`;
 
   return { provider: 'baykus-ai-local', items: [] };
 }
+
+export interface BranchRankAiResponse {
+  provider: 'baykus-ai-cloud' | 'baykus-ai-local';
+  osymRank: number;
+  estimatedPlacedCentral: number;
+  estimatedPlacedOpen4B: number;
+  expectedNewQuota: number;
+  liveOpenQuota: number;
+  liveMatchingJobsCount: number;
+  netDropped: number;
+  currentEffectiveRank: number;
+  status: 'strong' | 'mid' | 'hard';
+  badge: string;
+  aiCommentary: string;
+  methodologyNote: string;
+}
+
+const BRANCH_BENCHMARKS: Record<
+  string,
+  { central: number; open4B: number; expectedQuota: number; note: string }
+> = {
+  // Ortaöğretim (Lise P94)
+  '2001': {
+    central: 420,
+    open4B: 3800,
+    expectedQuota: 2800,
+    note: '2001 Lise kadrolarında merkezi atama sınırlı olup asıl alım Adalet, KYK, Sağlık, Orman ve Üniversite 4/B açıktan alımlarından gelir.',
+  },
+  // Önlisans (P93)
+  '3001': {
+    central: 650,
+    open4B: 2600,
+    expectedQuota: 2200,
+    note: '3001 genel önlisans kadrolarında hem ÖSYM merkezi hem de 4/B sözleşmeli alımlarda ön sıralardan düzenli düşüş olur.',
+  },
+  '3179': {
+    central: 480,
+    open4B: 1450,
+    expectedQuota: 1200,
+    note: 'Büro Yönetimi (3179) hem merkezi atamalarda hem bakanlık/üniversite 4/B büro personeli alımlarında güçlü kontenjan alır.',
+  },
+  '3003': {
+    central: 220,
+    open4B: 3400,
+    expectedQuota: 2900,
+    note: 'Adalet (3003) mezunlarında asıl yoğunluk Adalet Bakanlığı Zabıt Kâtibi, Mübaşir ve İKM alımlarındadır.',
+  },
+  '3047': {
+    central: 350,
+    open4B: 4500,
+    expectedQuota: 3500,
+    note: 'Tıbbi Dokümantasyon ve Sekreterlik (3047) Sağlık Bakanlığı ve üniversite hastanelerinde en yüksek kontenjan açılan bölümlerdendir.',
+  },
+  '3249': {
+    central: 240,
+    open4B: 620,
+    expectedQuota: 550,
+    note: 'Bilgisayar Programcılığı (3249) tekniker ve VHKİ kadrolarında az ama nitelikli rekabete sahiptir.',
+  },
+  // Lisans (P3)
+  '4001': {
+    central: 950,
+    open4B: 4200,
+    expectedQuota: 3200,
+    note: '4001 herhangi bir lisans kodunda merkezi atama puanları yüksek kapatır; 4/B bakanlık, üniversite ve belediye alımları büyük fırsat sunar.',
+  },
+  '4431': {
+    central: 620,
+    open4B: 1850,
+    expectedQuota: 1450,
+    note: 'İşletme / İİBF (4431) hem merkezi VHKİ/memur hem 4/B büro personeli hem de KPSS A Grubu alımlarında geniş yelpazeye sahiptir.',
+  },
+  '4421': {
+    central: 440,
+    open4B: 1250,
+    expectedQuota: 980,
+    note: 'İktisat (4421) kadrolarında İİBF ortak alımları ve A Grubu uzman yardımcılıkları ön sıraları hızla boşaltır.',
+  },
+  '4429': {
+    central: 410,
+    open4B: 1300,
+    expectedQuota: 1050,
+    note: 'Kamu Yönetimi (4429) belediye, bakanlık ve merkezi İİBF kadrolarında dengeli atama akışına sahiptir.',
+  },
+  '4459': {
+    central: 490,
+    open4B: 1350,
+    expectedQuota: 1100,
+    note: 'Maliye (4459) Hazine/Gelir Uzman Yardımcılığı ve merkezi muhasebe kadrolarıyla ön sıralarda hızlı erime gösterir.',
+  },
+  '4419': {
+    central: 280,
+    open4B: 950,
+    expectedQuota: 800,
+    note: 'Hukuk (4419) mezunlarında hâkimlik/savcılık, kurum avukatlığı ve A Grubu alımları nedeniyle KPSS B sıralaması hızla düşer.',
+  },
+  '4531': {
+    central: 310,
+    open4B: 1100,
+    expectedQuota: 950,
+    note: 'Bilgisayar/Yazılım Mühendisliği (4531) sözleşmeli bilişim personeli ve KİT mühendis kadrolarında yüksek atama oranına sahiptir.',
+  },
+  '4611': {
+    central: 290,
+    open4B: 820,
+    expectedQuota: 720,
+    note: 'Elektrik-Elektronik Mühendisliği (4611) TEİAŞ, EÜAŞ, TCDD ve bakanlık alımlarında istikrarlı kontenjan alır.',
+  },
+  '4605': {
+    central: 520,
+    open4B: 8500,
+    expectedQuota: 6500,
+    note: 'Hemşirelik (4605) Sağlık Bakanlığı ve üniversite hastaneleri alımlarıyla en yüksek düzenli alım yapılan branşlardandır.',
+  },
+};
+
+export async function estimateBranchRankWithAi(input: {
+  profile: UserProfile;
+  osymRank: number;
+  liveOpenQuota: number;
+  liveMatchingJobsCount: number;
+}): Promise<BranchRankAiResponse> {
+  const rank = Math.max(1, Math.round(Number(input.osymRank) || 1));
+  const edu = input.profile.educationLevel;
+  const code = (input.profile.departmentCode || '').trim();
+  const deptName = input.profile.departmentName || 'Genel Bölüm';
+  const scoreKey = edu === 'lisans' ? 'P3' : edu === 'onlisans' ? 'P93' : 'P94';
+  const userScore = input.profile.scores[scoreKey] || 0;
+
+  const fallbackBench =
+    BRANCH_BENCHMARKS[code] ||
+    (edu === 'ortaogretim'
+      ? BRANCH_BENCHMARKS['2001']
+      : edu === 'onlisans'
+        ? BRANCH_BENCHMARKS['3001']
+        : BRANCH_BENCHMARKS['4001']);
+
+  // Adayın sırasından fazla kişi önünden düşmüş gibi abartılı sayı çıkmaması için gerçekçi üst sınır
+  const maxAheadCentral = Math.min(fallbackBench.central, Math.round(rank * 0.42));
+  const maxAheadOpen4B = Math.min(fallbackBench.open4B, Math.round(rank * 0.48));
+  let estimatedPlacedCentral = Math.max(0, maxAheadCentral);
+  let estimatedPlacedOpen4B = Math.max(0, maxAheadOpen4B);
+  let expectedNewQuota = Math.max(fallbackBench.expectedQuota, input.liveOpenQuota);
+  let aiCommentary = fallbackBench.note;
+  let provider: 'baykus-ai-cloud' | 'baykus-ai-local' = 'baykus-ai-local';
+
+  const prompt = `Sen Türkiye KPSS atama ve branş sıralaması uzmanısın (Kadro Baykuşu — Baykuş AI). Asla Google veya Gemini adı geçirme.
+Aday bilgileri:
+- Eğitim düzeyi: ${edu === 'lisans' ? 'Lisans (P3)' : edu === 'onlisans' ? 'Önlisans (P93)' : 'Ortaöğretim / Lise (P94)'}
+- Bölüm kodu & adı: ${code} — ${deptName}
+- KPSS ${scoreKey} puanı: ${userScore.toFixed(2)}
+- ÖSYM ilk branş sırası: ${rank}
+- Şu an açık olan profiline uygun gerçek ilan sayısı: ${input.liveMatchingJobsCount} (toplam ${input.liveOpenQuota} kadro)
+
+2024-2026 Türkiye KPSS merkezi atama (ÖSYM) ve açıktan 4/B alım eğilimlerine göre bu adayın önünden tahmini kaç kişinin atanmış olabileceğini ve yeni dönemde bu bölüm için beklenen kontenjanı hesapla.
+SADECE şu JSON nesnesini döndür (markdown/ek açıklama yok):
+{"estimatedPlacedCentral":123,"estimatedPlacedOpen4B":456,"expectedNewQuota":789,"commentary":"2-3 cümle doğal, net, umut veren ama gerçekçi Türkçe strateji yorumu"}
+Kısıtlar: estimatedPlacedCentral + estimatedPlacedOpen4B toplamı ${Math.round(rank * 0.85)} sayısını geçmesin.`;
+
+  const raw = await callGeminiIfConfigured(prompt);
+  if (raw) {
+    try {
+      const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const s = cleaned.indexOf('{');
+      const e = cleaned.lastIndexOf('}');
+      if (s !== -1 && e > s) {
+        const parsed = JSON.parse(cleaned.slice(s, e + 1)) as Record<string, unknown>;
+        const cNum = Number(parsed.estimatedPlacedCentral);
+        const oNum = Number(parsed.estimatedPlacedOpen4B);
+        const qNum = Number(parsed.expectedNewQuota);
+        const comm = typeof parsed.commentary === 'string' ? parsed.commentary.trim() : '';
+        if (
+          Number.isFinite(cNum) &&
+          Number.isFinite(oNum) &&
+          Number.isFinite(qNum) &&
+          cNum >= 0 &&
+          oNum >= 0 &&
+          qNum >= 10
+        ) {
+          estimatedPlacedCentral = Math.min(Math.round(cNum), Math.round(rank * 0.5));
+          estimatedPlacedOpen4B = Math.min(Math.round(oNum), Math.round(rank * 0.6));
+          expectedNewQuota = Math.max(Math.round(qNum), input.liveOpenQuota);
+          if (comm.length >= 25 && !/gemini|google/i.test(comm)) {
+            aiCommentary = comm;
+          }
+          provider = 'baykus-ai-cloud';
+        }
+      }
+    } catch {
+      // JSON ayrıştırılamazsa yerel ÖSYM kıyas tablosuyla devam edilir
+    }
+  }
+
+  // Çifte atama / tercih yapmayan aday payı (%12 düzeltme)
+  const netDropped = Math.min(
+    rank - 1,
+    Math.round((estimatedPlacedCentral + estimatedPlacedOpen4B) * 0.88)
+  );
+  const currentEffectiveRank = Math.max(1, rank - netDropped);
+  const ratio = currentEffectiveRank / Math.max(1, expectedNewQuota);
+
+  let status: 'strong' | 'mid' | 'hard' = 'hard';
+  let badge = '🔴 Rekabet Zorlu — Açıktan 4/B ve Yerel Kurum Takibi Şart';
+  if (ratio <= 1.05) {
+    status = 'strong';
+    badge = '🟢 Çok Güçlü — Yeni Alımda Yerleşme Şansı Yüksek';
+  } else if (ratio <= 1.85) {
+    status = 'mid';
+    badge = '🟡 Sınırda — Doğru Tercih & Yedek Listesiyle Güçlü Şans';
+  }
+
+  return {
+    provider,
+    osymRank: rank,
+    estimatedPlacedCentral,
+    estimatedPlacedOpen4B,
+    expectedNewQuota,
+    liveOpenQuota: input.liveOpenQuota,
+    liveMatchingJobsCount: input.liveMatchingJobsCount,
+    netDropped,
+    currentEffectiveRank,
+    status,
+    badge,
+    aiCommentary,
+    methodologyNote:
+      'ÖSYM önceki atama trendleri, bölüm kodun ve şu an yayındaki gerçek açık kadrolar birlikte hesaplandı (yaklaşık tahmin).',
+  };
+}

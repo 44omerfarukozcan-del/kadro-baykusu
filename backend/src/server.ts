@@ -10,6 +10,7 @@ import {
 import {
   askAboutAnnouncement,
   auditAiPreferences,
+  estimateBranchRankWithAi,
   evaluateInterviewAnswer,
   generateAiDraftPreferences,
   generateCareerCoachReport,
@@ -773,6 +774,34 @@ app.post('/api/ai/coach', aiLimiter, async (req, res) => {
   }
   const report = await generateCareerCoachReport(profile, all, evaluations);
   res.json(report);
+});
+
+app.post('/api/ai/branch-rank', aiLimiter, async (req, res) => {
+  const { profile, osymRank } = (req.body || {}) as {
+    profile?: UserProfile;
+    osymRank?: number;
+  };
+  if (!profile || !osymRank || Number(osymRank) < 1) {
+    res.status(400).json({ error: 'profile ve geçerli osymRank (≥ 1) zorunludur.' });
+    return;
+  }
+  const all = db.listAnnouncements();
+  let liveOpenQuota = 0;
+  let liveMatchingJobsCount = 0;
+  for (const ann of all) {
+    const ev = evaluateAnnouncementMatch(ann, profile);
+    if (ev.tier === 'perfect' || ev.tier === 'almost') {
+      liveMatchingJobsCount += 1;
+      liveOpenQuota += ann.quota || 1;
+    }
+  }
+  const result = await estimateBranchRankWithAi({
+    profile,
+    osymRank: Number(osymRank),
+    liveOpenQuota,
+    liveMatchingJobsCount,
+  });
+  res.json(result);
 });
 
 app.post('/api/ai/interview-eval', aiLimiter, async (req, res) => {
