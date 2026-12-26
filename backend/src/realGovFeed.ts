@@ -641,14 +641,24 @@ export async function fetchLiveSbbAnnouncements(
   cachedById?: Map<string, Announcement>
 ): Promise<Announcement[]> {
   const todayIso = getTodayTurkeyIso();
-  const res = await fetch('https://kamuilan.sbb.gov.tr/', {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      'Accept-Language': 'tr-TR,tr;q=0.9',
-    },
-    signal: AbortSignal.timeout(12000),
-  });
+  const sbbHeaders = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+  };
+  let res: Response;
+  try {
+    res = await fetch('https://kamuilan.sbb.gov.tr/', {
+      headers: sbbHeaders,
+      signal: AbortSignal.timeout(22000),
+    });
+  } catch {
+    res = await fetch('https://kamuilan.sbb.gov.tr/', {
+      headers: sbbHeaders,
+      signal: AbortSignal.timeout(22000),
+    });
+  }
   if (!res.ok) {
     throw new Error(`kamuilan.sbb.gov.tr HTTP ${res.status}`);
   }
@@ -768,10 +778,10 @@ export async function fetchLiveSbbAnnouncements(
   const siteBase = (process.env.SITE_URL?.trim() || 'https://kadrobaykusu.com').replace(/\/$/, '');
   const results: Announcement[] = [];
 
-  // 12'li paralel gruplarla her yeni SBB ilanının orijinal PDF'ini okuyup kesin eğitim/puan/yaş şartlarını doğrula
+  // 6'lı paralel gruplarla her yeni SBB ilanının orijinal PDF'ini okuyup kesin eğitim/puan/yaş şartlarını doğrula
   // (Daha önce PDF doğrulaması yapılıp veritabanına yazılan ilanlar 0 ms önbellekten gelir!)
-  for (let i = 0; i < candidates.length; i += 12) {
-    const batch = candidates.slice(i, i + 12);
+  for (let i = 0; i < candidates.length; i += 6) {
+    const batch = candidates.slice(i, i + 6);
     const settled = await Promise.allSettled(
       batch.map(async (c): Promise<Announcement | null> => {
         const cached = cachedById?.get(c.id);
@@ -793,7 +803,7 @@ export async function fetchLiveSbbAnnouncements(
                 Referer: 'https://kamuilan.sbb.gov.tr/',
                 ...(sessionCookie ? { Cookie: sessionCookie } : {}),
               },
-              signal: AbortSignal.timeout(9000),
+              signal: AbortSignal.timeout(14000),
             });
             if (pdfRes.ok) {
               const buf = Buffer.from(await pdfRes.arrayBuffer());
@@ -1255,8 +1265,9 @@ export async function fetchLiveAdaletPgmCteAnnouncements(
  */
 export async function fetchLiveResmiGazeteAnnouncements(
   existingInstKeys: Set<string>,
-  limit = 16,
-  cachedById?: Map<string, Announcement>
+  limit = 20,
+  cachedById?: Map<string, Announcement>,
+  lookbackDays = 4
 ): Promise<Announcement[]> {
   const todayIso = getTodayTurkeyIso();
   const seen = new Set<string>();
@@ -1276,8 +1287,9 @@ export async function fetchLiveResmiGazeteAnnouncements(
     dd: string;
   }
   const candidates: RgCandidate[] = [];
+  const maxCandidates = Math.max(40, limit * 2);
 
-  for (let daysAgo = 0; daysAgo < 3 && candidates.length < 30; daysAgo++) {
+  for (let daysAgo = 0; daysAgo < lookbackDays && candidates.length < maxCandidates; daysAgo++) {
     const targetIso = new Date(Date.parse(`${todayIso}T00:00:00Z`) - daysAgo * 86400 * 1000)
       .toISOString()
       .slice(0, 10);
@@ -1289,7 +1301,7 @@ export async function fetchLiveResmiGazeteAnnouncements(
     try {
       res = await fetch(pageUrl, {
         headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(10000),
       });
     } catch {
       continue;
@@ -1364,12 +1376,13 @@ export async function fetchLiveResmiGazeteAnnouncements(
 
   const results: Announcement[] = [];
   // Her Resmî Gazete PDF'ini gerçekten okuyup İhale Yasaklama / Zayi / Profesör-Doçent ilanlarını %100 ele!
-  for (let i = 0; i < candidates.length && results.length < limit; i += 8) {
-    const batch = candidates.slice(i, i + 8);
+  for (let i = 0; i < candidates.length && results.length < limit; i += 6) {
+    const batch = candidates.slice(i, i + 6);
     const settled = await Promise.allSettled(
       batch.map(async (c): Promise<Announcement | null> => {
         const cached = cachedById?.get(c.id);
         if (cached && cached.amendmentNote?.includes('Resmî PDF şartları doğrulandı')) {
+          if (cached.deadlineDate && cached.deadlineDate < todayIso) return null;
           return cached;
         }
 
@@ -1377,7 +1390,7 @@ export async function fetchLiveResmiGazeteAnnouncements(
         try {
           const pdfRes = await fetch(c.fullPdfUrl, {
             headers: { 'User-Agent': 'Mozilla/5.0' },
-            signal: AbortSignal.timeout(8000),
+            signal: AbortSignal.timeout(12000),
           });
           if (pdfRes.ok) {
             const buf = Buffer.from(await pdfRes.arrayBuffer());
@@ -1389,6 +1402,11 @@ export async function fetchLiveResmiGazeteAnnouncements(
 
         // YALNIZCA gerçek kamu personel alımı olduğu PDF'ten kanıtlanan ilanları al!
         if (!pdfInfo || pdfInfo.isNonPersonnelJunk) {
+          return null;
+        }
+
+        const effectiveDeadline = pdfInfo.extractedDeadlineIso || c.deadlineDate;
+        if (effectiveDeadline < todayIso) {
           return null;
         }
 
@@ -1423,7 +1441,7 @@ export async function fetchLiveResmiGazeteAnnouncements(
           qualCodes: pdfInfo.qualCodes,
           scoreType: pdfInfo.scoreType,
           minScore: pdfInfo.minScore,
-          quota: extractQuota(realTitle),
+          quota: pdfInfo.extractedQuota || extractQuota(realTitle),
           interview: pdfInfo.interview,
           interviewMultiplier: pdfInfo.interview ? 4 : 0,
           maxAge: pdfInfo.maxAge,
@@ -1440,7 +1458,7 @@ export async function fetchLiveResmiGazeteAnnouncements(
           residenceCityReq: null,
           cities: c.cities,
           publishDate: c.targetIso,
-          deadlineDate: c.deadlineDate,
+          deadlineDate: effectiveDeadline,
           deadlineTime: '17:00',
           salaryMinNet: 48000,
           salaryMaxNet: 60000,
@@ -1525,14 +1543,17 @@ export async function fetchLive81ValilikAnnouncements(limit = 35): Promise<Annou
   const results: Announcement[] = [];
   const seenUrls = new Set<string>();
 
-  for (let i = 0; i < ALL_81_VALILIK.length && results.length < limit; i += 20) {
-    const batch = ALL_81_VALILIK.slice(i, i + 20);
+  for (let i = 0; i < ALL_81_VALILIK.length && results.length < limit; i += 12) {
+    const batch = ALL_81_VALILIK.slice(i, i + 12);
     const settled = await Promise.allSettled(
       batch.map(async ([city, slug]) => {
         const url = `https://www.${slug}.gov.tr/duyurular`;
         const res = await fetch(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0' },
-          signal: AbortSignal.timeout(4500),
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          },
+          signal: AbortSignal.timeout(8500),
         });
         if (!res.ok) return [];
         const html = await res.text();
@@ -1741,11 +1762,15 @@ export async function fetchAllLiveOfficialAnnouncements(
     }
   }
 
+  // Yurt dışı bulut sunucularında SBB engeli/zaman aşımı olursa Resmî Gazete'yi otomatik 14 gün geriye derin tara!
+  const rgLimit = sbb.length < 25 ? 85 : 20;
+  const rgLookbackDays = sbb.length < 25 ? 14 : 4;
+
   const [valilikRes, csbRes, adaletRes, rgRes] = await Promise.allSettled([
     fetchLive81ValilikAnnouncements(35),
     fetchLiveCsbYerelYonetimlerAnnouncements(seenInstKeys, 20),
     fetchLiveAdaletPgmCteAnnouncements(seenAdaletKeys, 10),
-    fetchLiveResmiGazeteAnnouncements(seenInstKeys, 16, cachedById),
+    fetchLiveResmiGazeteAnnouncements(seenInstKeys, rgLimit, cachedById, rgLookbackDays),
   ]);
 
   const valilik = valilikRes.status === 'fulfilled' ? valilikRes.value : [];

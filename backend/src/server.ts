@@ -191,6 +191,7 @@ let realFeedStatus = {
   autoSyncIntervalMinutes: 10,
   lastNewAnnouncementsCount: 0,
   lastPushDeliveredCount: 0,
+  errors: [] as string[],
 };
 
 interface SyncResult {
@@ -245,7 +246,11 @@ async function syncRealGovernmentAnnouncements(): Promise<SyncResult> {
         autoSyncIntervalMinutes: 10,
         lastNewAnnouncementsCount: summary.addedAnnouncements.length,
         lastPushDeliveredCount: pushDeliveredCount,
+        errors: fetched.errors,
       };
+      if (fetched.errors.length > 0) {
+        console.warn(`[Canlı Kaynak Uyarıları] ${fetched.errors.join(' | ')}`);
+      }
       console.log(
         `[Canlı Resmî İlanlar] SBB: ${fetched.sbbCount} • 81 Valilik/SYDV: ${fetched.valilikCount} • Yerel Yönetimler (Belediye): ${fetched.csbCount} • Adalet PGM/CTE: ${fetched.adaletCount} • Resmî Gazete: ${fetched.rgCount} • İŞKUR/İşçi: ${fetched.iskurCount} • Yeni: ${summary.addedAnnouncements.length} • Temizlenen eski/çift: ${summary.removedCount} • Toplam aktif gerçek ilan: ${summary.totalActive}`
       );

@@ -21,6 +21,8 @@ export interface ParsedPdfRequirements {
   acceptedDeptCodes: string[];
   qualCodes: string[];
   extractedTitleHint: string | null;
+  extractedQuota: number | null;
+  extractedDeadlineIso: string | null;
   pdfSummaryLine: string;
 }
 
@@ -93,6 +95,8 @@ export async function analyzeOfficialPdfBuffer(
       acceptedDeptCodes: [],
       qualCodes: [],
       extractedTitleHint: null,
+      extractedQuota: null,
+      extractedDeadlineIso: null,
       pdfSummaryLine: '',
     };
   }
@@ -288,14 +292,70 @@ export async function analyzeOfficialPdfBuffer(
     }
   }
 
-  // 9) Resmî Gazete için PDF içinden gerçek başlık çıkarımı
+  // 9) Resmî Gazete için PDF içinden gerçek başlık, kontenjan ve son başvuru tarihi çıkarımı
   let extractedTitleHint: string | null = null;
   const headingMatch = cleanText.match(
     /((?:\d{4}\s+YILI\s+)?(?:\d{1,5}\s+(?:ADET\s+)?)?(?:SÖZLEŞMELİ\s+|SÜREKLİ\s+|İLK\s+DEFA\s+ATANMAK\s+ÜZERE\s+)?(?:PERSONEL|MEMUR|İŞÇİ|MÜFETTİŞ\s+YARDIMCISI|UZMAN\s+YARDIMCISI|İTFAİYE\s+ERİ|ZABITA\s+MEMURU|KORUMA\s+VE\s+GÜVENLİK\s+GÖREVLİSİ|DESTEK\s+PERSONELİ|BİLİŞİM\s+PERSONELİ|MÜHENDİS)[A-ZÇĞİÖŞÜ\s()/]{0,60}(?:ALIM\s+İLANI|SINAV\s+İLANI|ALIMI))/
   );
   if (headingMatch && headingMatch[1].length >= 12 && headingMatch[1].length <= 110) {
-    extractedTitleHint = headingMatch[1].trim();
+    let cleanedHeading = headingMatch[1].replace(/\s+/g, ' ').trim();
+    // Dengesiz parantezleri (örn. "Sözleşmeli Personel) Alım İlanı") temizle
+    const openCount = (cleanedHeading.match(/\(/g) || []).length;
+    const closeCount = (cleanedHeading.match(/\)/g) || []).length;
+    if (openCount !== closeCount) {
+      cleanedHeading = cleanedHeading.replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
+    }
+    extractedTitleHint = cleanedHeading;
   }
+
+  // Gerçek kontenjan çıkarımı (yıl ve kanun numaralarını dışla)
+  let extractedQuota: number | null = null;
+  const ignoredNums = new Set([657, 4857, 5393, 5188, 2547, 5216, 4734, 2886, 2001, 3001, 4001]);
+  const quotaPatterns = [
+    /toplam\s*\(?(\d{1,4})\)?\s*(?:adet\s+)?(?:sözleşmeli\s+|daimi\s+|sürekli\s+)?(?:personel|memur|işçi|kadro|pozisyon|kişi|uzman|müfettiş|itfaiye|zabıta|destek|büro)/g,
+    /\b(\d{1,4})\s*(?:adet\s+)?(?:sözleşmeli\s+personel|memur|sürekli\s+işçi|uzman\s+yardımc|müfettiş\s+yardımc|itfaiye\s+eri|zabıta\s+memuru|bilişim\s+personeli|destek\s+personeli)\s*(?:alınacak|alımı|istihdam)/g,
+  ];
+  for (const re of quotaPatterns) {
+    for (const m of low.matchAll(re)) {
+      const n = Number(m[1]);
+      if (n >= 1 && n <= 25000 && !(n >= 2020 && n <= 2035) && !ignoredNums.has(n)) {
+        extractedQuota = Math.max(extractedQuota ?? 0, n);
+      }
+    }
+  }
+
+  // Gerçek son başvuru tarihi çıkarımı (DD.MM.YYYY, DD/MM/YYYY veya "15 Ocak 2027")
+  const trMonths: Record<string, number> = {
+    ocak: 1, şubat: 2, subat: 2, mart: 3, nisan: 4, mayıs: 5, mayis: 5,
+    haziran: 6, temmuz: 7, ağustos: 8, agustos: 8, eylül: 9, eylul: 9,
+    ekim: 10, kasım: 11, kasim: 11, aralık: 12, aralik: 12,
+  };
+  const todayMs = Date.now() + 3 * 60 * 60 * 1000;
+  const deadlineCandidates: string[] = [];
+  const pushValidDate = (d: number, mo: number, y: number) => {
+    if (y < 2026 || y > 2028 || mo < 1 || mo > 12 || d < 1 || d > 31) return;
+    const iso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const ms = Date.parse(`${iso}T00:00:00Z`);
+    if (Number.isNaN(ms)) return;
+    const diffDays = (ms - todayMs) / 86400000;
+    if (diffDays >= -14 && diffDays <= 120) {
+      deadlineCandidates.push(iso);
+    }
+  };
+  const dateCtxRe = /(?:son\s+başvuru|başvuru[^\n.]{0,90}?|tarihleri\s+arasında|tarihine\s+kadar|mesai\s+bitimine)([^\n]{0,120})/g;
+  for (const ctx of low.matchAll(dateCtxRe)) {
+    const seg = ctx[0];
+    for (const m of seg.matchAll(/(\d{1,2})[./](\d{1,2})[./](202[6-8])/g)) {
+      pushValidDate(Number(m[1]), Number(m[2]), Number(m[3]));
+    }
+    for (const m of seg.matchAll(
+      /(\d{1,2})\s+(ocak|şubat|subat|mart|nisan|mayıs|mayis|haziran|temmuz|ağustos|agustos|eylül|eylul|ekim|kasım|kasim|aralık|aralik)\s+(202[6-8])/g
+    )) {
+      pushValidDate(Number(m[1]), trMonths[m[2]], Number(m[3]));
+    }
+  }
+  const extractedDeadlineIso =
+    deadlineCandidates.length > 0 ? deadlineCandidates.sort().at(-1) || null : null;
 
   const levelNames = allowedEduLevels
     .map((l) => (l === 'ortaogretim' ? 'Lise (P94)' : l === 'onlisans' ? 'Önlisans (P93)' : 'Lisans (P3)'))
@@ -324,6 +384,8 @@ export async function analyzeOfficialPdfBuffer(
     acceptedDeptCodes,
     qualCodes,
     extractedTitleHint,
+    extractedQuota,
+    extractedDeadlineIso,
     pdfSummaryLine,
   };
 }
