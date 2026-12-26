@@ -1,0 +1,373 @@
+import crypto from 'node:crypto';
+import type { KadroDatabase, UserRecord } from './db.ts';
+import { sendOtpEmail } from './mailer.ts';
+
+const OTP_EXPIRY_SECONDS = 10 * 60; // 10 dakika
+const OTP_COOLDOWN_SECONDS = 45; // 45 saniye tekrar gönderim kilidi
+const OTP_MAX_ATTEMPTS = 5;
+const SESSION_DAYS = 30;
+
+export interface PublicAuthUser {
+  id: string;
+  email: string;
+  fullName: string;
+  provider: 'email' | 'google' | 'apple';
+  profile: UserRecord['profile'];
+  createdAt: string;
+  lastLoginAt: string;
+}
+
+function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+}
+
+function hashOtp(email: string, code: string): string {
+  const secret = process.env.OTP_PEPPER?.trim() || 'kadrobaykusu-otp-v1';
+  return crypto.createHash('sha256').update(`${email}:${code}:${secret}`).digest('hex');
+}
+
+function toPublicUser(u: UserRecord): PublicAuthUser {
+  return {
+    id: u.id,
+    email: u.email,
+    fullName: u.fullName,
+    provider: u.provider,
+    profile: u.profile,
+    createdAt: u.createdAt,
+    lastLoginAt: u.lastLoginAt,
+  };
+}
+
+function issueSessionToken(db: KadroDatabase, userId: string): string {
+  const token = `kb_${crypto.randomBytes(32).toString('hex')}`;
+  const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  db.createSession(token, userId, expiresAt);
+  return token;
+}
+
+/**
+ * 1) E-posta ile 6 haneli tek kullanımlık doğrulama kodu gönderir (Üyelik + Tekrar Giriş).
+ */
+export async function requestEmailOtp(
+  db: KadroDatabase,
+  rawEmail: string,
+  fullName?: string,
+  options?: { skipCooldown?: boolean; skipEmailDispatch?: boolean }
+) {
+  const email = normalizeEmail(rawEmail || '');
+  if (!isValidEmail(email)) {
+    throw new Error('Lütfen geçerli bir e-posta adresi girin.');
+  }
+
+  // Spam koruması: 45 sn bekleme süresi
+  if (!options?.skipCooldown) {
+    const latest = db.getLatestOtpForEmail(email);
+    if (latest && !latest.used) {
+      const elapsedSec = Math.floor((Date.now() - Date.parse(latest.createdAt)) / 1000);
+      if (elapsedSec < OTP_COOLDOWN_SECONDS) {
+        const waitSec = OTP_COOLDOWN_SECONDS - elapsedSec;
+        throw new Error(`Yeni kod istemek için lütfen ${waitSec} saniye bekleyin.`);
+      }
+    }
+  }
+
+  const existingUser = db.findUserByEmail(email);
+  const purpose: 'signup' | 'login' = existingUser ? 'login' : 'signup';
+  const code = String(crypto.randomInt(100000, 1000000));
+  const codeHash = hashOtp(email, code);
+  const expiresAt = new Date(Date.now() + OTP_EXPIRY_SECONDS * 1000).toISOString();
+
+  db.createEmailOtp(email, codeHash, purpose, expiresAt);
+
+  if (options?.skipEmailDispatch) {
+    return {
+      ok: true,
+      email,
+      isNewUser: !existingUser,
+      purpose,
+      expiresInSec: OTP_EXPIRY_SECONDS,
+      cooldownSec: OTP_COOLDOWN_SECONDS,
+      deliveryMode: 'dev-preview' as const,
+      devCode: code,
+    };
+  }
+
+  const mailResult = await sendOtpEmail({
+    to: email,
+    code,
+    purpose,
+    fullName: fullName || existingUser?.fullName,
+  });
+
+  return {
+    ok: true,
+    email,
+    isNewUser: !existingUser,
+    purpose,
+    expiresInSec: OTP_EXPIRY_SECONDS,
+    cooldownSec: OTP_COOLDOWN_SECONDS,
+    deliveryMode: mailResult.deliveryMode,
+    ...(mailResult.devCode ? { devCode: mailResult.devCode } : {}),
+  };
+}
+
+/**
+ * 2) 6 haneli doğrulama kodunu doğrular, kullanıcıyı oluşturur/getirir ve oturum açar.
+ */
+export function verifyEmailOtp(
+  db: KadroDatabase,
+  rawEmail: string,
+  rawCode: string,
+  fullName?: string
+) {
+  const email = normalizeEmail(rawEmail || '');
+  const code = String(rawCode || '').replace(/\D/g, '');
+  if (!isValidEmail(email)) {
+    throw new Error('Geçersiz e-posta adresi.');
+  }
+  if (code.length !== 6) {
+    throw new Error('Lütfen e-postanıza gelen 6 haneli doğrulama kodunu girin.');
+  }
+
+  const latest = db.getLatestOtpForEmail(email);
+  if (!latest || latest.used) {
+    throw new Error('Aktif doğrulama kodu bulunamadı. Lütfen yeni kod isteyin.');
+  }
+  if (Date.parse(latest.expiresAt) < Date.now()) {
+    throw new Error('Doğrulama kodunun süresi doldu. Lütfen yeni kod isteyin.');
+  }
+  if (latest.attempts >= OTP_MAX_ATTEMPTS) {
+    throw new Error('Çok fazla hatalı deneme yapıldı. Lütfen yeni bir doğrulama kodu isteyin.');
+  }
+
+  const expectedBuf = Buffer.from(latest.codeHash, 'hex');
+  const providedBuf = Buffer.from(hashOtp(email, code), 'hex');
+  const matches =
+    expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+  if (!matches) {
+    db.incrementOtpAttempts(latest.id);
+    const left = Math.max(0, OTP_MAX_ATTEMPTS - (latest.attempts + 1));
+    throw new Error(
+      left > 0
+        ? `Doğrulama kodu hatalı. Kalan deneme hakkı: ${left}`
+        : 'Hatalı deneme sınırına ulaşıldı. Yeni kod isteyin.'
+    );
+  }
+
+  db.markOtpUsed(latest.id);
+
+  const existing = db.findUserByEmail(email);
+  const isNewUser = !existing;
+  const fallbackName = email.split('@')[0].replace(/[._-]+/g, ' ');
+  const user = db.upsertUser({
+    id: existing?.id || `usr_${crypto.randomBytes(10).toString('hex')}`,
+    email,
+    fullName: fullName?.trim() || existing?.fullName || fallbackName,
+    provider: existing?.provider || 'email',
+    providerSub: existing?.providerSub || null,
+    profile: existing?.profile || null,
+  });
+
+  const token = issueSessionToken(db, user.id);
+  return {
+    ok: true,
+    token,
+    isNewUser,
+    user: toPublicUser(user),
+  };
+}
+
+/**
+ * Apple identityToken JWT doğrulaması (Apple JWKS ile gerçek imza kontrolü).
+ */
+async function verifyAppleIdentityToken(identityToken: string): Promise<{
+  sub: string;
+  email?: string;
+}> {
+  const parts = identityToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Geçersiz Apple kimlik belirteci.');
+  }
+  const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as {
+    kid?: string;
+    alg?: string;
+  };
+  const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+    iss?: string;
+    aud?: string;
+    exp?: number;
+    sub?: string;
+    email?: string;
+  };
+
+  if (payload.iss !== 'https://appleid.apple.com' || !payload.sub) {
+    throw new Error('Apple kimlik doğrulama kaynağı geçersiz.');
+  }
+  if (!payload.exp || payload.exp * 1000 < Date.now()) {
+    throw new Error('Apple oturum belirtecinin süresi dolmuş.');
+  }
+
+  const expectedAud = process.env.APPLE_BUNDLE_ID?.trim();
+  if (expectedAud && payload.aud !== expectedAud) {
+    throw new Error('Apple uygulama kimliği (Bundle ID) eşleşmiyor.');
+  }
+
+  const jwksRes = await fetch('https://appleid.apple.com/auth/keys');
+  if (!jwksRes.ok) {
+    throw new Error('Apple doğrulama anahtarlarına erişilemedi.');
+  }
+  const jwks = (await jwksRes.json()) as {
+    keys: Array<crypto.JsonWebKey & { kid?: string }>;
+  };
+  const matchingKey = jwks.keys.find((k) => k.kid === header.kid);
+  if (!matchingKey) {
+    throw new Error('Apple genel imza anahtarı eşleşmedi.');
+  }
+  const pubKey = crypto.createPublicKey({ key: matchingKey, format: 'jwk' });
+  const signingInput = Buffer.from(`${parts[0]}.${parts[1]}`);
+  const signature = Buffer.from(parts[2], 'base64url');
+  const validSig = crypto.verify('RSA-SHA256', signingInput, pubKey, signature);
+  if (!validSig) {
+    throw new Error('Apple kimlik imzası doğrulanamadı.');
+  }
+
+  return { sub: payload.sub, email: payload.email };
+}
+
+/**
+ * Google idToken doğrulaması (Google tokeninfo ucu ile).
+ */
+async function verifyGoogleIdToken(idToken: string): Promise<{
+  sub: string;
+  email: string;
+  name?: string;
+}> {
+  const res = await fetch(
+    `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+  );
+  if (!res.ok) {
+    throw new Error('Google oturum belirteci doğrulanamadı.');
+  }
+  const data = (await res.json()) as {
+    sub?: string;
+    email?: string;
+    name?: string;
+    aud?: string;
+    email_verified?: string;
+  };
+  if (!data.sub || !data.email) {
+    throw new Error('Google hesabından e-posta bilgisi alınamadı.');
+  }
+  const expectedClient = process.env.GOOGLE_CLIENT_ID?.trim();
+  if (expectedClient && data.aud !== expectedClient) {
+    throw new Error('Google istemci kimliği (Client ID) uyuşmuyor.');
+  }
+  return { sub: data.sub, email: normalizeEmail(data.email), name: data.name };
+}
+
+/**
+ * 3) Apple ile Giriş Yap / Google Hesabı ile Giriş Yap
+ */
+export async function authenticateWithOAuth(
+  db: KadroDatabase,
+  input: {
+    provider: 'apple' | 'google';
+    idToken?: string;
+    identityToken?: string;
+    email?: string;
+    fullName?: string;
+    providerSub?: string;
+  }
+) {
+  const { provider } = input;
+  if (provider !== 'apple' && provider !== 'google') {
+    throw new Error('Desteklenmeyen giriş sağlayıcısı.');
+  }
+
+  let verifiedEmail = input.email ? normalizeEmail(input.email) : '';
+  let verifiedSub = input.providerSub?.trim() || '';
+  let verifiedName = input.fullName?.trim() || '';
+
+  if (provider === 'google' && input.idToken) {
+    const g = await verifyGoogleIdToken(input.idToken);
+    verifiedEmail = g.email;
+    verifiedSub = g.sub;
+    verifiedName = verifiedName || g.name || '';
+  } else if (provider === 'apple' && input.identityToken) {
+    const a = await verifyAppleIdentityToken(input.identityToken);
+    verifiedSub = a.sub;
+    verifiedEmail = a.email ? normalizeEmail(a.email) : verifiedEmail;
+  } else {
+    // Geliştirme / Web önizleme modu (üretimde gerçek token zorunludur)
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        provider === 'apple'
+          ? 'Apple kimlik doğrulama belirteci eksik.'
+          : 'Google kimlik doğrulama belirteci eksik.'
+      );
+    }
+    if (!verifiedEmail && !verifiedSub) {
+      verifiedEmail =
+        provider === 'apple' ? 'apple.kullanici@privaterelay.appleid.com' : 'google.aday@gmail.com';
+    }
+    if (!verifiedSub) {
+      verifiedSub = `${provider}_dev_${crypto.createHash('sha256').update(verifiedEmail).digest('hex').slice(0, 16)}`;
+    }
+  }
+
+  const existingBySub = verifiedSub ? db.findUserByProviderSub(provider, verifiedSub) : null;
+  const existingByEmail = verifiedEmail ? db.findUserByEmail(verifiedEmail) : null;
+  const existing = existingBySub || existingByEmail;
+
+  const finalEmail =
+    verifiedEmail ||
+    existing?.email ||
+    `${verifiedSub.slice(0, 12)}@privaterelay.appleid.com`;
+
+  const user = db.upsertUser({
+    id: existing?.id || `usr_${crypto.randomBytes(10).toString('hex')}`,
+    email: finalEmail,
+    fullName:
+      verifiedName ||
+      existing?.fullName ||
+      (provider === 'apple' ? 'Apple Kullanıcısı' : 'Google Kullanıcısı'),
+    provider,
+    providerSub: verifiedSub || existing?.providerSub || null,
+    profile: existing?.profile || null,
+  });
+
+  const token = issueSessionToken(db, user.id);
+  return {
+    ok: true,
+    token,
+    isNewUser: !existing,
+    user: toPublicUser(user),
+  };
+}
+
+export function extractBearerToken(authHeader?: string): string | null {
+  if (!authHeader) return null;
+  const trimmed = authHeader.trim();
+  if (!trimmed.toLowerCase().startsWith('bearer ')) return null;
+  const token = trimmed.slice(7).trim();
+  return token || null;
+}
+
+export function getAuthenticatedUser(
+  db: KadroDatabase,
+  authHeader?: string
+): { token: string; user: PublicAuthUser } | null {
+  const token = extractBearerToken(authHeader);
+  if (!token) return null;
+  const session = db.getSessionWithUser(token);
+  if (!session) return null;
+  return {
+    token,
+    user: toPublicUser(session.user),
+  };
+}

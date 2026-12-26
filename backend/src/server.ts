@@ -1,0 +1,518 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import cors from 'cors';
+import { OFFICIAL_PORTALS, QUALIFICATION_CODES } from './announcementsData.ts';
+import {
+  buildMissingSkillRadar,
+  evaluateAnnouncementMatch,
+} from './matchingEngine.ts';
+import {
+  askAboutAnnouncement,
+  auditAiPreferences,
+  evaluateInterviewAnswer,
+  generateAiDraftPreferences,
+  generateCareerCoachReport,
+  parseRawAnnouncementText,
+} from './aiService.ts';
+import {
+  buildLiveAnnouncementFromOfficialText,
+  getCrawlerSnapshot,
+  isTrustedTurkishPublicDomain,
+  runLiveOfficialChannelScan,
+} from './officialCrawler.ts';
+import { KadroDatabase } from './db.ts';
+import { createAiRateLimiter } from './rateLimiter.ts';
+import { dispatchMatchingPushNotifications } from './pushDispatcher.ts';
+import { runLiveHtmlScraperToQueue } from './liveScraper.ts';
+import {
+  authenticateWithOAuth,
+  extractBearerToken,
+  getAuthenticatedUser,
+  requestEmailOtp,
+  verifyEmailOtp,
+} from './authService.ts';
+import type {
+  InstitutionCategory,
+  MatchEvaluation,
+  PreferenceScope,
+  PreferenceStrategy,
+  UserProfile,
+} from './types.ts';
+
+// Opsiyonel .env dosyasını yükle (GEMINI_API_KEY varsa canlı Gemini devreye girer)
+const envPath = path.resolve(process.cwd(), '.env');
+if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+  try {
+    process.loadEnvFile(envPath);
+  } catch {
+    // .env okunamazsa yerel Baykuş AI motoru ile devam et
+  }
+}
+
+const db = new KadroDatabase();
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: '6mb' }));
+
+// Admin Paneli & Gizlilik Politikası Statik Sayfaları
+const publicDir = path.resolve(process.cwd(), 'public');
+app.get('/admin', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'admin.html'));
+});
+app.get('/privacy', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'privacy.html'));
+});
+app.get('/owl-icon.png', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'owl-icon.png'));
+});
+
+// AI günlük kota koruyucu (maliyet & hız güvenliği)
+const aiLimiter = createAiRateLimiter(db, Number(process.env.AI_DAILY_LIMIT) || 80);
+
+app.get('/api/health', (_req, res) => {
+  const stats = db.getStats();
+  res.json({
+    ok: true,
+    service: 'Kadro Baykuşu API (SQLite Kalıcı)',
+    aiMode: process.env.GEMINI_API_KEY?.trim() ? 'gemini' : 'baykus-ai-local',
+    mailMode: process.env.RESEND_API_KEY?.trim()
+      ? 'resend'
+      : process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()
+        ? 'smtp'
+        : 'dev-preview',
+    ...stats,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// --- KİMLİK DOĞRULAMA (APPLE • GOOGLE • E-POSTA 6 HANELİ OTP KODU) ---
+app.post('/api/auth/email/send-code', async (req, res) => {
+  const { email, fullName } = (req.body || {}) as { email?: string; fullName?: string };
+  try {
+    const result = await requestEmailOtp(db, email || '', fullName);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || 'Doğrulama kodu gönderilemedi.' });
+  }
+});
+
+app.post('/api/auth/email/verify-code', (req, res) => {
+  const { email, code, fullName } = (req.body || {}) as {
+    email?: string;
+    code?: string;
+    fullName?: string;
+  };
+  try {
+    const result = verifyEmailOtp(db, email || '', code || '', fullName);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || 'Kod doğrulanamadı.' });
+  }
+});
+
+app.post('/api/auth/oauth', async (req, res) => {
+  const body = (req.body || {}) as {
+    provider?: 'apple' | 'google';
+    idToken?: string;
+    identityToken?: string;
+    email?: string;
+    fullName?: string;
+    providerSub?: string;
+  };
+  try {
+    const result = await authenticateWithOAuth(db, {
+      provider: body.provider as 'apple' | 'google',
+      idToken: body.idToken,
+      identityToken: body.identityToken,
+      email: body.email,
+      fullName: body.fullName,
+      providerSub: body.providerSub,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message || 'Sosyal giriş başarısız.' });
+  }
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const auth = getAuthenticatedUser(db, req.header('authorization'));
+  if (!auth) {
+    res.status(401).json({ error: 'Oturum geçersiz veya süresi dolmuş.' });
+    return;
+  }
+  res.json({ ok: true, user: auth.user });
+});
+
+app.put('/api/auth/profile', (req, res) => {
+  const auth = getAuthenticatedUser(db, req.header('authorization'));
+  if (!auth) {
+    res.status(401).json({ error: 'Oturum geçersiz.' });
+    return;
+  }
+  const { profile } = (req.body || {}) as { profile?: UserProfile };
+  if (!profile) {
+    res.status(400).json({ error: 'Profil verisi eksik.' });
+    return;
+  }
+  const updated = db.updateUserProfile(auth.user.id, profile);
+  res.json({ ok: true, user: updated });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = extractBearerToken(req.header('authorization'));
+  if (token) {
+    db.deleteSession(token);
+  }
+  res.json({ ok: true });
+});
+
+app.delete('/api/auth/account', (req, res) => {
+  const auth = getAuthenticatedUser(db, req.header('authorization'));
+  if (!auth) {
+    res.status(401).json({ error: 'Oturum geçersiz.' });
+    return;
+  }
+  db.deleteUserAccount(auth.user.id);
+  res.json({ ok: true, deleted: true });
+});
+
+app.get('/api/announcements', (_req, res) => {
+  res.json({
+    announcements: db.listAnnouncements(),
+    syncedAt: new Date().toISOString(),
+    officialSources: OFFICIAL_PORTALS,
+  });
+});
+
+app.get('/api/notices', (_req, res) => {
+  res.json({
+    notices: db.listNotices(),
+    checkedAt: new Date().toISOString(),
+  });
+});
+
+app.get('/api/qualification-codes', (_req, res) => {
+  res.json({ codes: QUALIFICATION_CODES });
+});
+
+app.post('/api/match', (req, res) => {
+  const profile = req.body?.profile as UserProfile | undefined;
+  if (!profile) {
+    res.status(400).json({ error: 'profile alanı zorunludur.' });
+    return;
+  }
+  const all = db.listAnnouncements();
+  const evaluations: Record<string, MatchEvaluation> = {};
+  for (const ann of all) {
+    evaluations[ann.id] = evaluateAnnouncementMatch(ann, profile);
+  }
+  const missingRadar = buildMissingSkillRadar(all, evaluations);
+  res.json({ evaluations, missingRadar });
+});
+
+app.post('/api/pool/:id/submit', (req, res) => {
+  const score = Number(req.body?.score);
+  if (Number.isNaN(score) || score < 40 || score > 100) {
+    res.status(400).json({ error: 'Geçerli bir KPSS puanı (40–100) gönderin.' });
+    return;
+  }
+  const updatedPool = db.addScoreToPool(req.params.id, score);
+  if (!updatedPool) {
+    res.status(404).json({ error: 'İlan bulunamadı.' });
+    return;
+  }
+  res.json({ announcementId: req.params.id, poolScores: updatedPool });
+});
+
+// --- PUSH TOKEN KAYIT (UYGULAMA KAPALIYKEN BİLDİRİM) ---
+app.post('/api/push/register', (req, res) => {
+  const { token, platform, profile } = req.body as {
+    token?: string;
+    platform?: string;
+    profile?: UserProfile;
+  };
+  if (!token?.trim() || !profile) {
+    res.status(400).json({ error: 'token ve profile zorunludur.' });
+    return;
+  }
+  db.upsertPushSubscription({
+    token: token.trim(),
+    platform: platform || 'unknown',
+    profile,
+    updatedAt: new Date().toISOString(),
+  });
+  res.json({ ok: true, subscribersCount: db.getStats().pushSubscribersCount });
+});
+
+// --- KADRO AI UÇLARI (Günlük Kota Korumalı) ---
+app.post('/api/ai/ask', aiLimiter, async (req, res) => {
+  const { announcementId, profile, question } = req.body as {
+    announcementId?: string;
+    profile?: UserProfile;
+    question?: string;
+  };
+  const ann = announcementId ? db.getAnnouncementById(announcementId) : null;
+  if (!ann || !profile || !question?.trim()) {
+    res.status(400).json({ error: 'announcementId, profile ve question alanları zorunludur.' });
+    return;
+  }
+  const evaluation = evaluateAnnouncementMatch(ann, profile);
+  const result = await askAboutAnnouncement(ann, profile, evaluation, question);
+  res.json(result);
+});
+
+app.post('/api/ai/coach', aiLimiter, async (req, res) => {
+  const profile = req.body?.profile as UserProfile | undefined;
+  if (!profile) {
+    res.status(400).json({ error: 'profile alanı zorunludur.' });
+    return;
+  }
+  const all = db.listAnnouncements();
+  const evaluations: Record<string, MatchEvaluation> = {};
+  for (const ann of all) {
+    evaluations[ann.id] = evaluateAnnouncementMatch(ann, profile);
+  }
+  const report = await generateCareerCoachReport(profile, all, evaluations);
+  res.json(report);
+});
+
+app.post('/api/ai/interview-eval', aiLimiter, async (req, res) => {
+  const { institution, role, question, answer } = req.body as {
+    institution?: string;
+    role?: string;
+    question?: string;
+    answer?: string;
+  };
+  if (!institution || !question || !answer?.trim()) {
+    res.status(400).json({ error: 'institution, question ve answer zorunludur.' });
+    return;
+  }
+  const result = await evaluateInterviewAnswer(
+    institution,
+    role || 'Kamu Personeli',
+    question,
+    answer
+  );
+  res.json(result);
+});
+
+app.post('/api/ai/parse-announcement', aiLimiter, async (req, res) => {
+  const { rawText, profile } = req.body as { rawText?: string; profile?: UserProfile };
+  if (!rawText?.trim() || !profile) {
+    res.status(400).json({ error: 'rawText ve profile zorunludur.' });
+    return;
+  }
+  const draft = await parseRawAnnouncementText(rawText, profile);
+  res.json(draft);
+});
+
+/**
+ * Yüklenen PDF veya TXT ilan dosyasından okunabilir metni çıkarıp Baykuş AI ile analiz eder.
+ */
+function extractReadableTextFromBuffer(buf: Buffer, fileName: string): string {
+  const lowerName = fileName.toLocaleLowerCase('tr-TR');
+  if (!lowerName.endsWith('.pdf')) {
+    return buf.toString('utf8');
+  }
+  // Basit ve bağımlılıksız PDF metin akışı çıkarıcı (UTF-8 / Latin parantezli metin operatörleri)
+  const latin = buf.toString('latin1');
+  const chunks: string[] = [];
+  const regex = /\(([^()\\]{3,200})\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(latin)) !== null) {
+    const cleaned = m[1].replace(/[^\x20-\x7E\u00C0-\u024F]/g, ' ').trim();
+    if (cleaned.length >= 3) chunks.push(cleaned);
+    if (chunks.length >= 400) break;
+  }
+  const joined = chunks.join(' ').replace(/\s+/g, ' ').trim();
+  if (joined.length >= 25) return joined;
+  return buf.toString('utf8').replace(/[^\x20-\x7E\u00C0-\u024F\u011E\u011F\u0130\u0131\u015E\u015F\n]/g, ' ');
+}
+
+app.post('/api/ai/parse-file', aiLimiter, async (req, res) => {
+  const { fileName, contentBase64, plainText, profile } = req.body as {
+    fileName?: string;
+    contentBase64?: string;
+    plainText?: string;
+    profile?: UserProfile;
+  };
+  if (!profile || (!contentBase64 && !plainText)) {
+    res.status(400).json({ error: 'Dosya içeriği ve profil zorunludur.' });
+    return;
+  }
+  const extractedText = plainText
+    ? plainText
+    : extractReadableTextFromBuffer(
+        Buffer.from(contentBase64 || '', 'base64'),
+        fileName || 'ilan.pdf'
+      );
+
+  if (extractedText.trim().length < 15) {
+    res.status(400).json({
+      error:
+        'Bu PDF dosyası taranmış görsel (OCR gerektiren) formatta görünüyor. Metni kopyalayıp yapıştırarak analiz edebilirsiniz.',
+    });
+    return;
+  }
+  const draft = await parseRawAnnouncementText(extractedText, profile);
+  res.json({ extractedPreview: extractedText.slice(0, 260), draft });
+});
+
+app.post('/api/ai/draft-preferences', aiLimiter, async (req, res) => {
+  const { profile, strategy, scope, customInstruction } = req.body as {
+    profile?: UserProfile;
+    strategy?: PreferenceStrategy;
+    scope?: PreferenceScope;
+    customInstruction?: string;
+  };
+  if (!profile) {
+    res.status(400).json({ error: 'profile alanı zorunludur.' });
+    return;
+  }
+  const all = db.listAnnouncements();
+  const evaluations: Record<string, MatchEvaluation> = {};
+  for (const ann of all) {
+    evaluations[ann.id] = evaluateAnnouncementMatch(ann, profile);
+  }
+  const plan = await generateAiDraftPreferences(profile, all, evaluations, {
+    strategy: strategy || 'balanced',
+    scope: scope || 'central_osym',
+    customInstruction,
+  });
+  res.json(plan);
+});
+
+app.post('/api/ai/audit-preferences', aiLimiter, (req, res) => {
+  const { orderedIds, profile } = req.body as {
+    orderedIds?: string[];
+    profile?: UserProfile;
+  };
+  if (!profile || !Array.isArray(orderedIds)) {
+    res.status(400).json({ error: 'orderedIds ve profile alanları zorunludur.' });
+    return;
+  }
+  const all = db.listAnnouncements();
+  const evaluations: Record<string, MatchEvaluation> = {};
+  for (const ann of all) {
+    evaluations[ann.id] = evaluateAnnouncementMatch(ann, profile);
+  }
+  const report = auditAiPreferences(orderedIds, profile, all, evaluations);
+  res.json(report);
+});
+
+// --- 7 RESMİ KANAL CANLI TARAMA & ANLIK İLAN EKLEME ---
+app.get('/api/crawler/status', (_req, res) => {
+  res.json(getCrawlerSnapshot(db.listAnnouncements()));
+});
+
+app.post('/api/crawler/scan', async (_req, res) => {
+  const all = db.listAnnouncements();
+  const snapshot = await runLiveOfficialChannelScan(all);
+  res.json({ snapshot, announcements: all });
+});
+
+app.post('/api/announcements/submit-official', async (req, res) => {
+  const { rawText, officialUrl, cityHint, categoryHint } = req.body as {
+    rawText?: string;
+    officialUrl?: string;
+    cityHint?: string;
+    categoryHint?: InstitutionCategory;
+  };
+  if (!rawText?.trim() || !officialUrl?.trim()) {
+    res.status(400).json({ error: 'İlan metni ve resmi kurum linki zorunludur.' });
+    return;
+  }
+  const domainCheck = isTrustedTurkishPublicDomain(officialUrl);
+  if (!domainCheck.ok) {
+    res.status(400).json({
+      error:
+        'Güvenlik Kalkanı: Yalnızca doğrulanmış resmi kamu alan adları (.gov.tr, .bel.tr, .edu.tr, .org.tr) kabul edilir!',
+    });
+    return;
+  }
+  const created = buildLiveAnnouncementFromOfficialText({
+    rawText,
+    officialUrl,
+    cityHint,
+    categoryHint,
+  });
+  db.upsertAnnouncement(created);
+  const pushSummary = await dispatchMatchingPushNotifications(db, created);
+  res.status(201).json({
+    announcement: created,
+    pushSummary,
+    totalCount: db.getStats().announcementsCount,
+  });
+});
+
+// --- ADMIN PANELİ GÜVENLİK KALKANI & API UÇLARI ---
+const requireAdminAuth: express.RequestHandler = (req, res, next) => {
+  const secret = process.env.ADMIN_SECRET?.trim();
+  if (!secret) {
+    next();
+    return;
+  }
+  const provided =
+    (req.headers['x-admin-key'] as string | undefined)?.trim() ||
+    (req.query.key as string | undefined)?.trim();
+  if (provided !== secret) {
+    res.status(401).json({ error: 'Yetkisiz erişim — Geçerli Admin şifresi (x-admin-key) gerekir.' });
+    return;
+  }
+  next();
+};
+
+app.get('/api/admin/stats', requireAdminAuth, (_req, res) => {
+  res.json(db.getStats());
+});
+
+app.get('/api/admin/pending', requireAdminAuth, (_req, res) => {
+  res.json({ items: db.listPending('pending') });
+});
+
+app.post('/api/admin/scrape', requireAdminAuth, async (_req, res) => {
+  const discoveries = await runLiveHtmlScraperToQueue(db);
+  const snapshot = await runLiveOfficialChannelScan(db.listAnnouncements());
+  res.json({ discoveries, snapshot, pendingCount: db.getStats().pendingCount });
+});
+
+app.post('/api/admin/pending/:id/approve', requireAdminAuth, async (req, res) => {
+  const approved = db.approvePending(String(req.params.id));
+  if (!approved) {
+    res.status(404).json({ error: 'Bekleyen ilan bulunamadı.' });
+    return;
+  }
+  const pushSummary = await dispatchMatchingPushNotifications(db, approved);
+  res.json({ announcement: approved, pushSummary });
+});
+
+app.post('/api/admin/pending/:id/reject', requireAdminAuth, (req, res) => {
+  const ok = db.rejectPending(String(req.params.id));
+  if (!ok) {
+    res.status(404).json({ error: 'Bekleyen ilan bulunamadı.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/announcements/:id', requireAdminAuth, (req, res) => {
+  const ok = db.deleteAnnouncement(String(req.params.id));
+  res.json({ ok });
+});
+
+// 15 dakikada bir 7 resmi devlet kanalını arka planda tarayan zamanlayıcı
+const bgScanner = setInterval(() => {
+  runLiveOfficialChannelScan(db.listAnnouncements()).catch(() => {});
+  runLiveHtmlScraperToQueue(db).catch(() => {});
+}, 15 * 60 * 1000);
+bgScanner.unref?.();
+
+const PORT = Number(process.env.PORT) || 4000;
+app.listen(PORT, () => {
+  console.log(
+    `[Kadro Baykuşu API] http://localhost:${PORT} (SQLite: ${db.getStats().announcementsCount} ilan • Admin: /admin • KVKK: /privacy • AI: ${
+      process.env.GEMINI_API_KEY?.trim() ? 'Gemini Canlı' : 'Baykuş AI Yerel Motor'
+    })`
+  );
+});

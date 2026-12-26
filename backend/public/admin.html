@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kadro Baykuşu — Admin İlan Onay & Canlı Tarama Paneli</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #061224; color: #F8FAFC; line-height: 1.5; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 16px 60px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid rgba(245,183,0,0.28); margin-bottom: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 44px; height: 44px; border-radius: 12px; border: 1.5px solid #F5B700; }
+    h1 { font-size: 21px; font-weight: 900; color: #FFD966; }
+    .sub { font-size: 13px; color: #9FB3CC; margin-top: 2px; }
+    .btn { border: none; border-radius: 10px; padding: 10px 16px; font-weight: 800; font-size: 13px; cursor: pointer; transition: opacity .15s; }
+    .btn:hover { opacity: .9; }
+    .btn-primary { background: #F5B700; color: #0B2545; }
+    .btn-success { background: #059669; color: #FFF; }
+    .btn-danger { background: #DC2626; color: #FFF; }
+    .btn-ghost { background: #132C4E; color: #FFE082; border: 1px solid rgba(245,183,0,0.35); }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .stat { background: #0C203B; border: 1px solid #1F3F6B; border-radius: 14px; padding: 14px; }
+    .stat-num { font-size: 26px; font-weight: 900; color: #F5B700; }
+    .stat-lbl { font-size: 12px; color: #9FB3CC; margin-top: 2px; }
+    .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: #0C203B; border: 1px solid #1F3F6B; border-radius: 16px; padding: 16px; margin-bottom: 16px; }
+    .card h2 { font-size: 16px; font-weight: 800; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .item { background: #0F172A; border: 1px solid #263656; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+    .item-title { font-weight: 700; font-size: 14px; color: #FFF; }
+    .item-meta { font-size: 12px; color: #94A3B8; margin-top: 4px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    input, textarea, select { width: 100%; background: #0B1220; border: 1px solid #334155; color: #F8FAFC; border-radius: 10px; padding: 10px; font-size: 13px; margin-bottom: 10px; font-family: inherit; }
+    label { display: block; font-size: 12px; color: #94A3B8; font-weight: 700; margin-bottom: 4px; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; }
+    .b-ok { background: #064E3B; color: #6EE7B7; }
+    .b-warn { background: #451A03; color: #FCD34D; }
+    #logBox { background: #060B14; border: 1px solid #1E293B; border-radius: 10px; padding: 10px; font-family: monospace; font-size: 12px; color: #5EEAD4; margin-bottom: 14px; display: none; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <img src="/owl-icon.png" alt="Kadro Baykuşu" />
+        <div>
+          <h1>Kadro Baykuşu — Gece Nöbeti Admin Paneli</h1>
+          <p class="sub">Kalıcı SQLite Veritabanı • 7 Resmi Devlet Kanalı Kazıyıcı • Anlık Push Bildirim Dağıtıcısı</p>
+        </div>
+      </div>
+      <div class="row" style="margin-top:0;align-items:center">
+        <input id="adminKeyInput" type="password" placeholder="Admin Şifresi" style="width:170px;margin:0;padding:8px 10px" />
+        <button id="btnUnlock" class="btn btn-ghost">🔑 Giriş</button>
+        <a href="/privacy" target="_blank" class="btn btn-ghost" style="text-decoration:none">KVKK</a>
+        <button id="btnScrape" class="btn btn-primary">📡 7 Kanalı Kazı</button>
+      </div>
+    </header>
+
+    <div id="logBox"></div>
+
+    <div class="stats" id="statsGrid">
+      <div class="stat"><div class="stat-num" id="sAnn">-</div><div class="stat-lbl">Yayındaki Resmi İlan</div></div>
+      <div class="stat"><div class="stat-num" id="sPend" style="color:#FBBF24">-</div><div class="stat-lbl">Onay Bekleyen Kuyruk</div></div>
+      <div class="stat"><div class="stat-num" id="sPush" style="color:#34D399">-</div><div class="stat-lbl">Kayıtlı Push Abonesi</div></div>
+      <div class="stat"><div class="stat-num" id="sMicro" style="color:#C084FC">-</div><div class="stat-lbl">💎 1–5 Kontenjan İlan</div></div>
+    </div>
+
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>⏳ Onay Bekleyen İlan Kuyruğu <button id="btnRefresh" class="btn btn-ghost" style="padding:5px 10px;font-size:12px">Yenile</button></h2>
+          <div id="pendingList">Yükleniyor...</div>
+        </div>
+
+        <div class="card">
+          <h2>📢 Yayındaki Son İlanlar (SQLite)</h2>
+          <div id="activeList">Yükleniyor...</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>⚡ Hızlı Resmi İlan Yayınla (1 Kontenjan Dahil)</h2>
+          <label>Kurum Türü</label>
+          <select id="fCat">
+            <option value="belediye">🏙️ Belediye (İl / İlçe / Belde)</option>
+            <option value="valilik">🏛️ Valilik / Kaymakamlık SYDV</option>
+            <option value="adliye">⚖️ Adliye / Yargı Komisyonu</option>
+            <option value="il_ozel_idare">🏗️ İl Özel İdaresi</option>
+            <option value="bakanlik">🏢 Bakanlık</option>
+            <option value="universite">🎓 Üniversite</option>
+          </select>
+          <label>Resmi Kurum Linki (.gov.tr / .bel.tr / .edu.tr)</label>
+          <input id="fUrl" placeholder="https://www.samsun.gov.tr veya https://www.bafra.bel.tr" />
+          <label>Resmi İlan Metni</label>
+          <textarea id="fText" rows="5" placeholder="Kurumun ilan metnini yapıştırın; AI otomatik şartları çıkarıp uygun kullanıcılara push bildirimi gönderecektir..."></textarea>
+          <button id="btnPublish" class="btn btn-success" style="width:100%">✓ Doğrula, Yayınla & Uygunlara Push Gönder</button>
+        </div>
+
+        <div class="card">
+          <h2>📡 7 Resmi Kanal Canlı Sağlık Durumu</h2>
+          <div id="channelList">Yükleniyor...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let adminKey = sessionStorage.getItem('kp_admin_key') || '';
+    document.getElementById('adminKeyInput').value = adminKey;
+
+    function adminHeaders() {
+      return adminKey ? { 'x-admin-key': adminKey } : {};
+    }
+
+    function showLog(msg) {
+      const box = document.getElementById('logBox');
+      box.style.display = 'block';
+      box.textContent = msg;
+    }
+
+    document.getElementById('btnUnlock').onclick = () => {
+      adminKey = document.getElementById('adminKeyInput').value.trim();
+      sessionStorage.setItem('kp_admin_key', adminKey);
+      showLog('Admin anahtarı uygulandı, veriler yükleniyor...');
+      loadAll();
+    };
+
+    async function loadAll() {
+      const [statsRes, pendRes, annRes, crawlRes] = await Promise.all([
+        fetch('/api/admin/stats', { headers: adminHeaders() }),
+        fetch('/api/admin/pending', { headers: adminHeaders() }),
+        fetch('/api/announcements'),
+        fetch('/api/crawler/status'),
+      ]);
+      if (statsRes.status === 401 || pendRes.status === 401) {
+        showLog('🔒 Admin Paneli Korumalı! Lütfen üstteki alana ADMIN_SECRET şifrenizi girip "Giriş" butonuna basın.');
+        document.getElementById('pendingList').innerHTML = '<p class="sub">Yönetici girişi bekleniyor...</p>';
+        return;
+      }
+      const stats = await statsRes.json();
+      const pend = await pendRes.json();
+      const ann = await annRes.json();
+      const crawl = await crawlRes.json();
+
+      document.getElementById('sAnn').textContent = stats.announcementsCount;
+      document.getElementById('sPend').textContent = stats.pendingCount;
+      document.getElementById('sPush').textContent = stats.pushSubscribersCount;
+      document.getElementById('sMicro').textContent = crawl.microQuotaCount;
+
+      const pEl = document.getElementById('pendingList');
+      if (!pend.items.length) {
+        pEl.innerHTML = '<p class="sub">Onay bekleyen ilan yok. Yukarıdaki "7 Resmi Kanalı Şimdi Kazı" ile yeni duyuru arayabilirsiniz.</p>';
+      } else {
+        pEl.innerHTML = pend.items.map(it => `
+          <div class="item">
+            <div class="item-title">${it.draftAnnouncement.institution} — ${it.draftAnnouncement.title}</div>
+            <div class="item-meta">Kaynak: ${it.sourceChannel} • Kontenjan: ${it.draftAnnouncement.quota} • <a href="${it.officialUrl}" target="_blank" style="color:#38BDF8">Resmi Link ↗</a></div>
+            <div class="row">
+              <button class="btn btn-success" onclick="approveItem('${it.id}')">✓ Onayla & Yayınla</button>
+              <button class="btn btn-danger" onclick="rejectItem('${it.id}')">✕ Reddet</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      const aEl = document.getElementById('activeList');
+      aEl.innerHTML = ann.announcements.slice(0, 12).map(a => `
+        <div class="item">
+          <div class="item-title">${a.institutionShort} — ${a.title}</div>
+          <div class="item-meta">${a.statusType} • ${a.quota} Kontenjan • Son Tarih: ${a.deadlineDate} • ${a.sourceDomain}</div>
+        </div>
+      `).join('');
+
+      const cEl = document.getElementById('channelList');
+      cEl.innerHTML = crawl.channels.map(ch => `
+        <div class="item">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span class="item-title">${ch.name}</span>
+            <span class="badge ${ch.status === 'online' ? 'b-ok' : 'b-warn'}">${ch.status === 'online' ? '● Canlı' : '● Kontrol'} (${ch.latencyMs || '-'}ms)</span>
+          </div>
+          <div class="item-meta">${ch.domain} • ${ch.coverageLabel}</div>
+        </div>
+      `).join('');
+    }
+
+    async function approveItem(id) {
+      const r = await fetch('/api/admin/pending/' + encodeURIComponent(id) + '/approve', { method: 'POST', headers: adminHeaders() });
+      const data = await r.json();
+      showLog('✓ İlan onaylandı ve yayınlandı! Eşleşen Push Abonesi: ' + (data.pushSummary?.matchedSubscribers ?? 0));
+      loadAll();
+    }
+
+    async function rejectItem(id) {
+      await fetch('/api/admin/pending/' + encodeURIComponent(id) + '/reject', { method: 'POST', headers: adminHeaders() });
+      showLog('İlan reddedildi.');
+      loadAll();
+    }
+
+    document.getElementById('btnScrape').onclick = async () => {
+      showLog('7 resmi devlet kanalı canlı taranıyor (Resmî Gazete, SBB, ilan.gov.tr, PGM, SYDV)...');
+      const r = await fetch('/api/admin/scrape', { method: 'POST', headers: adminHeaders() });
+      const data = await r.json();
+      if (!r.ok) { showLog('🔒 ' + data.error); return; }
+      const summary = data.discoveries.map(d => `• ${d.domain}: ${d.note}`).join('\n');
+      showLog('Canlı Tarama Tamamlandı:\n' + summary);
+      loadAll();
+    };
+
+    document.getElementById('btnPublish').onclick = async () => {
+      const officialUrl = document.getElementById('fUrl').value;
+      const rawText = document.getElementById('fText').value;
+      const categoryHint = document.getElementById('fCat').value;
+      const r = await fetch('/api/announcements/submit-official', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ officialUrl, rawText, categoryHint }),
+      });
+      const data = await r.json();
+      if (!r.ok) { showLog('⚠️ Hata: ' + data.error); return; }
+      showLog('✓ Canlı yayınlandı: ' + data.announcement.institution + ' (' + data.announcement.quota + ' Kontenjan) • Push eşleşen: ' + (data.pushSummary?.matchedSubscribers ?? 0));
+      document.getElementById('fUrl').value = '';
+      document.getElementById('fText').value = '';
+      loadAll();
+    };
+
+    document.getElementById('btnRefresh').onclick = loadAll;
+    loadAll();
+  </script>
+</body>
+</html>

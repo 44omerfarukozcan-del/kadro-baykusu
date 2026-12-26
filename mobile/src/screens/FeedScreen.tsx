@@ -1,0 +1,684 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Announcement, MatchEvaluation, UserProfile } from '../types';
+import { ThemePalette } from '../theme';
+import { buildMissingSkillRadar } from '../engine/matchingEngine';
+import { inferInstitutionCategory } from '../data/announcements';
+import { AnnouncementCard } from '../components/AnnouncementCard';
+
+type FeedTab = 'matching' | 'almost' | 'all' | 'saved';
+type ChipFilter =
+  | 'all'
+  | 'micro'
+  | 'valilik'
+  | 'adliye'
+  | 'belediye'
+  | 'il_ozel_idare'
+  | 'bakanlik'
+  | 'universite'
+  | 'mulakatsiz'
+  | '4a'
+  | '4b'
+  | 'iskur'
+  | 'merkezi'
+  | 'ekpss'
+  | 'city';
+
+interface FeedScreenProps {
+  profile: UserProfile;
+  announcements: Announcement[];
+  evaluations: Record<string, MatchEvaluation>;
+  savedIds: string[];
+  trackedIds: string[];
+  compareIds: string[];
+  theme: ThemePalette;
+  backendConnected: boolean;
+  lastSyncedAt: string;
+  onSelectAnnouncement: (id: string) => void;
+  onToggleSave: (id: string) => void;
+  onToggleCompare: (id: string) => void;
+  onAddToCalendar: (announcement: Announcement) => void;
+  onOpenCompare: () => void;
+  onClearCompare: () => void;
+  onSyncNow: () => void;
+  onOpenLiveRadar: () => void;
+  onOpenAiCoach: () => void;
+  onOpenProfile: () => void;
+}
+
+export const FeedScreen: React.FC<FeedScreenProps> = ({
+  profile,
+  announcements,
+  evaluations,
+  savedIds,
+  trackedIds,
+  compareIds,
+  theme,
+  backendConnected,
+  lastSyncedAt,
+  onSelectAnnouncement,
+  onToggleSave,
+  onToggleCompare,
+  onAddToCalendar,
+  onOpenCompare,
+  onClearCompare,
+  onSyncNow,
+  onOpenLiveRadar,
+  onOpenAiCoach,
+  onOpenProfile,
+}) => {
+  const [feedTab, setFeedTab] = useState<FeedTab>('matching');
+  const [chip, setChip] = useState<ChipFilter>('all');
+  const [query, setQuery] = useState('');
+
+  const primaryScoreLabel =
+    profile.educationLevel === 'lisans'
+      ? `P3: ${profile.scores.P3.toFixed(1)}`
+      : profile.educationLevel === 'onlisans'
+        ? `P93: ${profile.scores.P93.toFixed(1)}`
+        : `P94: ${profile.scores.P94.toFixed(1)}`;
+
+  const counts = useMemo(() => {
+    let matching = 0;
+    let almost = 0;
+    for (const a of announcements) {
+      const ev = evaluations[a.id];
+      if (!ev) continue;
+      if (ev.tier === 'perfect') matching += 1;
+      else if (ev.tier === 'almost') almost += 1;
+    }
+    return { matching, almost, all: announcements.length, saved: savedIds.length };
+  }, [announcements, evaluations, savedIds]);
+
+  const missingRadar = useMemo(
+    () => buildMissingSkillRadar(announcements, evaluations),
+    [announcements, evaluations]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase('tr-TR');
+    return announcements
+      .filter((a) => {
+        const ev = evaluations[a.id];
+        if (!ev) return false;
+        if (feedTab === 'matching' && ev.tier !== 'perfect') return false;
+        if (feedTab === 'almost' && ev.tier !== 'almost') return false;
+        if (feedTab === 'saved' && !savedIds.includes(a.id)) return false;
+
+        const cat = inferInstitutionCategory(a);
+        if (chip === 'micro' && a.quota > 5) return false;
+        if (chip === 'valilik' && cat !== 'valilik') return false;
+        if (chip === 'adliye' && cat !== 'adliye') return false;
+        if (chip === 'belediye' && cat !== 'belediye') return false;
+        if (chip === 'il_ozel_idare' && cat !== 'il_ozel_idare') return false;
+        if (chip === 'bakanlik' && cat !== 'bakanlik') return false;
+        if (chip === 'universite' && cat !== 'universite') return false;
+        if (chip === 'mulakatsiz' && a.interview) return false;
+        if (chip === '4a' && a.statusCode !== '4a' && a.statusCode !== 'a_grubu') return false;
+        if (chip === '4b' && a.statusCode !== '4b') return false;
+        if (chip === 'iskur' && a.statusCode !== 'iskur') return false;
+        if (chip === 'merkezi' && !a.isCentralAtama) return false;
+        if (chip === 'ekpss' && !a.isEkpss) return false;
+        if (
+          chip === 'city' &&
+          !a.cities.includes(profile.residenceCity) &&
+          !a.cities.includes('Tüm Türkiye')
+        ) {
+          return false;
+        }
+
+        if (q) {
+          const hay = [
+            a.institution,
+            a.title,
+            a.statusType,
+            a.qualCodes.join(' '),
+            a.cities.join(' '),
+            a.summary,
+          ]
+            .join(' ')
+            .toLocaleLowerCase('tr-TR');
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const evA = evaluations[a.id];
+        const evB = evaluations[b.id];
+        if (evB.matchPercentage !== evA.matchPercentage) {
+          return evB.matchPercentage - evA.matchPercentage;
+        }
+        return evA.daysLeft - evB.daysLeft;
+      });
+  }, [announcements, evaluations, feedTab, chip, query, savedIds, profile.residenceCity]);
+
+  const chips: Array<{ key: ChipFilter; label: string }> = [
+    { key: 'all', label: 'Tümü' },
+    { key: 'micro', label: '💎 1–5 Kontenjan' },
+    { key: 'valilik', label: '🏛️ Valilik & SYDV' },
+    { key: 'adliye', label: '⚖️ Adliye' },
+    { key: 'belediye', label: '🏙️ Belediye' },
+    { key: 'il_ozel_idare', label: '🏗️ İl Özel İd.' },
+    { key: 'bakanlik', label: '🏢 Bakanlık' },
+    { key: 'universite', label: '🎓 Üniversite' },
+    { key: 'mulakatsiz', label: 'Mülakatsız' },
+    { key: '4a', label: '4/A Kadrolu' },
+    { key: '4b', label: '4/B Sözleşmeli' },
+    { key: 'merkezi', label: 'Merkezi (ÖSYM)' },
+    { key: 'iskur', label: "İŞKUR / KPSS'siz" },
+    { key: 'city', label: `Şehrim (${profile.residenceCity})` },
+    { key: 'ekpss', label: 'EKPSS' },
+  ];
+
+  return (
+    <View style={styles.root}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Profil & Baykuş AI Hızlı Banner */}
+        <View style={[styles.heroCard, { backgroundColor: theme.navy }]}>
+          <View style={styles.heroTop}>
+            <Image
+              source={require('../../assets/owl-mascot.png')}
+              style={styles.heroOwlAvatar}
+            />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.heroGreeting}>Hoş geldin, {profile.fullName}</Text>
+              <Text style={styles.heroSub}>
+                {profile.departmentCode} • {primaryScoreLabel} • {profile.residenceCity}
+              </Text>
+            </View>
+            <Pressable onPress={onOpenProfile} style={styles.heroProfileBtn}>
+              <Ionicons name="options-outline" size={14} color="#FFD966" />
+              <Text style={styles.heroProfileBtnText}>Profil</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.heroStats}>
+            <View style={styles.heroStatItem}>
+              <Text style={[styles.heroStatNum, { color: '#FFD966' }]}>{counts.matching}</Text>
+              <Text style={styles.heroStatLbl}>Tam Uygun</Text>
+            </View>
+            <View style={styles.heroStatDivider} />
+            <View style={styles.heroStatItem}>
+              <Text style={[styles.heroStatNum, { color: '#6EE7B7' }]}>{counts.almost}</Text>
+              <Text style={styles.heroStatLbl}>1 Şartla Kaçan</Text>
+            </View>
+            <View style={styles.heroStatDivider} />
+            <Pressable onPress={onOpenAiCoach} style={styles.heroAiCta}>
+              <Text style={styles.heroAiCtaText}>🦉 Baykuş AI</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Resmi Kaynak Doğrulama & 81 İl Radar Şeridi */}
+        <View style={[styles.syncRow, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Pressable onPress={onOpenLiveRadar} style={styles.syncLeft}>
+            <View
+              style={[
+                styles.syncDot,
+                { backgroundColor: backendConnected ? theme.success : theme.accent },
+              ]}
+            />
+            <Text style={[styles.syncText, { color: theme.textMuted }]} numberOfLines={1}>
+              {backendConnected ? '🦉 7 Resmi Kanal Nöbette' : '🦉 Doğrulanmış Veri'} • 81 İl & 1 Kontenjan • {lastSyncedAt}
+            </Text>
+          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Pressable onPress={onOpenLiveRadar} style={styles.syncBtn}>
+              <Ionicons name="radio" size={14} color={theme.accent} />
+              <Text style={[styles.syncBtnText, { color: theme.accent }]}>Radar / Ekle</Text>
+            </Pressable>
+            <Pressable onPress={onSyncNow} style={styles.syncBtn}>
+              <Ionicons name="refresh" size={14} color={theme.primary} />
+              <Text style={[styles.syncBtnText, { color: theme.primary }]}>Tara</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Akıllı Arama Kutusu */}
+        <View style={[styles.searchBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Ionicons name="search" size={17} color={theme.textMuted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Kurum, unvan, şehir veya nitelik kodu (örn: 6225, VHKİ)..."
+            placeholderTextColor={theme.textMuted}
+            style={[styles.searchInput, { color: theme.text }]}
+          />
+          {query.length > 0 && (
+            <Pressable onPress={() => setQuery('')}>
+              <Ionicons name="close-circle" size={17} color={theme.textMuted} />
+            </Pressable>
+          )}
+        </View>
+
+        {/* 4 Ana Sekme */}
+        <View style={[styles.segWrap, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+          {(
+            [
+              ['matching', `Uygun (${counts.matching})`],
+              ['almost', `1 Şart (${counts.almost})`],
+              ['all', `Tümü (${counts.all})`],
+              ['saved', `Kayıtlı (${counts.saved})`],
+            ] as Array<[FeedTab, string]>
+          ).map(([key, label]) => {
+            const active = feedTab === key;
+            return (
+              <Pressable
+                key={key}
+                onPress={() => setFeedTab(key)}
+                style={[
+                  styles.segBtn,
+                  active && { backgroundColor: theme.surface },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.segText,
+                    { color: active ? theme.primary : theme.textMuted, fontWeight: active ? '800' : '600' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Hızlı Filtre Çipleri */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipsScroll}
+        >
+          {chips.map((c) => {
+            const active = chip === c.key;
+            return (
+              <Pressable
+                key={c.key}
+                onPress={() => setChip(c.key)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: active ? theme.primary : theme.surface,
+                    borderColor: active ? theme.primary : theme.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    { color: active ? theme.primaryText : theme.textMuted },
+                  ]}
+                >
+                  {c.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {/* "1 Şartla Kaçanlar" Sekmesinde Eksik Tamamlama Radarı */}
+        {feedTab === 'almost' && missingRadar.length > 0 && (
+          <View style={[styles.radarBox, { backgroundColor: theme.warningSoft, borderColor: theme.warning }]}>
+            <View style={styles.radarHeader}>
+              <Ionicons name="rocket-outline" size={16} color={theme.warning} />
+              <Text style={[styles.radarTitle, { color: theme.warning }]}>
+                Eksik Tamamlama Radarı (Kariyer Fırsatı)
+              </Text>
+            </View>
+            {missingRadar.slice(0, 2).map((item) => (
+              <View key={item.reason} style={{ marginTop: 4 }}>
+                <Text style={[styles.radarItemTitle, { color: theme.text }]}>
+                  • {item.reason} → +{item.unlockedCount} yeni kadro açılır!
+                </Text>
+                <Text style={[styles.radarItemDesc, { color: theme.textMuted }]}>
+                  {item.recommendation}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* İlan Kartları Listesi */}
+        {filtered.length === 0 ? (
+          <View style={[styles.emptyCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Ionicons name="search-outline" size={32} color={theme.textMuted} />
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>
+              Bu kriterlerde ilan bulunamadı
+            </Text>
+            <Text style={[styles.emptySub, { color: theme.textMuted }]}>
+              Filtreleri temizleyebilir, "Tümü" sekmesine geçebilir veya Profilim sekmesinden eğitim/puan bilgilerini güncelleyebilirsin.
+            </Text>
+            <Pressable
+              onPress={() => {
+                setFeedTab('all');
+                setChip('all');
+                setQuery('');
+              }}
+              style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
+            >
+              <Text style={{ color: theme.primaryText, fontWeight: '700', fontSize: 13 }}>
+                Tüm İlanları Göster
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          filtered.map((ann) => (
+            <AnnouncementCard
+              key={ann.id}
+              announcement={ann}
+              evaluation={evaluations[ann.id]}
+              theme={theme}
+              isSaved={savedIds.includes(ann.id)}
+              isTracked={trackedIds.includes(ann.id)}
+              isSelectedForCompare={compareIds.includes(ann.id)}
+              onPress={() => onSelectAnnouncement(ann.id)}
+              onToggleSave={() => onToggleSave(ann.id)}
+              onToggleCompare={() => onToggleCompare(ann.id)}
+              onAddToCalendar={() => onAddToCalendar(ann)}
+            />
+          ))
+        )}
+      </ScrollView>
+
+      {/* Yan Yana Karşılaştırma Yüzen Barı */}
+      {compareIds.length > 0 && (
+        <View style={[styles.compareBar, { backgroundColor: theme.navy }]}>
+          <Text style={styles.compareBarText}>
+            Karşılaştırma: {compareIds.length}/2 ilan seçildi
+          </Text>
+          <View style={styles.compareBarActions}>
+            <Pressable onPress={onClearCompare} style={styles.compareClear}>
+              <Text style={{ color: '#CBD5E1', fontSize: 12, fontWeight: '700' }}>Temizle</Text>
+            </Pressable>
+            <Pressable
+              disabled={compareIds.length < 2}
+              onPress={onOpenCompare}
+              style={[
+                styles.compareGoBtn,
+                { backgroundColor: compareIds.length === 2 ? theme.accent : '#334155' },
+              ]}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
+                Kıyasla →
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 14,
+    paddingBottom: 90,
+    gap: 10,
+  },
+  heroCard: {
+    borderRadius: 18,
+    padding: 15,
+    gap: 12,
+    borderWidth: 1.2,
+    borderColor: 'rgba(245, 183, 0, 0.35)',
+  },
+  heroOwlAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1.8,
+    borderColor: '#F5B700',
+  },
+  heroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  heroGreeting: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  heroSub: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    marginTop: 2,
+    fontWeight: '600',
+  },
+  heroProfileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(245, 183, 0, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 183, 0, 0.35)',
+  },
+  heroProfileBtnText: {
+    color: '#FFE082',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  heroStats: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 183, 0, 0.18)',
+  },
+  heroStatItem: {
+    alignItems: 'center',
+    flex: 1,
+  },
+  heroStatNum: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  heroStatLbl: {
+    color: '#CBD5E1',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  heroStatDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: 'rgba(245, 183, 0, 0.25)',
+  },
+  heroAiCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F5B700',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    marginLeft: 8,
+  },
+  heroAiCtaText: {
+    color: '#0B2545',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  syncRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  syncLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flex: 1,
+  },
+  syncDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  syncText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    flex: 1,
+  },
+  syncBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingLeft: 8,
+  },
+  syncBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    padding: 0,
+  },
+  segWrap: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 3,
+    gap: 3,
+  },
+  segBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  segText: {
+    fontSize: 12,
+  },
+  chipsScroll: {
+    gap: 7,
+    paddingVertical: 2,
+  },
+  chip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  chipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  radarBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 4,
+  },
+  radarHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  radarTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  radarItemTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  radarItemDesc: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  emptyCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 24,
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+  },
+  emptyTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  emptySub: {
+    fontSize: 12.5,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  emptyBtn: {
+    marginTop: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  compareBar: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 14,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    elevation: 5,
+  },
+  compareBarText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  compareBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  compareClear: {
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  compareGoBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+});

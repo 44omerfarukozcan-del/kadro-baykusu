@@ -1,0 +1,883 @@
+import React, { useMemo, useState } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  Announcement,
+  EducationLevel,
+  MatchEvaluation,
+  PreferenceAuditReport,
+  PreferenceItem,
+  UserProfile,
+} from '../types';
+import { ThemePalette } from '../theme';
+import {
+  OFFICIAL_PORTALS,
+  QUALIFICATION_CODES,
+  SALARY_BENCHMARKS,
+  UPCOMING_MILESTONES,
+} from '../data/announcements';
+import { calculateDaysLeft, estimateKpssScore } from '../engine/matchingEngine';
+import { auditKadroAiPreferences } from '../engine/aiEngine';
+import {
+  addEventToCalendar,
+  addMilestoneToCalendar,
+  exportBulkDeadlinesToCalendar,
+} from '../services/calendarService';
+import { WidgetConfig, WidgetLiveSnapshot } from '../services/widgetBridge';
+import { BranchRankPanel } from '../components/BranchRankPanel';
+import { KeyboardTestPanel } from '../components/KeyboardTestPanel';
+import { WidgetStudioPanel } from '../components/WidgetStudioPanel';
+
+export type ToolTab =
+  | 'calculator'
+  | 'widgets'
+  | 'branch'
+  | 'keyboard'
+  | 'tercih'
+  | 'codes'
+  | 'salary'
+  | 'portals';
+
+interface ToolsScreenProps {
+  profile: UserProfile;
+  announcements: Announcement[];
+  evaluations: Record<string, MatchEvaluation>;
+  preferences: PreferenceItem[];
+  widgetSnapshot: WidgetLiveSnapshot;
+  widgetConfig: WidgetConfig;
+  theme: ThemePalette;
+  initialTab?: ToolTab;
+  onApplyCalculatedScore: (level: EducationLevel, score: number) => void;
+  onMovePreference: (idx: number, dir: -1 | 1) => void;
+  onRemovePreference: (announcementId: string) => void;
+  onAddPreference: (announcementId: string) => void;
+  onOpenAnnouncement: (id: string) => void;
+  onOpenAiPreferenceBuilder: () => void;
+  onReorderPreferencesByIds: (orderedIds: string[]) => void;
+  onUpdateWidgetConfig: (next: WidgetConfig) => void;
+  onSyncWidgetNow: () => void;
+  onQuickAddAnnouncementCalendar: (ann: Announcement) => void;
+  onCalendarToast: (msg: string) => void;
+}
+
+export const ToolsScreen: React.FC<ToolsScreenProps> = ({
+  profile,
+  announcements,
+  evaluations,
+  preferences,
+  widgetSnapshot,
+  widgetConfig,
+  theme,
+  initialTab = 'calculator',
+  onApplyCalculatedScore,
+  onMovePreference,
+  onRemovePreference,
+  onAddPreference,
+  onOpenAnnouncement,
+  onOpenAiPreferenceBuilder,
+  onReorderPreferencesByIds,
+  onUpdateWidgetConfig,
+  onSyncWidgetNow,
+  onQuickAddAnnouncementCalendar,
+  onCalendarToast,
+}) => {
+  const [toolTab, setToolTab] = useState<ToolTab>(initialTab);
+  const [customTitle, setCustomTitle] = useState('');
+  const [customDate, setCustomDate] = useState('2026-12-28');
+  const [customTime, setCustomTime] = useState('10:00');
+  React.useEffect(() => {
+    setToolTab(initialTab);
+  }, [initialTab]);
+  const [auditReport, setAuditReport] = useState<PreferenceAuditReport | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+
+  const handleAuditList = async () => {
+    setAuditLoading(true);
+    const res = await auditKadroAiPreferences(
+      preferences.map((p) => p.announcementId),
+      profile,
+      announcements,
+      evaluations
+    );
+    setAuditReport(res);
+    setAuditLoading(false);
+  };
+
+  // 1) KPSS Puan Hesaplayıcı State
+  const [calcEdu, setCalcEdu] = useState<EducationLevel>(profile.educationLevel);
+  const [gyCorrect, setGyCorrect] = useState('44');
+  const [gyWrong, setGyWrong] = useState('8');
+  const [gkCorrect, setGkCorrect] = useState('42');
+  const [gkWrong, setGkWrong] = useState('10');
+  const [appliedMsg, setAppliedMsg] = useState(false);
+
+  // 2) Nitelik Kodu Sözlüğü Arama
+  const [codeQuery, setCodeQuery] = useState('');
+
+  // 3) Maaş Hesaplama Ekstra (Evli/Çocuk)
+  const [isMarriedNonWorking, setIsMarriedNonWorking] = useState(false);
+  const [childCount, setChildCount] = useState(0);
+
+  const calcResult = useMemo(() => {
+    const gyC = Math.min(60, Math.max(0, Number(gyCorrect) || 0));
+    const gyW = Math.min(60 - gyC, Math.max(0, Number(gyWrong) || 0));
+    const gkC = Math.min(60, Math.max(0, Number(gkCorrect) || 0));
+    const gkW = Math.min(60 - gkC, Math.max(0, Number(gkWrong) || 0));
+    return estimateKpssScore(calcEdu, gyC, gyW, gkC, gkW);
+  }, [calcEdu, gyCorrect, gyWrong, gkCorrect, gkWrong]);
+
+  const filteredCodes = useMemo(() => {
+    const q = codeQuery.trim().toLocaleLowerCase('tr-TR');
+    if (!q) return QUALIFICATION_CODES;
+    return QUALIFICATION_CODES.filter(
+      (c) =>
+        c.code.includes(q) ||
+        c.title.toLocaleLowerCase('tr-TR').includes(q) ||
+        c.description.toLocaleLowerCase('tr-TR').includes(q)
+    );
+  }, [codeQuery]);
+
+  const centralAnnouncements = announcements.filter((a) => a.isCentralAtama);
+
+  const tabs: Array<{ key: ToolTab; label: string }> = [
+    { key: 'widgets', label: "📱 Widget'lar" },
+    { key: 'calculator', label: '🧮 Puan Hesapla' },
+    { key: 'branch', label: '📊 Branş Sırası' },
+    { key: 'keyboard', label: '⌨️ Klavye Testi' },
+    { key: 'tercih', label: `📋 30'lu Tercih (${preferences.length})` },
+    { key: 'codes', label: '📖 Nitelik Kodları' },
+    { key: 'salary', label: '💰 2026 Maaş' },
+    { key: 'portals', label: '📅 Takvim & Resmi' },
+  ];
+
+  return (
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.bg }}
+      contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
+    >
+      {/* Araçlar Sekme Çubuğu */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
+        {tabs.map((t) => {
+          const active = toolTab === t.key;
+          return (
+            <Pressable
+              key={t.key}
+              onPress={() => setToolTab(t.key)}
+              style={[
+                styles.tabPill,
+                {
+                  backgroundColor: active ? theme.primary : theme.surface,
+                  borderColor: active ? theme.primary : theme.border,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: '700',
+                  color: active ? theme.primaryText : theme.textMuted,
+                }}
+              >
+                {t.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {/* --- 0. ANA EKRAN & KİLİT EKRANI WİDGET STÜDYOSU --- */}
+      {toolTab === 'widgets' && (
+        <WidgetStudioPanel
+          snapshot={widgetSnapshot}
+          config={widgetConfig}
+          announcements={announcements}
+          theme={theme}
+          onUpdateConfig={onUpdateWidgetConfig}
+          onSyncWidgetNow={onSyncWidgetNow}
+          onOpenAnnouncement={onOpenAnnouncement}
+          onQuickAddCalendar={onQuickAddAnnouncementCalendar}
+        />
+      )}
+
+      {/* --- 1. KPSS PUAN & NET HESAPLAYICI --- */}
+      {toolTab === 'calculator' && (
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Text style={[styles.title, { color: theme.text }]}>
+            KPSS Puan & Net Hesaplayıcı (P3 / P93 / P94)
+          </Text>
+          <Text style={[styles.sub, { color: theme.textMuted }]}>
+            GY ve GK doğru/yanlışlarını gir, tahmini KPSS puanını gör ve tek dokunuşla profiline uygulayıp bu puanla hangi kadrolara yettiğini incele!
+          </Text>
+
+          <View style={styles.eduRow}>
+            {(
+              [
+                ['lisans', 'Lisans (P3)'],
+                ['onlisans', 'Önlisans (P93)'],
+                ['ortaogretim', 'Lise (P94)'],
+              ] as Array<[EducationLevel, string]>
+            ).map(([k, lbl]) => (
+              <Pressable
+                key={k}
+                onPress={() => setCalcEdu(k)}
+                style={[
+                  styles.eduBtn,
+                  {
+                    backgroundColor: calcEdu === k ? theme.primary : theme.surfaceAlt,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '800',
+                    color: calcEdu === k ? '#FFFFFF' : theme.textMuted,
+                  }}
+                >
+                  {lbl}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <View style={styles.grid2}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Genel Yetenek Doğru (max 60)</Text>
+              <TextInput
+                keyboardType="numeric"
+                value={gyCorrect}
+                onChangeText={setGyCorrect}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Genel Yetenek Yanlış</Text>
+              <TextInput
+                keyboardType="numeric"
+                value={gyWrong}
+                onChangeText={setGyWrong}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+          </View>
+
+          <View style={styles.grid2}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Genel Kültür Doğru (max 60)</Text>
+              <TextInput
+                keyboardType="numeric"
+                value={gkCorrect}
+                onChangeText={setGkCorrect}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[styles.inputLabel, { color: theme.textMuted }]}>Genel Kültür Yanlış</Text>
+              <TextInput
+                keyboardType="numeric"
+                value={gkWrong}
+                onChangeText={setGkWrong}
+                style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+          </View>
+
+          <View style={[styles.resultBox, { backgroundColor: theme.primarySoft, borderColor: theme.primary }]}>
+            <View>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.primary }}>
+                Tahmini {calcEdu === 'lisans' ? 'P3' : calcEdu === 'onlisans' ? 'P93' : 'P94'} Puanı
+              </Text>
+              <Text style={{ fontSize: 30, fontWeight: '900', color: theme.primary }}>
+                {calcResult.estimatedScore.toFixed(2)}
+              </Text>
+            </View>
+            <View style={{ alignItems: 'flex-end', gap: 2 }}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.text }}>
+                GY Net: {calcResult.gyNet}
+              </Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.text }}>
+                GK Net: {calcResult.gkNet}
+              </Text>
+              <Text style={{ fontSize: 12, fontWeight: '800', color: theme.accent }}>
+                Toplam: {calcResult.totalNet} Net
+              </Text>
+            </View>
+          </View>
+
+          <Pressable
+            onPress={() => {
+              onApplyCalculatedScore(calcEdu, calcResult.estimatedScore);
+              setAppliedMsg(true);
+              setTimeout(() => setAppliedMsg(false), 2600);
+            }}
+            style={[styles.applyBtn, { backgroundColor: theme.success }]}
+          >
+            <Ionicons name="checkmark-circle" size={17} color="#FFFFFF" />
+            <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' }}>
+              {appliedMsg
+                ? '✓ Profilin Güncellendi! İlanlar Yeniden Eşleştirildi'
+                : 'Bu Puanı Profilime Uygula & Uygun İlanları Gör'}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+
+      {/* --- 1B. BRANŞ SIRALAMASI ANALİZÖRÜ --- */}
+      {toolTab === 'branch' && <BranchRankPanel profile={profile} theme={theme} />}
+
+      {/* --- 1C. ADLİYE ZABIT KATİBİ 3 DK KLAVYE HIZ TESTİ --- */}
+      {toolTab === 'keyboard' && <KeyboardTestPanel theme={theme} />}
+
+      {/* --- 2. ÖSYM 30'LU MERKEZİ TERCİH SİMÜLATÖRÜ --- */}
+      {toolTab === 'tercih' && (
+        <View style={{ gap: 12 }}>
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.title, { color: theme.text }]}>
+              ÖSYM 30'lu Merkezi Tercih Listesi ({preferences.length}/30)
+            </Text>
+            <Text style={[styles.sub, { color: theme.textMuted }]}>
+              Merkezi atama kadrolarını ekle, öncelik sırasını düzenle veya Baykuş AI Danışmana taslak listeni hazırlatıp ölü tercih kontrolü yaptır!
+            </Text>
+
+            {/* Baykuş AI Tercih Aksiyon Butonları */}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                onPress={onOpenAiPreferenceBuilder}
+                style={[styles.aiActionBtn, { backgroundColor: theme.purple }]}
+              >
+                <Ionicons name="sparkles" size={15} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                  AI Taslak Oluştur
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleAuditList}
+                style={[styles.aiActionBtn, { backgroundColor: theme.primary }]}
+              >
+                <Ionicons name="shield-checkmark-outline" size={15} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                  {auditLoading ? 'Denetleniyor...' : 'Ölü Tercih Denetle'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* AI Denetim Raporu */}
+            {auditReport && (
+              <View
+                style={[
+                  styles.auditCard,
+                  {
+                    backgroundColor:
+                      auditReport.issues.length === 0 ? theme.successSoft : theme.warningSoft,
+                    borderColor:
+                      auditReport.issues.length === 0 ? theme.success : theme.warning,
+                  },
+                ]}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={{ fontSize: 13, fontWeight: '900', color: theme.text }}>
+                    🦉 Baykuş AI Tercih Denetimi
+                  </Text>
+                  <Text style={{ fontSize: 13, fontWeight: '900', color: theme.primary }}>
+                    Sağlık: {auditReport.score}/100
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 12, color: theme.text, marginTop: 4, lineHeight: 17 }}>
+                  {auditReport.summary}
+                </Text>
+                {auditReport.issues.map((iss, idx) => (
+                  <View
+                    key={idx}
+                    style={{
+                      marginTop: 6,
+                      padding: 8,
+                      borderRadius: 9,
+                      backgroundColor: theme.surface,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '800',
+                        color:
+                          iss.severity === 'error'
+                            ? theme.danger
+                            : iss.severity === 'warning'
+                              ? theme.warning
+                              : theme.primary,
+                      }}
+                    >
+                      {iss.severity === 'error' ? '🔴' : iss.severity === 'warning' ? '🟠' : '💡'} {iss.title}
+                    </Text>
+                    <Text style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 2, lineHeight: 16 }}>
+                      {iss.detail}
+                    </Text>
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.text, marginTop: 2 }}>
+                      Öneri: {iss.suggestedAction}
+                    </Text>
+                  </View>
+                ))}
+                {auditReport.recommendedOrderIds.length > 0 && auditReport.issues.length > 0 && (
+                  <Pressable
+                    onPress={() => {
+                      onReorderPreferencesByIds(auditReport.recommendedOrderIds);
+                      setAuditReport(null);
+                    }}
+                    style={[styles.applyBtn, { backgroundColor: theme.success, marginTop: 8, paddingVertical: 10 }]}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
+                      ⚡ AI Önerisine Göre Otomatik Sırala
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            {preferences.length === 0 ? (
+              <Text style={[styles.sub, { color: theme.textMuted, fontStyle: 'italic' }]}>
+                Henüz tercih listene kadro eklemedin. "AI Taslak Oluştur" butonuna basabilir veya aşağıdan ekleyebilirsin.
+              </Text>
+            ) : (
+              preferences.map((pref, idx) => {
+                const ann = announcements.find((a) => a.id === pref.announcementId);
+                if (!ann) return null;
+                const ev = evaluations[ann.id];
+                const risk =
+                  ev?.chance.level === 'high'
+                    ? { lbl: '🟢 Güvenli', bg: theme.successSoft, fg: theme.success }
+                    : ev?.chance.level === 'medium'
+                      ? { lbl: '🟡 Dengeli', bg: theme.warningSoft, fg: theme.warning }
+                      : { lbl: '🔴 Sürpriz', bg: theme.dangerSoft, fg: theme.danger };
+                return (
+                  <View
+                    key={pref.announcementId}
+                    style={[styles.prefRow, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+                  >
+                    <Text style={{ fontWeight: '900', color: theme.primary, width: 24 }}>
+                      {idx + 1}.
+                    </Text>
+                    <Pressable style={{ flex: 1 }} onPress={() => onOpenAnnouncement(ann.id)}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: theme.text }}>
+                        {ann.institutionShort} ({pref.city}) — {ann.title}
+                      </Text>
+                      <View style={{ flexDirection: 'row', gap: 6, marginTop: 3 }}>
+                        <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
+                          Kapanış: {ev?.chance.lastNormalCutoff || '-'}
+                        </Text>
+                        <Text style={{ fontSize: 11.5, fontWeight: '800', color: risk.fg }}>
+                          {risk.lbl}
+                        </Text>
+                      </View>
+                      {pref.advisorNote && (
+                        <Text style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 3 }} numberOfLines={2}>
+                          🤖 {pref.advisorNote}
+                        </Text>
+                      )}
+                    </Pressable>
+                    <View style={{ flexDirection: 'row', gap: 4 }}>
+                      <Pressable onPress={() => onMovePreference(idx, -1)} style={styles.miniIcon}>
+                        <Ionicons name="arrow-up" size={15} color={theme.textMuted} />
+                      </Pressable>
+                      <Pressable onPress={() => onMovePreference(idx, 1)} style={styles.miniIcon}>
+                        <Ionicons name="arrow-down" size={15} color={theme.textMuted} />
+                      </Pressable>
+                      <Pressable onPress={() => onRemovePreference(pref.announcementId)} style={styles.miniIcon}>
+                        <Ionicons name="close" size={16} color={theme.danger} />
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </View>
+
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.title, { color: theme.text }]}>
+              Hızlı Ekle (Aktif ÖSYM Merkezi Kadrolar)
+            </Text>
+            {centralAnnouncements.map((ca) => {
+              const added = preferences.some((p) => p.announcementId === ca.id);
+              return (
+                <View key={ca.id} style={[styles.prefRow, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.text }}>
+                      {ca.institutionShort} • {ca.title}
+                    </Text>
+                    <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
+                      {ca.statusType} • {ca.quota} Kadro
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() =>
+                      added ? onRemovePreference(ca.id) : onAddPreference(ca.id)
+                    }
+                    style={[
+                      styles.addPrefBtn,
+                      { backgroundColor: added ? theme.dangerSoft : theme.primary },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: added ? theme.danger : '#FFFFFF' }}>
+                      {added ? 'Çıkar' : '+ Ekle'}
+                    </Text>
+                  </Pressable>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {/* --- 3. ÖSYM NİTELİK KODU SÖZLÜĞÜ --- */}
+      {toolTab === 'codes' && (
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Text style={[styles.title, { color: theme.text }]}>
+            ÖSYM Nitelik Kodu Sözlüğü & Eşdeğerlik Rehberi
+          </Text>
+          <TextInput
+            value={codeQuery}
+            onChangeText={setCodeQuery}
+            placeholder="Kod veya bölüm ara (örn: 6225, 4001, 3001, işletme, ehliyet)..."
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+          />
+          {filteredCodes.map((item) => (
+            <View
+              key={item.code}
+              style={[styles.codeCard, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={{ fontSize: 14, fontWeight: '900', color: theme.primary }}>
+                  {item.code} — {item.title}
+                </Text>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.textMuted }}>
+                  {item.level}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 12.5, color: theme.text, marginTop: 3, lineHeight: 18 }}>
+                {item.description}
+              </Text>
+              {item.tip && (
+                <Text style={{ fontSize: 12, color: theme.success, fontWeight: '700', marginTop: 4 }}>
+                  💡 {item.tip}
+                </Text>
+              )}
+            </View>
+          ))}
+        </View>
+      )}
+
+      {/* --- 4. 2026 KAMU MAAŞ & TEDİYE KARŞILAŞTIRICI --- */}
+      {toolTab === 'salary' && (
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Text style={[styles.title, { color: theme.text }]}>
+            2026 Kamu Unvanları Tahmini Net Maaş Karşılaştırması
+          </Text>
+
+          <View style={styles.salaryToggles}>
+            <Pressable
+              onPress={() => setIsMarriedNonWorking((v) => !v)}
+              style={[
+                styles.chipBtn,
+                {
+                  backgroundColor: isMarriedNonWorking ? theme.primary : theme.surfaceAlt,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: isMarriedNonWorking ? '#FFFFFF' : theme.textMuted }}>
+                {isMarriedNonWorking ? '✓ Eş Yardımı (+2.450 ₺)' : '+ Çalışmayan Eş Yardımı'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setChildCount((c) => (c + 1) % 4)}
+              style={[styles.chipBtn, { backgroundColor: theme.surfaceAlt }]}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: theme.text }}>
+                Çocuk Sayısı: {childCount} (+{(childCount * 580).toLocaleString('tr-TR')} ₺)
+              </Text>
+            </Pressable>
+          </View>
+
+          {SALARY_BENCHMARKS.map((s) => {
+            const total =
+              s.baseNet + (isMarriedNonWorking ? 2450 : 0) + childCount * 580;
+            return (
+              <View
+                key={s.role}
+                style={[styles.codeCard, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: theme.text, flex: 1 }}>
+                    {s.role}
+                  </Text>
+                  <Text style={{ fontSize: 14, fontWeight: '900', color: theme.success }}>
+                    ~{total.toLocaleString('tr-TR')} ₺
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 3 }}>
+                  {s.extras}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      {/* --- 5. SINAV TAKVİMİ & DOĞRULANMIŞ RESMİ PORTALLAR --- */}
+      {toolTab === 'portals' && (
+        <View style={{ gap: 12 }}>
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.title, { color: theme.text }]}>
+              📅 KPSS & Atama Geri Sayım Takvimi (Tek Tıkla Ekle)
+            </Text>
+            <Pressable
+              onPress={async () => {
+                const matching = announcements.filter((a) => evaluations[a.id]?.tier === 'perfect');
+                const msg = await exportBulkDeadlinesToCalendar(matching, UPCOMING_MILESTONES);
+                onCalendarToast(msg);
+              }}
+              style={[styles.applyBtn, { backgroundColor: theme.primary }]}
+            >
+              <Ionicons name="calendar" size={16} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
+                Tüm Uygun İlan & Sınavları Toplu Takvime Aktar (.ics)
+              </Text>
+            </Pressable>
+
+            {UPCOMING_MILESTONES.map((m) => {
+              const days = calculateDaysLeft(m.date);
+              return (
+                <View
+                  key={m.title}
+                  style={[styles.prefRow, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '800', color: theme.text }}>{m.title}</Text>
+                    <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
+                      Tarih: {m.date} • {m.tag}
+                    </Text>
+                  </View>
+                  <View style={[styles.daysPill, { backgroundColor: days <= 5 ? theme.dangerSoft : theme.primarySoft }]}>
+                    <Text style={{ fontSize: 11.5, fontWeight: '900', color: days <= 5 ? theme.danger : theme.primary }}>
+                      {days}g
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={async () => {
+                      const msg = await addMilestoneToCalendar(m);
+                      onCalendarToast(msg);
+                    }}
+                    style={[styles.addPrefBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
+                      + Takvim
+                    </Text>
+                  </Pressable>
+                </View>
+              );
+            })}
+          </View>
+
+          {/* Özel KPSS Hatırlatıcısı Oluştur & Otomatik Takvime Ekle */}
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.title, { color: theme.text }]}>
+              ➕ Özel Hatırlatıcı Oluştur & Takvime Ekle
+            </Text>
+            <Text style={[styles.sub, { color: theme.textMuted }]}>
+              Mülakat saatin, evrak teslim günün veya KPSS deneme planını tek dokunuşla telefon takvimine ekle!
+            </Text>
+            <TextInput
+              value={customTitle}
+              onChangeText={setCustomTitle}
+              placeholder="Örn: Tarım Bakanlığı Sözlü Mülakatı / Evrak Teslimi"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+            />
+            <View style={styles.grid2}>
+              <TextInput
+                value={customDate}
+                onChangeText={setCustomDate}
+                placeholder="YYYY-AA-GG"
+                placeholderTextColor={theme.textMuted}
+                style={[styles.input, { flex: 1, backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+              <TextInput
+                value={customTime}
+                onChangeText={setCustomTime}
+                placeholder="HH:mm"
+                placeholderTextColor={theme.textMuted}
+                style={[styles.input, { flex: 0.7, backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+              />
+            </View>
+            <Pressable
+              onPress={async () => {
+                if (customTitle.trim().length < 3) return;
+                const msg = await addEventToCalendar({
+                  uid: `ozel-${Date.now()}`,
+                  title: customTitle.trim(),
+                  dateIso: customDate.trim() || '2026-12-28',
+                  startTime: customTime.trim() || '10:00',
+                  endTime: '11:00',
+                  description: 'Kadro Baykuşu Özel KPSS Hatırlatıcısı',
+                  alarmMinutesBefore: [1440, 120],
+                });
+                setCustomTitle('');
+                onCalendarToast(msg);
+              }}
+              style={[styles.applyBtn, { backgroundColor: theme.success }]}
+            >
+              <Ionicons name="add-circle-outline" size={16} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
+                Otomatik Takvime Ekle (1 Gün & 2 Saat Alarmlı)
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.title, { color: theme.text }]}>
+              Tek Tık Doğrulanmış Resmi Devlet Portalları
+            </Text>
+            <Text style={[styles.sub, { color: theme.textMuted }]}>
+              Sahte sitelerden korunmak için başvurularınızı yalnızca aşağıdaki resmi .gov.tr adreslerinden yapın.
+            </Text>
+            {OFFICIAL_PORTALS.map((p) => (
+              <Pressable
+                key={p.domain}
+                onPress={() => Linking.openURL(p.url)}
+                style={[styles.prefRow, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+              >
+                <Ionicons name="shield-checkmark" size={18} color={theme.success} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: theme.text }}>{p.name}</Text>
+                  <Text style={{ fontSize: 11.5, color: theme.primary, fontWeight: '700' }}>{p.domain}</Text>
+                  <Text style={{ fontSize: 11.5, color: theme.textMuted, marginTop: 1 }}>{p.scope}</Text>
+                </View>
+                <Ionicons name="open-outline" size={17} color={theme.primary} />
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      )}
+    </ScrollView>
+  );
+};
+
+const styles = StyleSheet.create({
+  content: {
+    padding: 14,
+    paddingBottom: 40,
+    gap: 12,
+  },
+  tabPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  card: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+  },
+  title: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  sub: {
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  eduRow: {
+    flexDirection: 'row',
+    gap: 7,
+  },
+  eduBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  grid2: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  inputLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  resultBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  applyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 13,
+    borderRadius: 13,
+  },
+  prefRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  miniIcon: {
+    padding: 5,
+  },
+  addPrefBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  codeCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 11,
+  },
+  salaryToggles: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chipBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  daysPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  aiActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 11,
+  },
+  auditCard: {
+    borderRadius: 13,
+    borderWidth: 1,
+    padding: 11,
+  },
+});

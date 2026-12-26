@@ -1,0 +1,459 @@
+import {
+  Announcement,
+  ChanceEstimate,
+  EducationLevel,
+  MatchEvaluation,
+  MissingSkillInsight,
+  RequirementCheck,
+  UserProfile,
+} from '../types';
+
+const EDU_RANK: Record<EducationLevel, number> = {
+  ortaogretim: 1,
+  onlisans: 2,
+  lisans: 3,
+};
+
+const EDU_LABEL: Record<EducationLevel, string> = {
+  ortaogretim: 'Ortaöğretim (Lise • P94)',
+  onlisans: 'Önlisans (P93)',
+  lisans: 'Lisans (P3)',
+};
+
+const GENERIC_EDU_CODES: Record<EducationLevel, string> = {
+  ortaogretim: '2001',
+  onlisans: '3001',
+  lisans: '4001',
+};
+
+export function calculateExactAgeAtDate(birthDateIso: string, referenceDateIso: string): number {
+  const birth = new Date(birthDateIso + 'T00:00:00');
+  const ref = new Date(referenceDateIso + 'T00:00:00');
+  if (Number.isNaN(birth.getTime()) || Number.isNaN(ref.getTime())) {
+    return 28;
+  }
+  let age = ref.getFullYear() - birth.getFullYear();
+  const monthDiff = ref.getMonth() - birth.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && ref.getDate() < birth.getDate())) {
+    age -= 1;
+  }
+  return age;
+}
+
+export function calculateDaysLeft(deadlineDateIso: string, todayIso = '2026-12-26'): number {
+  const deadline = new Date(deadlineDateIso + 'T23:59:59');
+  const today = new Date(todayIso + 'T00:00:00');
+  const diffMs = deadline.getTime() - today.getTime();
+  return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+}
+
+export function getUserScoreForAnnouncement(profile: UserProfile, announcement: Announcement): number {
+  switch (announcement.scoreType) {
+    case 'P3':
+      return profile.scores.P3;
+    case 'P93':
+      return profile.scores.P93;
+    case 'P94':
+      return profile.scores.P94;
+    case 'P1':
+    case 'P48':
+      return profile.scores.P48;
+    case 'EKPSS':
+      return profile.scores.EKPSS;
+    case 'KPSS_SIZ':
+      return 0;
+  }
+}
+
+export function evaluateAnnouncementMatch(
+  announcement: Announcement,
+  profile: UserProfile,
+  todayIso = '2026-12-26'
+): MatchEvaluation {
+  const checks: RequirementCheck[] = [];
+
+  if (announcement.isEkpss) {
+    checks.push({
+      id: 'ekpss',
+      label: 'EKPSS Adaylık Şartı',
+      status: profile.isEkpssCandidate ? 'pass' : 'fail',
+      detail: profile.isEkpssCandidate
+        ? `EKPSS aday statün aktif (Puan: ${profile.scores.EKPSS.toFixed(2)})`
+        : 'Bu kadro yalnızca EKPSS (Engelli KPSS) adaylarına özeldir.',
+    });
+  }
+
+  const eduOk = announcement.allowsHigherEdu
+    ? EDU_RANK[profile.educationLevel] >= EDU_RANK[announcement.eduReq]
+    : profile.educationLevel === announcement.eduReq;
+
+  checks.push({
+    id: 'education',
+    label: 'Eğitim Düzeyi',
+    status: eduOk ? 'pass' : 'fail',
+    detail: eduOk
+      ? announcement.allowsHigherEdu
+        ? `En az ${EDU_LABEL[announcement.eduReq]} şartını sağlıyorsun (Profilin: ${EDU_LABEL[profile.educationLevel]}).`
+        : `${EDU_LABEL[announcement.eduReq]} düzeyi birebir eşleşiyor.`
+      : `Bu ilan ${EDU_LABEL[announcement.eduReq]} mezunları içindir; profilin ${EDU_LABEL[profile.educationLevel]}.`,
+  });
+
+  const userGenericCode = GENERIC_EDU_CODES[profile.educationLevel];
+  const accepted = announcement.acceptedDeptCodes;
+  const deptOk =
+    accepted.includes('ANY') ||
+    accepted.includes(profile.departmentCode) ||
+    (eduOk && accepted.includes(userGenericCode));
+
+  checks.push({
+    id: 'department',
+    label: 'Bölüm / Nitelik Kodu',
+    status: deptOk ? 'pass' : 'fail',
+    detail: deptOk
+      ? `Bölümün (${profile.departmentCode} - ${profile.departmentName}) istenen kodlarla (${announcement.qualCodes.join(', ')}) uyumlu.`
+      : `İlanın istediği özel bölüm kodları (${accepted.join(', ')}) ile profil kodun (${profile.departmentCode}) uyuşmuyor.`,
+  });
+
+  const userScore = getUserScoreForAnnouncement(profile, announcement);
+  if (announcement.scoreType === 'KPSS_SIZ' || announcement.minScore === 0) {
+    checks.push({
+      id: 'score',
+      label: 'KPSS Puan Şartı',
+      status: 'pass',
+      detail:
+        announcement.scoreType === 'KPSS_SIZ'
+          ? 'KPSS puanı aranmaz (İŞKUR noter kurası ile alım).'
+          : `Merkezi atama: taban baraj yok (Puanın ${announcement.scoreType}: ${userScore.toFixed(2)}).`,
+    });
+  } else {
+    const scoreOk = userScore >= announcement.minScore;
+    checks.push({
+      id: 'score',
+      label: `KPSS ${announcement.scoreType} Taban Puanı`,
+      status: scoreOk ? 'pass' : 'fail',
+      detail: scoreOk
+        ? `${announcement.scoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) üzerinde (+${(userScore - announcement.minScore).toFixed(2)}).`
+        : `${announcement.scoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) altında (${(announcement.minScore - userScore).toFixed(2)} puan eksik).`,
+      actionTip: scoreOk ? undefined : 'Araçlar > KPSS Puan Hesaplayıcı ile hedef netlerini planlayabilirsin.',
+    });
+  }
+
+  if (announcement.maxAge !== null && announcement.ageCutoffMode !== 'none') {
+    const refDate =
+      announcement.ageCutoffMode === 'jan1_exam_year'
+        ? `${profile.examYear}-01-01`
+        : announcement.deadlineDate;
+    const exactAge = calculateExactAgeAtDate(profile.birthDate, refDate);
+    const ageOk = exactAge < announcement.maxAge;
+    checks.push({
+      id: 'age',
+      label: `Yaş Sınırı (${announcement.maxAge} Yaş)`,
+      status: ageOk ? 'pass' : 'fail',
+      detail: ageOk
+        ? `${refDate} itibarıyla yaşın ${exactAge} — şartı sağlıyorsun (${announcement.ageCutoffLabel}).`
+        : `${refDate} itibarıyla yaşın ${exactAge} — ${announcement.maxAge} yaş sınırını aşıyor.`,
+    });
+  } else {
+    checks.push({
+      id: 'age',
+      label: 'Üst Yaş Sınırı',
+      status: 'pass',
+      detail: announcement.ageCutoffLabel || 'Üst yaş sınırı aranmamaktadır.',
+    });
+  }
+
+  if (announcement.needs6225) {
+    if (profile.hasCert6225) {
+      checks.push({
+        id: 'cert6225',
+        label: '6225 Bilgisayar Sertifikası',
+        status: 'pass',
+        detail: 'MEB onaylı 6225 Bilgisayar İşletmenliği sertifikan profilinde kayıtlı.',
+      });
+    } else if (announcement.allowsTranscriptFor6225 && profile.hasTranscriptComputerCourse) {
+      checks.push({
+        id: 'cert6225',
+        label: '6225 Bilgisayar (Transkript Eşdeğerliği!)',
+        status: 'warn',
+        detail:
+          'MEB sertifikan yok AMA transkriptinde bilgisayar dersi olduğu için 6225 şartını SAĞLIYORSUN!',
+        actionTip:
+          'e-Devlet barkodlu transkriptini indir; ders adı soyutsa üniversitenden ders içeriği belgesi al.',
+      });
+    } else {
+      checks.push({
+        id: 'cert6225',
+        label: '6225 Bilgisayar Sertifikası',
+        status: 'fail',
+        detail:
+          '6225 sertifikası veya transkript bilgisayar dersi eksik. Transkriptini kontrol et veya Halk Eğitimden 6225 al!',
+        actionTip: 'Üniversitede Temel Bilgi Teknolojileri benzeri ders aldıysan Profilimden aç!',
+      });
+    }
+  }
+
+  if (announcement.requiredLicenses.length > 0) {
+    const missingLicenses = announcement.requiredLicenses.filter(
+      (lic) => !profile.driverLicenses.includes(lic)
+    );
+    checks.push({
+      id: 'license',
+      label: `Sürücü Belgesi (${announcement.requiredLicenses.join(', ')})`,
+      status: missingLicenses.length === 0 ? 'pass' : 'fail',
+      detail:
+        missingLicenses.length === 0
+          ? `İstenen ${announcement.requiredLicenses.join(', ')} sınıfı sürücü belgesine sahipsin.`
+          : `Eksik sürücü belgesi: ${missingLicenses.join(', ')} sınıfı ehliyet zorunlu.`,
+    });
+  }
+
+  if (announcement.minYds !== null) {
+    const ydsOk = profile.ydsScore >= announcement.minYds;
+    checks.push({
+      id: 'yds',
+      label: `YDS / YÖKDİL (En az ${announcement.minYds})`,
+      status: ydsOk ? 'pass' : 'fail',
+      detail: ydsOk
+        ? `Yabancı dil puanın (${profile.ydsScore}) şartı sağlıyor.`
+        : `YDS/YÖKDİL puanın (${profile.ydsScore}) istenen ${announcement.minYds} puanın altında.`,
+    });
+  }
+
+  if (announcement.genderReq !== 'any') {
+    const genderOk =
+      profile.gender === 'belirtilmedi' || profile.gender === announcement.genderReq;
+    checks.push({
+      id: 'gender',
+      label: 'Cinsiyet Şartı',
+      status: profile.gender === 'belirtilmedi' ? 'warn' : genderOk ? 'pass' : 'fail',
+      detail:
+        profile.gender === 'belirtilmedi'
+          ? `Bu ilan ${announcement.genderReq === 'erkek' ? 'Erkek' : 'Kadın'} adaylar içindir.`
+          : genderOk
+            ? 'Cinsiyet şartı uyumlu.'
+            : `Bu kadro yalnızca ${announcement.genderReq === 'erkek' ? 'Erkek' : 'Kadın'} adaylara açıktır.`,
+    });
+  }
+
+  if (announcement.requiresMilitaryDoneOrExempt && profile.gender === 'erkek') {
+    const milOk = profile.militaryStatus === 'yapildi' || profile.militaryStatus === 'muaf';
+    checks.push({
+      id: 'military',
+      label: 'Askerlik Durumu',
+      status: milOk ? 'pass' : 'fail',
+      detail: milOk
+        ? 'Askerlik şartı (yapmış/muaf) sağlanıyor.'
+        : 'Askerliğini yapmış veya muaf olma şartı aranıyor.',
+    });
+  }
+
+  if (announcement.residenceCityReq) {
+    const resOk =
+      profile.residenceCity.toLowerCase() === announcement.residenceCityReq.toLowerCase();
+    checks.push({
+      id: 'residence',
+      label: `İkametgah Şartı (${announcement.residenceCityReq})`,
+      status: resOk ? 'pass' : 'fail',
+      detail: resOk
+        ? `MERNİS ikamet şehrin (${profile.residenceCity}) bu ilanla birebir eşleşiyor.`
+        : `Bu ilan yalnızca ${announcement.residenceCityReq} ikametli adaylara açıktır (profilin: ${profile.residenceCity}).`,
+    });
+  } else if (
+    profile.preferredCities.length > 0 &&
+    !profile.preferredCities.includes('Tüm Türkiye') &&
+    !announcement.cities.includes('Tüm Türkiye')
+  ) {
+    const cityMatch = announcement.cities.some((c) => profile.preferredCities.includes(c));
+    checks.push({
+      id: 'cityPref',
+      label: 'Hedef Şehir Tercihi',
+      status: cityMatch ? 'pass' : 'warn',
+      detail: cityMatch
+        ? `Hedef şehirlerinden biri mevcut (${announcement.cities.join(', ')}).`
+        : `İlan şehirleri (${announcement.cities.join(', ')}) hedef listende değil, ama başvurabilirsin.`,
+    });
+  }
+
+  let penalty4BWarning: string | null = null;
+  if (profile.currentlyWorking4B && announcement.statusCode === '4b') {
+    penalty4BWarning =
+      '4/B 1 Yıl Bekleme Cezası Kalkanı: Şu an 4/B sözleşmeli çalıştığın için istifa edersen 1 yıl yeni bir 4/B kadroya atanamazsın! (Öğrenimle kazanılan farklı unvan Ek-1 istisnası hariç.)';
+  }
+
+  let centralAtamaWarning: string | null = null;
+  if (profile.placedViaCentralAtama && announcement.isCentralAtama) {
+    centralAtamaWarning =
+      'Merkezi Atama Kalkanı: Aynı KPSS puanıyla ÖSYM merkezi yerleştirmeye yerleştiysen aynı puanla tekrar merkezi tercih yapamazsın; açıktan (Kariyer Kapısı) alımlara başvurabilirsin.';
+  }
+
+  const failChecks = checks.filter((c) => c.status === 'fail');
+  const warnChecks = checks.filter((c) => c.status === 'warn');
+  const passChecks = checks.filter((c) => c.status === 'pass');
+
+  const failCount = failChecks.length;
+  const warnCount = warnChecks.length;
+  const passCount = passChecks.length;
+  const matchPercentage = Math.round(
+    ((passCount + warnCount * 0.85) / Math.max(1, checks.length)) * 100
+  );
+
+  const tier: MatchEvaluation['tier'] =
+    failCount === 0 ? 'perfect' : failCount === 1 ? 'almost' : 'ineligible';
+
+  const missingSingleReason = failCount === 1 ? failChecks[0].label : null;
+
+  const daysLeft = calculateDaysLeft(announcement.deadlineDate, todayIso);
+  const isUrgent48h = daysLeft <= 2;
+
+  const relevantCutoffs = announcement.historicalCutoffs.filter(
+    (h) => h.isEkpss === announcement.isEkpss
+  );
+  const lastCutoffObj =
+    relevantCutoffs.length > 0 ? relevantCutoffs[relevantCutoffs.length - 1] : null;
+  const lastNormalCutoff = lastCutoffObj ? lastCutoffObj.minScore : null;
+  const callLimit = announcement.quota * announcement.interviewMultiplier;
+
+  let chance: ChanceEstimate;
+  if (failCount > 0) {
+    chance = {
+      level: 'ineligible',
+      label: `${failCount} Şart Eksik`,
+      rankEstimate: null,
+      callLimit,
+      lastNormalCutoff,
+      scoreDiffFromLastCutoff:
+        lastNormalCutoff !== null && userScore > 0
+          ? Number((userScore - lastNormalCutoff).toFixed(2))
+          : null,
+      explanation: 'Tüm zorunlu şartlar karşılanmadığı için sıralama tahmini hesaplanmadı.',
+    };
+  } else if (announcement.scoreType === 'KPSS_SIZ') {
+    chance = {
+      level: 'lottery',
+      label: 'Noter Kurası / Şans',
+      rankEstimate: null,
+      callLimit,
+      lastNormalCutoff: null,
+      scoreDiffFromLastCutoff: null,
+      explanation: `KPSS şartsız alım: ${announcement.quota} kadro için noter kurasıyla ${callLimit} aday belirlenir.`,
+    };
+  } else {
+    const higherInPool = announcement.poolScores.filter((s) => s > userScore).length;
+    const rankEstimate = higherInPool + 1;
+    const scoreDiff =
+      lastNormalCutoff !== null ? Number((userScore - lastNormalCutoff).toFixed(2)) : null;
+
+    if (scoreDiff !== null && scoreDiff >= 1.2) {
+      chance = {
+        level: 'high',
+        label: 'Yüksek Atanma Şansı',
+        rankEstimate,
+        callLimit,
+        lastNormalCutoff,
+        scoreDiffFromLastCutoff: scoreDiff,
+        explanation: `Geçmiş kapanışın (${lastNormalCutoff}) +${scoreDiff} puan üzerindesin. Anonim havuzda tahmini ${rankEstimate}. sıradasın (Çağrı/Kadro: ${callLimit}).`,
+      };
+    } else if (scoreDiff !== null && scoreDiff >= -1.5) {
+      chance = {
+        level: 'medium',
+        label: 'Sınırda / Yedek Şansı',
+        rankEstimate,
+        callLimit,
+        lastNormalCutoff,
+        scoreDiffFromLastCutoff: scoreDiff,
+        explanation: `Geçmiş kapanışa (${lastNormalCutoff}) çok yakınsın (${scoreDiff >= 0 ? '+' : ''}${scoreDiff}). Havuzda ${rankEstimate}. sıra — asil veya yedek ihtimali güçlü!`,
+      };
+    } else {
+      chance = {
+        level: 'low',
+        label: 'Rekabet Yüksek',
+        rankEstimate,
+        callLimit,
+        lastNormalCutoff,
+        scoreDiffFromLastCutoff: scoreDiff,
+        explanation:
+          lastNormalCutoff !== null
+            ? `Geçmiş dönem ${lastNormalCutoff} ile kapattı (${scoreDiff} puan fark). Başvuru ücretsiz — yedek takibi açık bırakarak şansını deneyebilirsin.`
+            : `Anonim havuzda tahmini ${rankEstimate}. sıradasın.`,
+      };
+    }
+  }
+
+  return {
+    announcementId: announcement.id,
+    matchPercentage,
+    tier,
+    failCount,
+    warnCount,
+    passCount,
+    missingSingleReason,
+    checks,
+    penalty4BWarning,
+    centralAtamaWarning,
+    daysLeft,
+    isUrgent48h,
+    chance,
+  };
+}
+
+export function buildMissingSkillRadar(
+  announcements: Announcement[],
+  evaluations: Record<string, MatchEvaluation>
+): MissingSkillInsight[] {
+  const buckets = new Map<string, string[]>();
+  for (const ann of announcements) {
+    const ev = evaluations[ann.id];
+    if (ev && ev.tier === 'almost' && ev.missingSingleReason) {
+      const list = buckets.get(ev.missingSingleReason) || [];
+      list.push(`${ann.institutionShort} — ${ann.title}`);
+      buckets.set(ev.missingSingleReason, list);
+    }
+  }
+
+  const recommendations: Record<string, string> = {
+    '6225 Bilgisayar Sertifikası':
+      'Önce üniversite/lise transkriptinde bilgisayar dersi olup olmadığını kontrol et (varsa sertifikasız geçerli!). Yoksa Halk Eğitimden ücretsiz 6225 kursuna yazıl.',
+    'Sürücü Belgesi (B)':
+      'B sınıfı sürücü belgesi birçok taşra ve arazi kadrosunun kapısını açar.',
+  };
+
+  return Array.from(buckets.entries())
+    .map(([reason, titles]) => ({
+      reason,
+      unlockedCount: titles.length,
+      announcementTitles: titles,
+      recommendation:
+        recommendations[reason] ||
+        'Bu tek kriteri tamamladığında bu kadrolara doğrudan başvurabilirsin.',
+    }))
+    .sort((a, b) => b.unlockedCount - a.unlockedCount);
+}
+
+/**
+ * KPSS GY-GK Net -> Tahmini P3 / P93 / P94 Puan Hesaplayıcı (ÖSYM ortalama katsayıları)
+ */
+export function estimateKpssScore(
+  level: EducationLevel,
+  gyCorrect: number,
+  gyWrong: number,
+  gkCorrect: number,
+  gkWrong: number
+): { gyNet: number; gkNet: number; totalNet: number; estimatedScore: number } {
+  const gyNet = Math.max(0, gyCorrect - gyWrong / 4);
+  const gkNet = Math.max(0, gkCorrect - gkWrong / 4);
+  const totalNet = gyNet + gkNet;
+
+  // Gerçekçi ÖSYM referans formülü (taban ~42-46 + ağırlıklı net katsayısı)
+  const base = level === 'lisans' ? 44.5 : level === 'onlisans' ? 45.2 : 46.0;
+  const gyCoeff = level === 'lisans' ? 0.495 : level === 'onlisans' ? 0.48 : 0.47;
+  const gkCoeff = level === 'lisans' ? 0.445 : level === 'onlisans' ? 0.44 : 0.43;
+
+  const raw = base + gyNet * gyCoeff + gkNet * gkCoeff;
+  const estimatedScore = Number(Math.min(100, Math.max(40, raw)).toFixed(2));
+  return {
+    gyNet: Number(gyNet.toFixed(2)),
+    gkNet: Number(gkNet.toFixed(2)),
+    totalNet: Number(totalNet.toFixed(2)),
+    estimatedScore,
+  };
+}

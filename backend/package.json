@@ -1,0 +1,25 @@
+{
+  "name": "kadrobaykusu-backend",
+  "version": "1.0.0",
+  "description": "Kadro Baykuşu KPSS İlan Toplama, Milimetrik Eşleştirme, Baykuş AI ve Kurum Duyuru API Servisi",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.ts",
+    "start": "node src/server.ts",
+    "test": "node --test src/matchingEngine.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@types/nodemailer": "^8.0.2",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "nodemailer": "^11.3.1"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}

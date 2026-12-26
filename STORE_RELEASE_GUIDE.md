@@ -1,0 +1,66 @@
+# Kadro Baykuşu — Google Play & App Store Yayın Rehberi
+
+## 1. Android APK / AAB ve iOS IPA Derleme (Expo EAS Build)
+
+`mobile/eas.json` ve özel 1024×1024 uygulama ikonları (`mobile/assets/icon.png`, `android-icon-foreground.png`, `splash-icon.png`, `favicon.png`) hazır durumdadır.
+
+```powershell
+# EAS CLI kurulumu (tek seferlik)
+npm install -g eas-cli
+eas login
+
+cd mobile
+# 1) Android telefona doğrudan kurulabilen test .APK dosyası üretmek için:
+eas build -p android --profile preview
+
+# 2) Google Play Store mağaza paketi (.AAB) üretmek için:
+eas build -p android --profile production
+
+# 3) Apple App Store paketi (.IPA) üretmek için:
+eas build -p ios --profile production
+```
+
+---
+
+## 2. Backend Bulut Yayını (Render / Railway / Docker)
+
+1. Kök dizindeki `render.yaml` (Render Blueprint) veya `backend/Dockerfile` ile backend sunucusunu 2 dakikada HTTPS olarak yayınlayın.
+2. Kalıcı veritabanı olarak yerel SQLite (`backend/data/kadrobaykusu.db`) hazır çalışır; çok sunuculu ölçekleme için `backend/schema.postgres.sql` dosyasını **Supabase / PostgreSQL** üzerinde çalıştırın.
+3. Sunucu ortam değişkenleri (`backend/.env` — Git'e gönderilmez):
+   - `PORT=4000`
+   - `GEMINI_API_KEY=<Gemini API Anahtarınız>`
+   - `GEMINI_MODEL=gemini-3.5-flash-lite`
+   - `AI_DAILY_LIMIT=80`
+   - `ADMIN_SECRET=<Güçlü Admin Paneli Şifreniz>`
+   - `SMTP_HOST=smtp.gmail.com` / `SMTP_PORT=465`
+   - `SMTP_USER=kadrobaykusu@gmail.com`
+   - `SMTP_PASS=<Gmail 16 Haneli Uygulama Şifreniz>` (6 haneli doğrulama kodları için)
+4. Canlı HTTPS sunucu adresinizi aldıktan sonra `mobile/eas.json` içindeki `EXPO_PUBLIC_API_URL` değerini (`mobile/src/config.ts` otomatik okur) canlı adresinizle güncelleyin.
+5. **Canlı Yönetim, İletişim ve Hukuki Bilgiler (Mağaza Formları İçin):**
+   - **Destek E-postası:** `kadrobaykusu@gmail.com`
+   - **Resmi Instagram:** `@kadrobaykusu`
+   - **Paket Kimliği (iOS & Android):** `com.kadrobaykusu.app`
+   - **Admin İlan Onay Paneli:** `https://<sunucunuz>/admin` (`ADMIN_SECRET` ile korumalı)
+   - **Gizlilik Politikası & KVKK (Mağazaya verilecek URL):** `https://<sunucunuz>/privacy`
+
+---
+
+## 3. Google Play & App Store Hazır Mağaza Metinleri
+
+### Uygulama Adı
+`Kadro Baykuşu: KPSS İlan & AI Tercih`
+
+### Kısa Açıklama (80 Karakter)
+`KPSS, Valilik, Belediye, Adliye 1 kontenjanlı ilanlar ve AI tercih asistanı.`
+
+### Tam Açıklama (Google Play Government Apps Politikasına %100 Uyumlu)
+> **Kadro Baykuşu** ile Türkiye’deki tüm KPSS (Lisans P3, Önlisans P93, Ortaöğretim P94, A Grubu, EKPSS), Valilik, Kaymakamlık SYDV, Adliye, İlçe/Büyükşehir Belediyesi, İl Özel İdaresi ve İŞKUR alımlarını — **1 kontenjanlık alımlar dahil** — tek yerden takip edin!
+>
+> **Neden Kadro Baykuşu?**
+> - **Milimetrik 3 Renkli Şart Matrisi:** Puan, bölüm nitelik kodu, gün bazlı yaş hesabı ve 6225 transkript bilgisayar dersi eşdeğerliğini anında analiz eder.
+> - **Baykuş AI Yapay Zeka Merkezi:** ÖSYM Merkezi Atama için gerekçeli **Taslak Tercih Listesi** oluşturur, **Ölü Tercih Denetimi** yapar, PDF/metin ilanları çözümler ve komisyon mülakat provası yaptırır.
+> - **4/B 1 Yıl Ceza Kalkanı & Yedek Liste Avcısı:** Hatalı istifa cezasına karşı uyarır, başvuru sonrası kurum duyurularını ve yedek çağrılarını takip eder.
+> - **KPSS Araçları:** Puan/Net hesaplayıcı, Branş Sıralaması analizörü, 3 dakikalık Adliye Zabıt Katibi klavye hız testi ve tek tıkla takvime ekleme.
+>
+> **ÖNEMLİ SORUMLULUK REDDİ (DEVLET KURUMU DEĞİLDİR):**
+> Kadro Baykuşu hiçbir devlet kurumunun, T.C. Cumhurbaşkanlığının, ÖSYM’nin veya İŞKUR’un resmi uygulaması değildir ve hiçbir kamu kurumunu temsil etmez. Tüm ilan bilgileri kamuya açık resmi kaynaklardan (`kamuilan.sbb.gov.tr`, `kariyerkapisi.cbiko.gov.tr`, `ais.osym.gov.tr`, `ilan.gov.tr`, `resmigazete.gov.tr`, `esube.iskur.gov.tr`, `vakifilan.aile.gov.tr`, `pgm.adalet.gov.tr`) derlenir. Başvurular doğrudan ilgili resmi `.gov.tr` / `.bel.tr` adresine yönlendirilir; uygulama içinden T.C. kimlik numarası veya ücret talep edilmez.

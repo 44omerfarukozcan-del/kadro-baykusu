@@ -1,0 +1,1225 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Image,
+  Platform,
+  Pressable,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  Announcement,
+  AppNotification,
+  AuthSession,
+  EducationLevel,
+  InstitutionNotice,
+  MatchEvaluation,
+  NotificationPrefs,
+  PreferenceItem,
+  TrackedApplication,
+  UserProfile,
+} from './src/types';
+import { DARK_THEME, LIGHT_THEME } from './src/theme';
+import {
+  DEFAULT_USER_PROFILE,
+  INITIAL_ANNOUNCEMENTS,
+  INITIAL_INSTITUTION_NOTICES,
+} from './src/data/announcements';
+import { evaluateAnnouncementMatch } from './src/engine/matchingEngine';
+import {
+  loadPersistedData,
+  saveAuthSession,
+  saveGuestAcknowledged,
+  saveNotifications,
+  saveNotifPrefs,
+  savePreferences,
+  saveProfile,
+  saveSavedIds,
+  saveThemeMode,
+  saveTrackedApps,
+} from './src/services/storageService';
+import {
+  deleteAccountPermanently,
+  fetchCurrentAuthUser,
+  logoutAccount,
+  syncProfileToAccount,
+} from './src/services/authClient';
+import {
+  requestNotificationPermission,
+  sendLocalPushNotification,
+} from './src/services/notificationService';
+import {
+  LiveCrawlerSnapshot,
+  registerPushTokenWithBackend,
+  submitScoreToBackendPool,
+  syncWithBackend,
+} from './src/services/apiClient';
+import { LiveRadarModal } from './src/components/LiveRadarModal';
+import {
+  addAnnouncementToCalendar,
+  addNoticeToCalendar,
+  addTrackedProcessToCalendar,
+} from './src/services/calendarService';
+import {
+  buildWidgetSnapshot,
+  DEFAULT_WIDGET_CONFIG,
+  loadWidgetConfig,
+  saveWidgetConfig,
+  syncWidgetSnapshotStorage,
+  WidgetConfig,
+} from './src/services/widgetBridge';
+import { FeedScreen } from './src/screens/FeedScreen';
+import { DetailScreen } from './src/screens/DetailScreen';
+import { KadroAiScreen } from './src/screens/KadroAiScreen';
+import { TrackScreen } from './src/screens/TrackScreen';
+import { ToolsScreen, ToolTab } from './src/screens/ToolsScreen';
+import { ProfileScreen } from './src/screens/ProfileScreen';
+import { NotificationsModal } from './src/screens/NotificationsScreen';
+import { CompareModal } from './src/components/CompareModal';
+import { OnboardingModal } from './src/components/OnboardingModal';
+import { AuthModal } from './src/components/AuthModal';
+
+type MainTab = 'feed' | 'ai' | 'track' | 'tools' | 'profile';
+
+const INITIAL_NOTIFICATIONS: AppNotification[] = [
+  {
+    id: 'n-init-1',
+    tier: 'match',
+    title: 'Tam Eşleşme (%100): Adalet Bakanlığı 4/B Büro Personeli',
+    body: 'P3 puanın taban 70 üzerinde • Samsun & Ankara kontenjanlı • Mülakatsız alım!',
+    createdAt: '12 dk önce',
+    announcementId: 'adalet-4b-buro-2026',
+    unread: true,
+  },
+  {
+    id: 'n-init-2',
+    tier: 'deadline',
+    title: 'Son 48 Saat! Sağlık Bakanlığı VHKİ (4/A Kadrolu)',
+    body: 'ÖSYM 2026/2 merkezi tercihleri 28 Aralıkta kapanıyor. Son gün yoğunluktan önce onayla.',
+    createdAt: '2 saat önce',
+    announcementId: 'saglik-merkezi-vhki-2026',
+    unread: true,
+  },
+  {
+    id: 'n-init-3',
+    tier: 'process',
+    title: 'Tekzip Yakalandı: Tarım ve Orman Bakanlığı (+5 Kadro)',
+    body: 'Kontenjan 20’den 25’e yükseltildi; mülakata 100 aday çağrılacak.',
+    createdAt: 'Dün 14:20',
+    announcementId: 'tarim-4b-istatistik-2026',
+    unread: true,
+  },
+];
+
+const INITIAL_TRACKED: TrackedApplication[] = [
+  {
+    announcementId: 'tarim-4b-istatistik-2026',
+    stage: 2,
+    appliedAt: '20 Aralık 2026',
+    checkedDocIds: ['t1', 't2'],
+    watchReserveList: true,
+    personalNote: 'Ankara mülakatına 657 DMK ve idari işlem unsurlarından hazırlanıyorum.',
+    latestNotice: INITIAL_INSTITUTION_NOTICES[0],
+  },
+];
+
+const DEFAULT_NOTIF_PREFS: NotificationPrefs = {
+  instantMatch: true,
+  reserveAndProcess: true,
+  deadline48h: true,
+  dailyDigest: true,
+  quietHoursEnabled: true,
+  quietStart: '23:00',
+  quietEnd: '08:00',
+};
+
+function KadroBaykusuApp() {
+  const [themeMode, setThemeMode] = useState<'light' | 'dark'>('light');
+  const [activeTab, setActiveTab] = useState<MainTab>('feed');
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [aiInitialMode, setAiInitialMode] = useState<'draft_pref' | 'coach' | 'interview' | 'parser'>('draft_pref');
+  const [aiInterviewJobId, setAiInterviewJobId] = useState<string | null>(null);
+  const [toolsInitialTab, setToolsInitialTab] = useState<ToolTab>('widgets');
+  const [widgetConfig, setWidgetConfig] = useState<WidgetConfig>(DEFAULT_WIDGET_CONFIG);
+
+  const [profile, setProfile] = useState<UserProfile>({
+    ...DEFAULT_USER_PROFILE,
+    onboardingCompleted: true,
+  });
+  const [onboardingVisible, setOnboardingVisible] = useState(false);
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [authModalVisible, setAuthModalVisible] = useState(false);
+  const [authReasonMessage, setAuthReasonMessage] = useState<string | null>(null);
+
+  const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
+  const [notices, setNotices] = useState<InstitutionNotice[]>(INITIAL_INSTITUTION_NOTICES);
+  const [trackedApps, setTrackedApps] = useState<TrackedApplication[]>(INITIAL_TRACKED);
+  const [savedIds, setSavedIds] = useState<string[]>(['saglik-merkezi-vhki-2026', 'adalet-4b-buro-2026']);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareModalVisible, setCompareModalVisible] = useState(false);
+  const [preferences, setPreferences] = useState<PreferenceItem[]>([
+    { announcementId: 'saglik-merkezi-vhki-2026', city: 'Ankara', addedAt: '2026-12-25' },
+    { announcementId: 'tcdd-4a-kit-memur-2026', city: 'Samsun', addedAt: '2026-12-25' },
+  ]);
+
+  const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIF_PREFS);
+  const [notifModalVisible, setNotifModalVisible] = useState(false);
+
+  const [backendConnected, setBackendConnected] = useState(false);
+  const [aiModeLabel, setAiModeLabel] = useState<'gemini' | 'baykus-ai-local'>('baykus-ai-local');
+  const [lastSyncedAt, setLastSyncedAt] = useState('11:35');
+  const [crawlerSnapshot, setCrawlerSnapshot] = useState<LiveCrawlerSnapshot | null>(null);
+  const [radarModalVisible, setRadarModalVisible] = useState(false);
+
+  // Uygulama içi canlı push bildirim bandı (Toast)
+  const [toast, setToast] = useState<{
+    title: string;
+    body: string;
+    tone: 'success' | 'danger' | 'primary';
+    announcementId?: string;
+  } | null>(null);
+
+  const theme = themeMode === 'dark' ? DARK_THEME : LIGHT_THEME;
+
+  // İlk açılışta kayıtlı verileri yükle & backend ile senkronize et
+  useEffect(() => {
+    (async () => {
+      const saved = await loadPersistedData();
+      if (saved.profile) setProfile(saved.profile);
+      if (saved.trackedApps) setTrackedApps(saved.trackedApps);
+      if (saved.savedIds) setSavedIds(saved.savedIds);
+      if (saved.notifications) setNotifications(saved.notifications);
+      if (saved.notifPrefs) setNotifPrefs(saved.notifPrefs);
+      if (saved.preferences) setPreferences(saved.preferences);
+      if (saved.themeMode) setThemeMode(saved.themeMode);
+      if (saved.authSession) {
+        setAuthSession(saved.authSession);
+        // Sunucuda oturumu tazele ve varsa bulut profilini senkronize et
+        const liveUser = await fetchCurrentAuthUser(saved.authSession.token);
+        if (liveUser) {
+          const refreshed: AuthSession = { token: saved.authSession.token, user: liveUser };
+          setAuthSession(refreshed);
+          saveAuthSession(refreshed);
+          if (liveUser.profile) {
+            setProfile(liveUser.profile);
+            saveProfile(liveUser.profile);
+          }
+        }
+      } else if (!saved.guestAcknowledged) {
+        setAuthModalVisible(true);
+      }
+      const wCfg = await loadWidgetConfig();
+      setWidgetConfig(wCfg);
+
+      await requestNotificationPermission();
+      handleSyncBackend(false);
+    })();
+  }, []);
+
+  const showInAppBanner = (
+    title: string,
+    body: string,
+    tone: 'success' | 'danger' | 'primary' = 'success',
+    announcementId?: string
+  ) => {
+    setToast({ title, body, tone, announcementId });
+    sendLocalPushNotification(title, body);
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Tüm ilanlar için canlı milimetrik uygunluk hesaplama
+  const evaluations = useMemo<Record<string, MatchEvaluation>>(() => {
+    const map: Record<string, MatchEvaluation> = {};
+    for (const ann of announcements) {
+      map[ann.id] = evaluateAnnouncementMatch(ann, profile);
+    }
+    return map;
+  }, [announcements, profile]);
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => n.unread).length,
+    [notifications]
+  );
+
+  // Canlı Ana Ekran & Kilit Ekranı Widget Köprüsü Senkronizasyonu
+  const widgetSnapshot = useMemo(
+    () =>
+      buildWidgetSnapshot(
+        profile,
+        announcements,
+        evaluations,
+        trackedApps,
+        widgetConfig.pinnedAnnouncementId
+      ),
+    [profile, announcements, evaluations, trackedApps, widgetConfig.pinnedAnnouncementId]
+  );
+
+  useEffect(() => {
+    syncWidgetSnapshotStorage(widgetSnapshot);
+  }, [widgetSnapshot]);
+
+  const handleQuickAddAnnouncementCalendar = async (ann: Announcement) => {
+    const msg = await addAnnouncementToCalendar(ann);
+    showInAppBanner('📅 Takvime Eklendi!', msg, 'success', ann.id);
+  };
+
+  // --- EYLEMLER ---
+  const handleSyncBackend = async (announceUser = true) => {
+    const res = await syncWithBackend();
+    setBackendConnected(res.connected);
+    setLastSyncedAt(res.lastSyncedAt);
+    if (res.aiMode) setAiModeLabel(res.aiMode);
+    if (res.announcements && res.announcements.length > 0) {
+      setAnnouncements(res.announcements);
+    }
+    if (res.notices && res.notices.length > 0) {
+      setNotices(res.notices);
+    }
+    if (res.crawler) {
+      setCrawlerSnapshot(res.crawler);
+    }
+    if (announceUser) {
+      const matchingCount = announcements.filter((a) => evaluations[a.id]?.tier === 'perfect').length;
+      showInAppBanner(
+        res.connected ? 'Resmi Kaynaklar Güncellendi' : 'Doğrulanmış İlanlar Tarandı',
+        `Profilinle %100 uyumlu ${matchingCount} güncel ilan hazır.`,
+        'primary'
+      );
+    }
+  };
+
+  const handleUpdateProfile = (next: UserProfile) => {
+    setProfile(next);
+    saveProfile(next);
+    if (authSession) {
+      syncProfileToAccount(authSession, next);
+    }
+    registerPushTokenWithBackend(`local-device-${Platform.OS}`, Platform.OS, next).catch(() => {});
+  };
+
+  const handleAuthSuccess = (session: AuthSession, isNewUser: boolean) => {
+    setAuthSession(session);
+    saveAuthSession(session);
+    saveGuestAcknowledged(true);
+    setAuthModalVisible(false);
+    setAuthReasonMessage(null);
+
+    if (session.user.profile) {
+      setProfile(session.user.profile);
+      saveProfile(session.user.profile);
+    } else {
+      const mergedProfile: UserProfile = {
+        ...profile,
+        fullName:
+          session.user.fullName &&
+          session.user.fullName !== 'Apple Kullanıcısı' &&
+          session.user.fullName !== 'Google Kullanıcısı'
+            ? session.user.fullName
+            : profile.fullName,
+      };
+      setProfile(mergedProfile);
+      saveProfile(mergedProfile);
+      syncProfileToAccount(session, mergedProfile);
+    }
+
+    showInAppBanner(
+      isNewUser ? '🦉 Kadro Baykuşu’na Hoş Geldin!' : '🦉 Tekrar Hoş Geldin!',
+      `${session.user.email} ile oturum açıldı. Profilin güvenle senkronize edildi.`,
+      'success'
+    );
+  };
+
+  const handleSignOut = async () => {
+    if (authSession) {
+      await logoutAccount(authSession.token);
+    }
+    setAuthSession(null);
+    await saveAuthSession(null);
+    setAuthReasonMessage(
+      'Hesabınızdan çıkış yaptınız. Tekrar giriş yapmak için Apple, Google veya e-posta kodlu girişi kullanabilirsiniz.'
+    );
+    setAuthModalVisible(true);
+  };
+
+  const handleDeleteAccount = async () => {
+    if (authSession) {
+      await deleteAccountPermanently(authSession.token);
+    }
+    setAuthSession(null);
+    await saveAuthSession(null);
+    setAuthReasonMessage('Hesabınız ve bulut kaydınız kalıcı olarak silindi.');
+    setAuthModalVisible(true);
+  };
+
+  const handleToggleTheme = () => {
+    const next = themeMode === 'light' ? 'dark' : 'light';
+    setThemeMode(next);
+    saveThemeMode(next);
+  };
+
+  const handleToggleSave = (id: string) => {
+    const next = savedIds.includes(id) ? savedIds.filter((x) => x !== id) : [id, ...savedIds];
+    setSavedIds(next);
+    saveSavedIds(next);
+  };
+
+  const handleToggleCompare = (id: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 2) return [prev[1], id];
+      return [...prev, id];
+    });
+  };
+
+  const handleToggleDocCheck = (announcementId: string, docId: string) => {
+    const existing = trackedApps.find((t) => t.announcementId === announcementId);
+    let next: TrackedApplication[];
+    if (existing) {
+      const checked = existing.checkedDocIds.includes(docId)
+        ? existing.checkedDocIds.filter((d) => d !== docId)
+        : [...existing.checkedDocIds, docId];
+      next = trackedApps.map((t) =>
+        t.announcementId === announcementId ? { ...t, checkedDocIds: checked } : t
+      );
+    } else {
+      next = [
+        {
+          announcementId,
+          stage: 1,
+          appliedAt: 'Belge Hazırlığında',
+          checkedDocIds: [docId],
+          watchReserveList: true,
+          personalNote: '',
+        },
+        ...trackedApps,
+      ];
+    }
+    setTrackedApps(next);
+    saveTrackedApps(next);
+  };
+
+  const handleMarkApplied = (announcementId: string) => {
+    const ann = announcements.find((a) => a.id === announcementId);
+    if (!ann) return;
+    const exists = trackedApps.some((t) => t.announcementId === announcementId);
+    if (!exists) {
+      const next: TrackedApplication[] = [
+        {
+          announcementId,
+          stage: 1,
+          appliedAt: 'Bugün • Az önce',
+          checkedDocIds: ann.documents.map((d) => d.id),
+          watchReserveList: true,
+          personalNote: '',
+        },
+        ...trackedApps,
+      ];
+      setTrackedApps(next);
+      saveTrackedApps(next);
+      showInAppBanner(
+        'Yedek Liste Avcısı Aktif!',
+        `${ann.institutionShort} başvurunuz takibe alındı. Mülakat veya yedek çağrısında alarm alacaksınız.`,
+        'success',
+        announcementId
+      );
+    }
+    setSelectedJobId(null);
+    setActiveTab('track');
+  };
+
+  const handleAdvanceStage = (announcementId: string) => {
+    const next = trackedApps.map((t) => {
+      if (t.announcementId !== announcementId) return t;
+      const nextStage = (t.stage >= 5 ? 1 : t.stage + 1) as 1 | 2 | 3 | 4 | 5;
+      return { ...t, stage: nextStage };
+    });
+    setTrackedApps(next);
+    saveTrackedApps(next);
+  };
+
+  const handleToggleReserveWatch = (announcementId: string) => {
+    const next = trackedApps.map((t) =>
+      t.announcementId === announcementId ? { ...t, watchReserveList: !t.watchReserveList } : t
+    );
+    setTrackedApps(next);
+    saveTrackedApps(next);
+  };
+
+  const handleRemoveTracked = (announcementId: string) => {
+    const next = trackedApps.filter((t) => t.announcementId !== announcementId);
+    setTrackedApps(next);
+    saveTrackedApps(next);
+  };
+
+  const handleSimulateReserveCall = () => {
+    const targetApp = trackedApps[0];
+    const ann = announcements.find(
+      (a) => a.id === (targetApp?.announcementId || 'tarim-4b-istatistik-2026')
+    );
+    if (!ann) return;
+
+    const newNotice: InstitutionNotice = {
+      id: `res-${Date.now()}`,
+      announcementId: ann.id,
+      institution: ann.institution,
+      noticeType: 'yedek',
+      title: '🚨 2. Yedek Aday Çağrısı Yayınlandı! (SON 3 GÜN)',
+      body: `${ann.institution} resmi duyurularında 2. yedek çağrı listesi yakalandı. Evrak teslimi için 3 iş günü süreniz var!`,
+      deadlineDays: 3,
+      officialUrl: ann.officialPdfUrl,
+      publishedAt: 'Şimdi',
+      isCritical: true,
+    };
+
+    setNotices((prev) => [newNotice, ...prev]);
+
+    const nextTracked = trackedApps.map((t) =>
+      t.announcementId === ann.id
+        ? { ...t, stage: 4 as const, latestNotice: newNotice }
+        : t
+    );
+    setTrackedApps(nextTracked);
+    saveTrackedApps(nextTracked);
+
+    const newNotif: AppNotification = {
+      id: `n-res-${Date.now()}`,
+      tier: 'process',
+      title: `🚨 YEDEK ÇAĞRISI: ${ann.institutionShort}`,
+      body: newNotice.body,
+      createdAt: 'Şimdi',
+      announcementId: ann.id,
+      unread: true,
+    };
+    const nextNotifs = [newNotif, ...notifications];
+    setNotifications(nextNotifs);
+    saveNotifications(nextNotifs);
+
+    showInAppBanner(
+      `🚨 YEDEK ÇAĞRISI: ${ann.institutionShort}`,
+      'Resmi duyuru sayfasında 2. yedek listesi yakalandı! Evrak teslimi için SON 3 GÜN!',
+      'danger',
+      ann.id
+    );
+  };
+
+  const handleTriggerSmartScan = () => {
+    const perfectJobs = announcements.filter((a) => evaluations[a.id]?.tier === 'perfect');
+    const pick = perfectJobs[0] || announcements[0];
+    const ev = evaluations[pick.id];
+
+    const newNotif: AppNotification = {
+      id: `n-match-${Date.now()}`,
+      tier: 'match',
+      title: `Yeni Uygun İlan (%${ev.matchPercentage}): ${pick.institutionShort}`,
+      body: `${pick.title} • ${ev.chance.label} • Son ${ev.daysLeft} gün! Resmi sayfada hemen başvur.`,
+      createdAt: 'Az önce',
+      announcementId: pick.id,
+      unread: true,
+    };
+    const next = [newNotif, ...notifications];
+    setNotifications(next);
+    saveNotifications(next);
+    showInAppBanner(newNotif.title, newNotif.body, 'success', pick.id);
+  };
+
+  const handleContributePoolScore = async (announcementId: string, score: number) => {
+    const updatedRemote = await submitScoreToBackendPool(announcementId, score);
+    setAnnouncements((prev) =>
+      prev.map((a) => {
+        if (a.id !== announcementId) return a;
+        const pool = updatedRemote || [...a.poolScores, score].sort((x, y) => y - x);
+        return { ...a, poolScores: pool };
+      })
+    );
+    showInAppBanner(
+      'Anonim Puan Havuzu Güncellendi',
+      'Puanın gizli olarak eklendi ve tahmini sıralaman yeniden hesaplandı.',
+      'primary'
+    );
+  };
+
+  const handleAddCommunityNote = (
+    announcementId: string,
+    text: string,
+    category: 'mulakat' | 'kurum' | 'evrak'
+  ) => {
+    setAnnouncements((prev) =>
+      prev.map((a) => {
+        if (a.id !== announcementId) return a;
+        return {
+          ...a,
+          communityNotes: [
+            {
+              id: `cn-${Date.now()}`,
+              author: profile.fullName,
+              verifiedRole: 'Doğrulanmış KPSS Adayı',
+              date: 'Az önce',
+              category,
+              text,
+              helpfulCount: 1,
+            },
+            ...a.communityNotes,
+          ],
+        };
+      })
+    );
+  };
+
+  const handleTogglePreference = (announcementId: string) => {
+    const exists = preferences.some((p) => p.announcementId === announcementId);
+    let next: PreferenceItem[];
+    if (exists) {
+      next = preferences.filter((p) => p.announcementId !== announcementId);
+    } else {
+      if (preferences.length >= 30) return;
+      next = [
+        ...preferences,
+        { announcementId, city: profile.residenceCity, addedAt: '2026-12-26' },
+      ];
+    }
+    setPreferences(next);
+    savePreferences(next);
+  };
+
+  const handleMovePreference = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= preferences.length) return;
+    const next = [...preferences];
+    const tmp = next[idx];
+    next[idx] = next[target];
+    next[target] = tmp;
+    setPreferences(next);
+    savePreferences(next);
+  };
+
+  const handleApplyDraftToPreferences = (items: PreferenceItem[]) => {
+    setPreferences(items);
+    savePreferences(items);
+    showInAppBanner(
+      'AI Taslak Tercih Listesi Aktarıldı',
+      `${items.length} sıralık akıllı taslak Araçlar > 30'lu Tercih listene kaydedildi.`,
+      'success'
+    );
+  };
+
+  const handleReorderPreferencesByIds = (orderedIds: string[]) => {
+    const byId = new Map(preferences.map((p) => [p.announcementId, p]));
+    const next = orderedIds
+      .map((id) => byId.get(id))
+      .filter((x): x is PreferenceItem => Boolean(x));
+    setPreferences(next);
+    savePreferences(next);
+    showInAppBanner(
+      'Tercih Sıralaması Optimize Edildi',
+      'Baykuş AI ölü tercih riskini kaldırıp listeni yeniden sıraladı.',
+      'success'
+    );
+  };
+
+  const selectedAnnouncement = selectedJobId
+    ? announcements.find((a) => a.id === selectedJobId) || null
+    : null;
+
+  const compareItems = compareIds
+    .map((id) => {
+      const announcement = announcements.find((a) => a.id === id);
+      const evaluation = evaluations[id];
+      return announcement && evaluation ? { announcement, evaluation } : null;
+    })
+    .filter((x): x is { announcement: Announcement; evaluation: MatchEvaluation } => Boolean(x));
+
+  const navTabs: Array<{ key: MainTab; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
+    { key: 'feed', label: 'İlanlar', icon: 'newspaper-outline' },
+    { key: 'ai', label: 'Baykuş AI', icon: 'sparkles-outline' },
+    { key: 'track', label: 'Takibim', icon: 'checkmark-done-circle-outline' },
+    { key: 'tools', label: 'Araçlar', icon: 'calculator-outline' },
+    { key: 'profile', label: 'Profilim', icon: 'person-outline' },
+  ];
+
+  return (
+    <SafeAreaView style={[styles.safeRoot, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
+      <StatusBar barStyle={theme.mode === 'dark' ? 'light-content' : 'dark-content'} />
+
+      {/* Web geniş ekranlarda şık mobil uygulama konteyneri; telefonda tam ekran */}
+      <View
+        style={[
+          styles.appShell,
+          {
+            backgroundColor: theme.bg,
+            borderColor: theme.border,
+          },
+        ]}
+      >
+        {/* Canlı Uygulama İçi Push Bildirim Bandı */}
+        {toast && (
+          <Pressable
+            onPress={() => {
+              const targetId = toast.announcementId;
+              setToast(null);
+              if (targetId) setSelectedJobId(targetId);
+            }}
+            style={[
+              styles.toastBanner,
+              {
+                backgroundColor:
+                  toast.tone === 'danger'
+                    ? theme.danger
+                    : toast.tone === 'success'
+                      ? theme.success
+                      : theme.primary,
+              },
+            ]}
+          >
+            <Ionicons name="notifications" size={18} color="#FFFFFF" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.toastTitle} numberOfLines={1}>
+                {toast.title}
+              </Text>
+              <Text style={styles.toastBody} numberOfLines={2}>
+                {toast.body}
+              </Text>
+            </View>
+            <Pressable onPress={() => setToast(null)} style={{ padding: 4 }}>
+              <Ionicons name="close" size={16} color="#FFFFFF" />
+            </Pressable>
+          </Pressable>
+        )}
+
+        {/* Üst Uygulama Barı (Detay ekranında detayın kendi üst barı görünür) */}
+        {!selectedAnnouncement && (
+          <View style={[styles.topHeader, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
+            <View style={styles.brandRow}>
+              <Image
+                source={require('./assets/icon.png')}
+                style={[styles.logoBadge, { borderRadius: 11, borderWidth: 1.5, borderColor: 'rgba(245,183,0,0.65)' }]}
+              />
+              <View>
+                <Text style={[styles.brandName, { color: theme.text }]}>Kadro Baykuşu</Text>
+                <Text style={[styles.brandTag, { color: theme.textMuted }]}>
+                  Gece Uyumayan KPSS & Kamu İlan Radarı
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.headerActions}>
+              {!authSession && (
+                <Pressable
+                  onPress={() => {
+                    setAuthReasonMessage(null);
+                    setAuthModalVisible(true);
+                  }}
+                  style={[styles.loginHeaderPill, { backgroundColor: '#0B2545' }]}
+                >
+                  <Ionicons name="person-add-outline" size={14} color="#FFD966" />
+                  <Text style={styles.loginHeaderPillText}>Giriş Yap</Text>
+                </Pressable>
+              )}
+
+              <Pressable
+                onPress={handleToggleTheme}
+                style={[styles.headerIconBtn, { backgroundColor: theme.surfaceAlt }]}
+                accessibilityLabel="Tema Değiştir"
+              >
+                <Ionicons
+                  name={theme.mode === 'dark' ? 'sunny-outline' : 'moon-outline'}
+                  size={18}
+                  color={theme.text}
+                />
+              </Pressable>
+
+              <Pressable
+                onPress={() => setNotifModalVisible(true)}
+                style={[styles.headerIconBtn, { backgroundColor: theme.surfaceAlt }]}
+                accessibilityLabel="Bildirimler"
+              >
+                <Ionicons name="notifications-outline" size={19} color={theme.text} />
+                {unreadNotifCount > 0 && (
+                  <View style={[styles.notifDot, { backgroundColor: theme.danger }]}>
+                    <Text style={styles.notifDotText}>{unreadNotifCount}</Text>
+                  </View>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        )}
+
+        {/* Ana Ekran Alanı */}
+        <View style={{ flex: 1 }}>
+          {selectedAnnouncement ? (
+            <DetailScreen
+              announcement={selectedAnnouncement}
+              evaluation={evaluations[selectedAnnouncement.id]}
+              profile={profile}
+              trackedApp={trackedApps.find((t) => t.announcementId === selectedAnnouncement.id)}
+              isSaved={savedIds.includes(selectedAnnouncement.id)}
+              isInPreferences={preferences.some((p) => p.announcementId === selectedAnnouncement.id)}
+              theme={theme}
+              onBack={() => setSelectedJobId(null)}
+              onToggleSave={() => handleToggleSave(selectedAnnouncement.id)}
+              onTogglePreference={() => handleTogglePreference(selectedAnnouncement.id)}
+              onToggleDocCheck={(docId) => handleToggleDocCheck(selectedAnnouncement.id, docId)}
+              onMarkApplied={() => handleMarkApplied(selectedAnnouncement.id)}
+              onContributePoolScore={(s) => handleContributePoolScore(selectedAnnouncement.id, s)}
+              onAddCommunityNote={(txt, cat) =>
+                handleAddCommunityNote(selectedAnnouncement.id, txt, cat)
+              }
+              onLaunchInterviewSim={(annId) => {
+                setSelectedJobId(null);
+                setAiInitialMode('interview');
+                setAiInterviewJobId(annId);
+                setActiveTab('ai');
+              }}
+              onOpenKeyboardTest={() => {
+                setSelectedJobId(null);
+                setToolsInitialTab('keyboard');
+                setActiveTab('tools');
+              }}
+            />
+          ) : activeTab === 'feed' ? (
+            <FeedScreen
+              profile={profile}
+              announcements={announcements}
+              evaluations={evaluations}
+              savedIds={savedIds}
+              trackedIds={trackedApps.map((t) => t.announcementId)}
+              compareIds={compareIds}
+              theme={theme}
+              backendConnected={backendConnected}
+              lastSyncedAt={lastSyncedAt}
+              onSelectAnnouncement={(id) => setSelectedJobId(id)}
+              onToggleSave={handleToggleSave}
+              onToggleCompare={handleToggleCompare}
+              onAddToCalendar={handleQuickAddAnnouncementCalendar}
+              onOpenCompare={() => setCompareModalVisible(true)}
+              onClearCompare={() => setCompareIds([])}
+              onSyncNow={() => handleSyncBackend(true)}
+              onOpenLiveRadar={() => setRadarModalVisible(true)}
+              onOpenAiCoach={() => {
+                setAiInitialMode('coach');
+                setActiveTab('ai');
+              }}
+              onOpenProfile={() => setActiveTab('profile')}
+            />
+          ) : activeTab === 'ai' ? (
+            <KadroAiScreen
+              profile={profile}
+              announcements={announcements}
+              evaluations={evaluations}
+              theme={theme}
+              initialMode={aiInitialMode}
+              initialAnnouncementId={aiInterviewJobId}
+              aiModeLabel={aiModeLabel}
+              onOpenAnnouncement={(id) => setSelectedJobId(id)}
+              onApplyDraftToPreferences={handleApplyDraftToPreferences}
+            />
+          ) : activeTab === 'track' ? (
+            <TrackScreen
+              trackedApps={trackedApps}
+              announcements={announcements}
+              notices={notices}
+              theme={theme}
+              onOpenAnnouncement={(id) => setSelectedJobId(id)}
+              onAdvanceStage={handleAdvanceStage}
+              onToggleReserveWatch={handleToggleReserveWatch}
+              onRemoveTracked={handleRemoveTracked}
+              onSimulateReserveCall={handleSimulateReserveCall}
+              onAddProcessToCalendar={async (ann, stageLbl) => {
+                const msg = await addTrackedProcessToCalendar(ann, stageLbl);
+                showInAppBanner('📅 Süreç Takvime Eklendi!', msg, 'success', ann.id);
+              }}
+              onAddNoticeToCalendar={async (notice) => {
+                const msg = await addNoticeToCalendar(notice);
+                showInAppBanner('📅 Duyuru Takvime Eklendi!', msg, 'success', notice.announcementId);
+              }}
+            />
+          ) : activeTab === 'tools' ? (
+            <ToolsScreen
+              profile={profile}
+              announcements={announcements}
+              evaluations={evaluations}
+              preferences={preferences}
+              widgetSnapshot={widgetSnapshot}
+              widgetConfig={widgetConfig}
+              theme={theme}
+              initialTab={toolsInitialTab}
+              onApplyCalculatedScore={(lvl: EducationLevel, score: number) => {
+                const key = lvl === 'lisans' ? 'P3' : lvl === 'onlisans' ? 'P93' : 'P94';
+                handleUpdateProfile({
+                  ...profile,
+                  educationLevel: lvl,
+                  scores: { ...profile.scores, [key]: score },
+                });
+                showInAppBanner(
+                  'Puan Profiline Uygulandı',
+                  `${key} puanın ${score.toFixed(2)} olarak güncellendi. İlanlar yeniden eşleştirildi!`,
+                  'success'
+                );
+              }}
+              onMovePreference={handleMovePreference}
+              onRemovePreference={handleTogglePreference}
+              onAddPreference={handleTogglePreference}
+              onOpenAnnouncement={(id) => setSelectedJobId(id)}
+              onOpenAiPreferenceBuilder={() => {
+                setAiInitialMode('draft_pref');
+                setActiveTab('ai');
+              }}
+              onReorderPreferencesByIds={handleReorderPreferencesByIds}
+              onUpdateWidgetConfig={(cfg) => {
+                setWidgetConfig(cfg);
+                saveWidgetConfig(cfg);
+              }}
+              onSyncWidgetNow={() => {
+                syncWidgetSnapshotStorage(widgetSnapshot);
+                showInAppBanner(
+                  '📱 Widget Verisi Güncellendi',
+                  `Ana ekran & kilit ekranı widgetları (${widgetSnapshot.matchingCount} ilan) senkronize edildi.`,
+                  'primary'
+                );
+              }}
+              onQuickAddAnnouncementCalendar={handleQuickAddAnnouncementCalendar}
+              onCalendarToast={(msg) => showInAppBanner('📅 Takvim Güncellendi!', msg, 'success')}
+            />
+          ) : (
+            <ProfileScreen
+              profile={profile}
+              authSession={authSession}
+              theme={theme}
+              onUpdateProfile={handleUpdateProfile}
+              onToggleTheme={handleToggleTheme}
+              onOpenOnboarding={() => setOnboardingVisible(true)}
+              onOpenAuth={() => {
+                setAuthReasonMessage(null);
+                setAuthModalVisible(true);
+              }}
+              onSignOut={handleSignOut}
+              onDeleteAccount={handleDeleteAccount}
+            />
+          )}
+        </View>
+
+        {/* Alt Navigasyon (5 Ana Sekme) */}
+        {!selectedAnnouncement && (
+          <View style={[styles.bottomNav, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
+            {navTabs.map((t) => {
+              const active = activeTab === t.key;
+              return (
+                <Pressable
+                  key={t.key}
+                  onPress={() => setActiveTab(t.key)}
+                  style={styles.navItem}
+                >
+                  {t.key === 'ai' ? (
+                    <Image
+                      source={require('./assets/owl-mascot.png')}
+                      style={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: 12,
+                        borderWidth: active ? 2 : 1,
+                        borderColor: active ? '#F5B700' : theme.border,
+                      }}
+                    />
+                  ) : (
+                    <Ionicons
+                      name={t.icon}
+                      size={21}
+                      color={active ? theme.primary : theme.textMuted}
+                    />
+                  )}
+                  <Text
+                    style={[
+                      styles.navLabel,
+                      {
+                        color:
+                          t.key === 'ai' && active
+                            ? theme.mode === 'dark'
+                              ? '#F5B700'
+                              : '#0B2545'
+                            : active
+                              ? theme.primary
+                              : theme.textMuted,
+                        fontWeight: active ? '800' : '600',
+                      },
+                    ]}
+                  >
+                    {t.label}
+                  </Text>
+                  {t.key === 'track' && trackedApps.length > 0 && (
+                    <View style={[styles.tabBadge, { backgroundColor: theme.accent }]}>
+                      <Text style={styles.tabBadgeText}>{trackedApps.length}</Text>
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+      </View>
+
+      {/* Modallar */}
+      <NotificationsModal
+        visible={notifModalVisible}
+        notifications={notifications}
+        prefs={notifPrefs}
+        theme={theme}
+        onClose={() => setNotifModalVisible(false)}
+        onMarkAllRead={() => {
+          const next = notifications.map((n) => ({ ...n, unread: false }));
+          setNotifications(next);
+          saveNotifications(next);
+        }}
+        onPressNotification={(n) => {
+          const next = notifications.map((x) => (x.id === n.id ? { ...x, unread: false } : x));
+          setNotifications(next);
+          saveNotifications(next);
+          setNotifModalVisible(false);
+          if (n.announcementId) setSelectedJobId(n.announcementId);
+        }}
+        onUpdatePrefs={(p) => {
+          setNotifPrefs(p);
+          saveNotifPrefs(p);
+        }}
+        onTriggerSmartScan={handleTriggerSmartScan}
+      />
+
+      <CompareModal
+        visible={compareModalVisible}
+        items={compareItems}
+        theme={theme}
+        onClose={() => setCompareModalVisible(false)}
+        onOpenDetail={(id) => setSelectedJobId(id)}
+      />
+
+      <OnboardingModal
+        visible={onboardingVisible}
+        initialProfile={profile}
+        theme={theme}
+        onComplete={(p) => {
+          handleUpdateProfile(p);
+          setOnboardingVisible(false);
+          showInAppBanner(
+            'Profilin Hazır!',
+            'Milimetrik eşleştirme motoru tüm ilanları profiline göre sıraladı.',
+            'success'
+          );
+        }}
+      />
+
+      <AuthModal
+        visible={authModalVisible}
+        theme={theme}
+        reasonMessage={authReasonMessage}
+        onAuthSuccess={handleAuthSuccess}
+        onContinueAsGuest={() => {
+          saveGuestAcknowledged(true);
+          setAuthModalVisible(false);
+          setAuthReasonMessage(null);
+        }}
+      />
+
+      <LiveRadarModal
+        visible={radarModalVisible}
+        snapshot={crawlerSnapshot}
+        totalAnnouncements={announcements.length}
+        microQuotaCount={announcements.filter((a) => a.quota <= 5).length}
+        theme={theme}
+        onClose={() => setRadarModalVisible(false)}
+        onScanComplete={(snap, freshAnns) => {
+          setCrawlerSnapshot(snap);
+          setLastSyncedAt(new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }));
+          if (freshAnns && freshAnns.length > 0) setAnnouncements(freshAnns);
+          showInAppBanner(
+            '7 Resmi Kanal Tarandı!',
+            `${snap.totalAnnouncementsInFeed} ilan ve ${snap.microQuotaCount} mikro-kontenjanlı fırsat güncel.`,
+            'primary'
+          );
+        }}
+        onAnnouncementAdded={(created) => {
+          setAnnouncements((prev) => [created, ...prev]);
+          const ev = evaluateAnnouncementMatch(created, profile);
+          const notif: AppNotification = {
+            id: `n-live-${Date.now()}`,
+            tier: ev.tier === 'perfect' ? 'match' : 'digest',
+            title:
+              ev.tier === 'perfect'
+                ? `⚡ Yeni ${created.quota} Kontenjanlı Uygun İlan: ${created.institutionShort}`
+                : `Yeni Yerel İlan Eklendi: ${created.institutionShort}`,
+            body: `${created.title} • Uyum: %${ev.matchPercentage} • Hemen incele ve başvur!`,
+            createdAt: 'Şimdi',
+            announcementId: created.id,
+            unread: true,
+          };
+          const nextNotifs = [notif, ...notifications];
+          setNotifications(nextNotifs);
+          saveNotifications(nextNotifs);
+          showInAppBanner(
+            notif.title,
+            notif.body,
+            ev.tier === 'perfect' ? 'success' : 'primary',
+            created.id
+          );
+        }}
+      />
+    </SafeAreaView>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <KadroBaykusuApp />
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeRoot: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  appShell: {
+    flex: 1,
+    width: '100%',
+    maxWidth: Platform.OS === 'web' ? 520 : undefined,
+    borderLeftWidth: Platform.OS === 'web' ? 1 : 0,
+    borderRightWidth: Platform.OS === 'web' ? 1 : 0,
+    overflow: 'hidden',
+  },
+  toastBanner: {
+    position: 'absolute',
+    top: 10,
+    left: 12,
+    right: 12,
+    zIndex: 99,
+    borderRadius: 14,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    elevation: 8,
+  },
+  toastTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  toastBody: {
+    color: 'rgba(255,255,255,0.92)',
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+  topHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  logoBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandName: {
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  brandTag: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  loginHeaderPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  loginHeaderPillText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  headerIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  notifDot: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  notifDotText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  bottomNav: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    paddingVertical: 7,
+    paddingHorizontal: 4,
+  },
+  navItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    position: 'relative',
+    paddingVertical: 2,
+  },
+  navLabel: {
+    fontSize: 11,
+  },
+  tabBadge: {
+    position: 'absolute',
+    top: -2,
+    right: 14,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  tabBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+});

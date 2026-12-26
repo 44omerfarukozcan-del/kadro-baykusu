@@ -1,0 +1,583 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { Announcement, InstitutionNotice, UserProfile } from './types.ts';
+import { ANNOUNCEMENTS_DATA, INITIAL_INSTITUTION_NOTICES } from './announcementsData.ts';
+
+export interface PendingAnnouncementRecord {
+  id: string;
+  sourceChannel: string;
+  officialUrl: string;
+  rawText: string;
+  draftAnnouncement: Announcement;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+export interface PushSubscriptionRecord {
+  token: string;
+  platform: string;
+  profile: UserProfile;
+  updatedAt: string;
+}
+
+export interface UserRecord {
+  id: string;
+  email: string;
+  fullName: string;
+  provider: 'email' | 'google' | 'apple';
+  providerSub: string | null;
+  profile: UserProfile | null;
+  createdAt: string;
+  lastLoginAt: string;
+}
+
+export interface EmailOtpRecord {
+  id: number;
+  email: string;
+  codeHash: string;
+  purpose: 'signup' | 'login';
+  expiresAt: string;
+  attempts: number;
+  used: boolean;
+  createdAt: string;
+}
+
+export class KadroDatabase {
+  private db: DatabaseSync;
+
+  constructor(dbPath?: string) {
+    const resolved =
+      dbPath || path.resolve(process.cwd(), 'data', 'kadrobaykusu.db');
+    if (resolved !== ':memory:') {
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    }
+    this.db = new DatabaseSync(resolved);
+    this.initSchema();
+    this.seedIfEmpty();
+  }
+
+  private initSchema() {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS announcements (
+        id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS pending_announcements (
+        id TEXT PRIMARY KEY,
+        source_channel TEXT NOT NULL,
+        official_url TEXT NOT NULL,
+        raw_text TEXT NOT NULL,
+        draft_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS institution_notices (
+        id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        published_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        token TEXT PRIMARY KEY,
+        platform TEXT NOT NULL,
+        profile_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_usage_logs (
+        client_key TEXT NOT NULL,
+        day_key TEXT NOT NULL,
+        request_count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (client_key, day_key)
+      );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT UNIQUE NOT NULL,
+        full_name TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        provider_sub TEXT,
+        profile_json TEXT,
+        created_at TEXT NOT NULL,
+        last_login_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS email_otp_codes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+    `);
+  }
+
+  private seedIfEmpty() {
+    const now = new Date().toISOString();
+    const row = this.db.prepare('SELECT COUNT(*) as cnt FROM announcements').get() as { cnt: number };
+    if (row.cnt === 0) {
+      const insert = this.db.prepare(
+        'INSERT OR IGNORE INTO announcements (id, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?)'
+      );
+      for (const ann of ANNOUNCEMENTS_DATA) {
+        insert.run(ann.id, JSON.stringify(ann), now, now);
+      }
+    } else {
+      // Yeni eklenen yerleşik ilanları mevcut veritabanına zarar vermeden ekle
+      const insert = this.db.prepare(
+        'INSERT OR IGNORE INTO announcements (id, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?)'
+      );
+      for (const ann of ANNOUNCEMENTS_DATA) {
+        insert.run(ann.id, JSON.stringify(ann), now, now);
+      }
+    }
+
+    const nRow = this.db.prepare('SELECT COUNT(*) as cnt FROM institution_notices').get() as {
+      cnt: number;
+    };
+    if (nRow.cnt === 0) {
+      const insertNotice = this.db.prepare(
+        'INSERT OR IGNORE INTO institution_notices (id, payload_json, published_at) VALUES (?, ?, ?)'
+      );
+      for (const notice of INITIAL_INSTITUTION_NOTICES) {
+        insertNotice.run(notice.id, JSON.stringify(notice), notice.publishedAt);
+      }
+    }
+  }
+
+  // --- ANNOUNCEMENTS ---
+  listAnnouncements(): Announcement[] {
+    const rows = this.db
+      .prepare('SELECT payload_json FROM announcements ORDER BY created_at DESC')
+      .all() as Array<{ payload_json: string }>;
+    return rows.map((r) => JSON.parse(r.payload_json) as Announcement);
+  }
+
+  getAnnouncementById(id: string): Announcement | null {
+    const row = this.db
+      .prepare('SELECT payload_json FROM announcements WHERE id = ?')
+      .get(id) as { payload_json: string } | undefined;
+    return row ? (JSON.parse(row.payload_json) as Announcement) : null;
+  }
+
+  upsertAnnouncement(ann: Announcement): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO announcements (id, payload_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`
+      )
+      .run(ann.id, JSON.stringify(ann), now, now);
+  }
+
+  deleteAnnouncement(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM announcements WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  addScoreToPool(announcementId: string, score: number): number[] | null {
+    const ann = this.getAnnouncementById(announcementId);
+    if (!ann) return null;
+    ann.poolScores = [...ann.poolScores, Number(score.toFixed(2))].sort((a, b) => b - a);
+    this.upsertAnnouncement(ann);
+    return ann.poolScores;
+  }
+
+  // --- PENDING ADMIN QUEUE ---
+  listPending(statusFilter: 'pending' | 'all' = 'pending'): PendingAnnouncementRecord[] {
+    const query =
+      statusFilter === 'pending'
+        ? "SELECT * FROM pending_announcements WHERE status = 'pending' ORDER BY created_at DESC"
+        : 'SELECT * FROM pending_announcements ORDER BY created_at DESC LIMIT 100';
+    const rows = this.db.prepare(query).all() as Array<{
+      id: string;
+      source_channel: string;
+      official_url: string;
+      raw_text: string;
+      draft_json: string;
+      status: 'pending' | 'approved' | 'rejected';
+      created_at: string;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      sourceChannel: r.source_channel,
+      officialUrl: r.official_url,
+      rawText: r.raw_text,
+      draftAnnouncement: JSON.parse(r.draft_json) as Announcement,
+      status: r.status,
+      createdAt: r.created_at,
+    }));
+  }
+
+  hasPendingUrl(officialUrl: string): boolean {
+    const row = this.db
+      .prepare('SELECT id FROM pending_announcements WHERE official_url = ? LIMIT 1')
+      .get(officialUrl);
+    return Boolean(row);
+  }
+
+  insertPending(record: PendingAnnouncementRecord): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO pending_announcements
+         (id, source_channel, official_url, raw_text, draft_json, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        record.id,
+        record.sourceChannel,
+        record.officialUrl,
+        record.rawText,
+        JSON.stringify(record.draftAnnouncement),
+        record.status,
+        record.createdAt
+      );
+  }
+
+  approvePending(pendingId: string): Announcement | null {
+    const row = this.db
+      .prepare('SELECT draft_json FROM pending_announcements WHERE id = ?')
+      .get(pendingId) as { draft_json: string } | undefined;
+    if (!row) return null;
+    const ann = JSON.parse(row.draft_json) as Announcement;
+    this.upsertAnnouncement(ann);
+    this.db
+      .prepare("UPDATE pending_announcements SET status = 'approved' WHERE id = ?")
+      .run(pendingId);
+    return ann;
+  }
+
+  rejectPending(pendingId: string): boolean {
+    const res = this.db
+      .prepare("UPDATE pending_announcements SET status = 'rejected' WHERE id = ?")
+      .run(pendingId);
+    return Number(res.changes) > 0;
+  }
+
+  // --- INSTITUTION NOTICES ---
+  listNotices(): InstitutionNotice[] {
+    const rows = this.db
+      .prepare('SELECT payload_json FROM institution_notices ORDER BY rowid DESC')
+      .all() as Array<{ payload_json: string }>;
+    return rows.map((r) => JSON.parse(r.payload_json) as InstitutionNotice);
+  }
+
+  insertNotice(notice: InstitutionNotice): void {
+    this.db
+      .prepare(
+        'INSERT OR REPLACE INTO institution_notices (id, payload_json, published_at) VALUES (?, ?, ?)'
+      )
+      .run(notice.id, JSON.stringify(notice), notice.publishedAt);
+  }
+
+  // --- PUSH SUBSCRIPTIONS ---
+  upsertPushSubscription(sub: PushSubscriptionRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO push_subscriptions (token, platform, profile_json, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(token) DO UPDATE SET platform = excluded.platform, profile_json = excluded.profile_json, updated_at = excluded.updated_at`
+      )
+      .run(sub.token, sub.platform, JSON.stringify(sub.profile), sub.updatedAt);
+  }
+
+  listPushSubscriptions(): PushSubscriptionRecord[] {
+    const rows = this.db
+      .prepare('SELECT token, platform, profile_json, updated_at FROM push_subscriptions')
+      .all() as Array<{
+      token: string;
+      platform: string;
+      profile_json: string;
+      updated_at: string;
+    }>;
+    return rows.map((r) => ({
+      token: r.token,
+      platform: r.platform,
+      profile: JSON.parse(r.profile_json) as UserProfile,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  // --- AI DAILY RATE LIMITING ---
+  incrementAiUsage(clientKey: string, dayKey: string): number {
+    this.db
+      .prepare(
+        `INSERT INTO ai_usage_logs (client_key, day_key, request_count)
+         VALUES (?, ?, 1)
+         ON CONFLICT(client_key, day_key) DO UPDATE SET request_count = request_count + 1`
+      )
+      .run(clientKey, dayKey);
+    const row = this.db
+      .prepare('SELECT request_count FROM ai_usage_logs WHERE client_key = ? AND day_key = ?')
+      .get(clientKey, dayKey) as { request_count: number };
+    return row.request_count;
+  }
+
+  // --- USERS, EMAIL OTP & AUTH SESSIONS ---
+  private mapUserRow(r: {
+    id: string;
+    email: string;
+    full_name: string;
+    provider: 'email' | 'google' | 'apple';
+    provider_sub: string | null;
+    profile_json: string | null;
+    created_at: string;
+    last_login_at: string;
+  }): UserRecord {
+    return {
+      id: r.id,
+      email: r.email,
+      fullName: r.full_name,
+      provider: r.provider,
+      providerSub: r.provider_sub,
+      profile: r.profile_json ? (JSON.parse(r.profile_json) as UserProfile) : null,
+      createdAt: r.created_at,
+      lastLoginAt: r.last_login_at,
+    };
+  }
+
+  findUserByEmail(email: string): UserRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE email = ? LIMIT 1')
+      .get(email.trim().toLowerCase()) as
+      | {
+          id: string;
+          email: string;
+          full_name: string;
+          provider: 'email' | 'google' | 'apple';
+          provider_sub: string | null;
+          profile_json: string | null;
+          created_at: string;
+          last_login_at: string;
+        }
+      | undefined;
+    return row ? this.mapUserRow(row) : null;
+  }
+
+  findUserByProviderSub(
+    provider: 'google' | 'apple',
+    providerSub: string
+  ): UserRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE provider = ? AND provider_sub = ? LIMIT 1')
+      .get(provider, providerSub) as
+      | {
+          id: string;
+          email: string;
+          full_name: string;
+          provider: 'email' | 'google' | 'apple';
+          provider_sub: string | null;
+          profile_json: string | null;
+          created_at: string;
+          last_login_at: string;
+        }
+      | undefined;
+    return row ? this.mapUserRow(row) : null;
+  }
+
+  findUserById(id: string): UserRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE id = ? LIMIT 1')
+      .get(id) as
+      | {
+          id: string;
+          email: string;
+          full_name: string;
+          provider: 'email' | 'google' | 'apple';
+          provider_sub: string | null;
+          profile_json: string | null;
+          created_at: string;
+          last_login_at: string;
+        }
+      | undefined;
+    return row ? this.mapUserRow(row) : null;
+  }
+
+  upsertUser(input: {
+    id: string;
+    email: string;
+    fullName: string;
+    provider: 'email' | 'google' | 'apple';
+    providerSub: string | null;
+    profile: UserProfile | null;
+  }): UserRecord {
+    const now = new Date().toISOString();
+    const cleanEmail = input.email.trim().toLowerCase();
+    const existing = this.findUserByEmail(cleanEmail) || this.findUserById(input.id);
+    if (existing) {
+      this.db
+        .prepare(
+          `UPDATE users
+           SET full_name = ?, provider = ?, provider_sub = COALESCE(?, provider_sub),
+               profile_json = COALESCE(?, profile_json), last_login_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          input.fullName || existing.fullName,
+          input.provider || existing.provider,
+          input.providerSub,
+          input.profile ? JSON.stringify(input.profile) : null,
+          now,
+          existing.id
+        );
+      return this.findUserById(existing.id)!;
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO users (id, email, full_name, provider, provider_sub, profile_json, created_at, last_login_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        input.id,
+        cleanEmail,
+        input.fullName,
+        input.provider,
+        input.providerSub,
+        input.profile ? JSON.stringify(input.profile) : null,
+        now,
+        now
+      );
+    return this.findUserById(input.id)!;
+  }
+
+  updateUserProfile(userId: string, profile: UserProfile): UserRecord | null {
+    this.db
+      .prepare('UPDATE users SET profile_json = ?, full_name = ? WHERE id = ?')
+      .run(JSON.stringify(profile), profile.fullName || 'Aday', userId);
+    return this.findUserById(userId);
+  }
+
+  deleteUserAccount(userId: string): boolean {
+    const user = this.findUserById(userId);
+    if (!user) return false;
+    this.db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
+    this.db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(user.email);
+    const res = this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    return Number(res.changes) > 0;
+  }
+
+  getLatestOtpForEmail(email: string): EmailOtpRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM email_otp_codes WHERE email = ? ORDER BY id DESC LIMIT 1')
+      .get(email.trim().toLowerCase()) as
+      | {
+          id: number;
+          email: string;
+          code_hash: string;
+          purpose: 'signup' | 'login';
+          expires_at: string;
+          attempts: number;
+          used: number;
+          created_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      email: row.email,
+      codeHash: row.code_hash,
+      purpose: row.purpose,
+      expiresAt: row.expires_at,
+      attempts: row.attempts,
+      used: Boolean(row.used),
+      createdAt: row.created_at,
+    };
+  }
+
+  createEmailOtp(
+    email: string,
+    codeHash: string,
+    purpose: 'signup' | 'login',
+    expiresAt: string
+  ): void {
+    const now = new Date().toISOString();
+    const clean = email.trim().toLowerCase();
+    // Önceki kullanılmamış kodları iptal et (her istekte taze kod geçerli olsun)
+    this.db.prepare('UPDATE email_otp_codes SET used = 1 WHERE email = ? AND used = 0').run(clean);
+    this.db
+      .prepare(
+        `INSERT INTO email_otp_codes (email, code_hash, purpose, expires_at, attempts, used, created_at)
+         VALUES (?, ?, ?, ?, 0, 0, ?)`
+      )
+      .run(clean, codeHash, purpose, expiresAt, now);
+  }
+
+  incrementOtpAttempts(id: number): void {
+    this.db.prepare('UPDATE email_otp_codes SET attempts = attempts + 1 WHERE id = ?').run(id);
+  }
+
+  markOtpUsed(id: number): void {
+    this.db.prepare('UPDATE email_otp_codes SET used = 1 WHERE id = ?').run(id);
+  }
+
+  createSession(token: string, userId: string, expiresAt: string): void {
+    this.db
+      .prepare(
+        'INSERT INTO auth_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
+      )
+      .run(token, userId, new Date().toISOString(), expiresAt);
+  }
+
+  getSessionWithUser(token: string): { token: string; user: UserRecord } | null {
+    const row = this.db
+      .prepare('SELECT token, user_id, expires_at FROM auth_sessions WHERE token = ? LIMIT 1')
+      .get(token) as { token: string; user_id: string; expires_at: string } | undefined;
+    if (!row) return null;
+    if (Date.parse(row.expires_at) < Date.now()) {
+      this.deleteSession(token);
+      return null;
+    }
+    const user = this.findUserById(row.user_id);
+    if (!user) return null;
+    return { token: row.token, user };
+  }
+
+  deleteSession(token: string): boolean {
+    const res = this.db.prepare('DELETE FROM auth_sessions WHERE token = ?').run(token);
+    return Number(res.changes) > 0;
+  }
+
+  getStats() {
+    const annCnt = (
+      this.db.prepare('SELECT COUNT(*) as c FROM announcements').get() as { c: number }
+    ).c;
+    const pendingCnt = (
+      this.db
+        .prepare("SELECT COUNT(*) as c FROM pending_announcements WHERE status = 'pending'")
+        .get() as { c: number }
+    ).c;
+    const pushCnt = (
+      this.db.prepare('SELECT COUNT(*) as c FROM push_subscriptions').get() as { c: number }
+    ).c;
+    const noticeCnt = (
+      this.db.prepare('SELECT COUNT(*) as c FROM institution_notices').get() as { c: number }
+    ).c;
+    const usersCnt = (
+      this.db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }
+    ).c;
+    return {
+      announcementsCount: annCnt,
+      pendingCount: pendingCnt,
+      pushSubscribersCount: pushCnt,
+      noticesCount: noticeCnt,
+      usersCount: usersCnt,
+    };
+  }
+}

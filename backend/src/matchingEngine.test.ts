@@ -1,0 +1,364 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildMissingSkillRadar,
+  calculateExactAgeAtDate,
+  evaluateAnnouncementMatch,
+} from './matchingEngine.ts';
+import { ANNOUNCEMENTS_DATA, inferInstitutionCategory } from './announcementsData.ts';
+import {
+  buildLiveAnnouncementFromOfficialText,
+  isTrustedTurkishPublicDomain,
+} from './officialCrawler.ts';
+import { KadroDatabase } from './db.ts';
+import { dispatchMatchingPushNotifications } from './pushDispatcher.ts';
+import { extractOfficialRecruitmentEntries } from './liveScraper.ts';
+import {
+  authenticateWithOAuth,
+  getAuthenticatedUser,
+  requestEmailOtp,
+  verifyEmailOtp,
+} from './authService.ts';
+import {
+  askAboutAnnouncement,
+  auditAiPreferences,
+  evaluateInterviewAnswer,
+  generateAiDraftPreferences,
+  parseRawAnnouncementText,
+} from './aiService.ts';
+import type { UserProfile } from './types.ts';
+
+const baseProfile: UserProfile = {
+  fullName: 'Test Aday',
+  educationLevel: 'lisans',
+  departmentCode: '4431',
+  departmentName: 'İşletme',
+  examYear: 2026,
+  scores: { P3: 84.6, P93: 82.0, P94: 80.0, P48: 81.5, EKPSS: 79.0 },
+  isEkpssCandidate: false,
+  isAGroupCandidate: true,
+  birthDate: '1998-05-14',
+  gender: 'erkek',
+  militaryStatus: 'yapildi',
+  residenceCity: 'Samsun',
+  preferredCities: ['Samsun', 'Ankara'],
+  hasCert6225: false,
+  hasTranscriptComputerCourse: true,
+  driverLicenses: ['B'],
+  ydsScore: 65,
+  currentlyWorking4B: false,
+  placedViaCentralAtama: false,
+  onboardingCompleted: true,
+};
+
+describe('Kadro Baykuşu Milimetrik Eşleştirme Motoru', () => {
+  it('gün bazlı tam yaş hesabını doğru yapar (1 Ocak 2026 35 yaş sınırı)', () => {
+    assert.equal(calculateExactAgeAtDate('1991-01-02', '2026-01-01'), 34);
+    assert.equal(calculateExactAgeAtDate('1991-01-01', '2026-01-01'), 35);
+    assert.equal(calculateExactAgeAtDate('1990-12-31', '2026-01-01'), 35);
+  });
+
+  it('6225 sertifikası olmadan transkript bilgisayar dersi eşdeğerliğini (warn) doğru tanır', () => {
+    const adalet = ANNOUNCEMENTS_DATA.find((a) => a.id === 'adalet-4b-buro-2026')!;
+    const evWithTranscript = evaluateAnnouncementMatch(adalet, baseProfile);
+    const check6225 = evWithTranscript.checks.find((c) => c.id === 'cert6225');
+    assert.equal(check6225?.status, 'warn');
+    assert.equal(evWithTranscript.tier, 'perfect');
+
+    const evWithoutAny = evaluateAnnouncementMatch(adalet, {
+      ...baseProfile,
+      hasTranscriptComputerCourse: false,
+    });
+    assert.equal(evWithoutAny.checks.find((c) => c.id === 'cert6225')?.status, 'fail');
+    assert.equal(evWithoutAny.tier, 'almost');
+  });
+
+  it('4/B 1 yıl bekleme cezası kalkanını yalnızca 4/B ilanlarında tetikler (4/A kadroluda tetiklemez)', () => {
+    const working4BProfile = { ...baseProfile, currentlyWorking4B: true };
+    const adalet4B = ANNOUNCEMENTS_DATA.find((a) => a.id === 'adalet-4b-buro-2026')!;
+    const saglik4A = ANNOUNCEMENTS_DATA.find((a) => a.id === 'saglik-merkezi-vhki-2026')!;
+
+    assert.ok(evaluateAnnouncementMatch(adalet4B, working4BProfile).penalty4BWarning);
+    assert.equal(evaluateAnnouncementMatch(saglik4A, working4BProfile).penalty4BWarning, null);
+  });
+
+  it('EKPSS ilanlarını normal KPSS adayından ayırır', () => {
+    const ekpssJob = ANNOUNCEMENTS_DATA.find((a) => a.id === 'ekpss-merkezi-memur-2026')!;
+    assert.equal(evaluateAnnouncementMatch(ekpssJob, baseProfile).tier, 'almost');
+    assert.equal(
+      evaluateAnnouncementMatch(ekpssJob, { ...baseProfile, isEkpssCandidate: true }).tier,
+      'perfect'
+    );
+  });
+
+  it('İŞKUR ikametgah şartını il bazında kontrol eder', () => {
+    const omu = ANNOUNCEMENTS_DATA.find((a) => a.id === 'omu-iskur-surekli-isci-2026')!;
+    assert.equal(evaluateAnnouncementMatch(omu, baseProfile).tier, 'perfect');
+    assert.equal(
+      evaluateAnnouncementMatch(omu, { ...baseProfile, residenceCity: 'Ankara' }).tier,
+      'almost'
+    );
+  });
+
+  it('Eksik Tamamlama Radarında tek şartla kaçan fırsatları gruplar', () => {
+    const noComputerProfile = {
+      ...baseProfile,
+      hasCert6225: false,
+      hasTranscriptComputerCourse: false,
+    };
+    const evals = Object.fromEntries(
+      ANNOUNCEMENTS_DATA.map((a) => [a.id, evaluateAnnouncementMatch(a, noComputerProfile)])
+    );
+    const radar = buildMissingSkillRadar(ANNOUNCEMENTS_DATA, evals);
+    const certItem = radar.find((r) => r.reason.includes('6225'));
+    assert.ok(certItem && certItem.unlockedCount >= 2);
+  });
+});
+
+describe('Baykuş AI Motoru', () => {
+  it('resmi madde referanslı ilan sorusunu yanıtlar', async () => {
+    const adalet = ANNOUNCEMENTS_DATA.find((a) => a.id === 'adalet-4b-buro-2026')!;
+    const ev = evaluateAnnouncementMatch(adalet, baseProfile);
+    const ans = await askAboutAnnouncement(
+      adalet,
+      baseProfile,
+      ev,
+      'Transkriptteki bilgisayar dersi 6225 yerine geçer mi?'
+    );
+    assert.ok(ans.answer.includes('6225'));
+    assert.ok(ans.citations.some((c) => c.includes('Madde 3.2')));
+  });
+
+  it('yapıştırılan ham belediye ilanını çözümleyip profille eşleştirir (sözlü mülakat yapılmaksızın dahil)', async () => {
+    const draft = await parseRawAnnouncementText(
+      'Samsun Büyükşehir Belediyesi 4/B Büro Personeli Alımı: 2026 KPSS P3 en az 72 puan, 4001 lisans, 35 yaşını doldurmamış, 6225 bilgisayar sertifikası, B sınıfı sürücü belgesi, sözlü mülakat yapılmaksızın alım yapılacaktır. Son tarih 15.01.2027.',
+      baseProfile
+    );
+    assert.equal(draft.scoreType, 'P3');
+    assert.equal(draft.minScore, 72);
+    assert.equal(draft.maxAge, 35);
+    assert.equal(draft.interview, false);
+    assert.equal(draft.profileVerdict.compatible, true);
+  });
+
+  it('mülakat simülatöründe aday cevabını 0-100 arası değerlendirir', async () => {
+    const res = await evaluateInterviewAnswer(
+      'Tarım ve Orman Bakanlığı',
+      'Büro Personeli',
+      '657 DMK temel ilkeleri nelerdir?',
+      '657 sayılı kanuna göre tarafsızlık, kariyer, liyakat ve kamu yararı temel ilkelerdir. Vatandaşa şeffaf hizmet sunulur.'
+    );
+    assert.ok(res.overallScore >= 50 && res.overallScore <= 100);
+    assert.ok(res.modelAnswer.length > 30);
+  });
+
+  it('ÖSYM merkezi atama için Hayal -> Hedef -> Emniyet Kemeri taslak tercih listesi oluşturur', async () => {
+    const evals = Object.fromEntries(
+      ANNOUNCEMENTS_DATA.map((a) => [a.id, evaluateAnnouncementMatch(a, baseProfile)])
+    );
+    const plan = await generateAiDraftPreferences(baseProfile, ANNOUNCEMENTS_DATA, evals, {
+      strategy: 'balanced',
+      scope: 'central_osym',
+    });
+    assert.ok(plan.slots.length >= 5);
+    assert.equal(plan.slots[0].riskBand, 'dream');
+    assert.equal(plan.slots[plan.slots.length - 1].riskBand, 'safety');
+    assert.ok(plan.slots[0].advisorReason.includes('1. sıraya'));
+  });
+
+  it('doğal dil talimatı ile tercih taslağını dinamik günceller ("TCDD\'yi üste al")', async () => {
+    const evals = Object.fromEntries(
+      ANNOUNCEMENTS_DATA.map((a) => [a.id, evaluateAnnouncementMatch(a, baseProfile)])
+    );
+    const plan = await generateAiDraftPreferences(baseProfile, ANNOUNCEMENTS_DATA, evals, {
+      strategy: 'balanced',
+      scope: 'central_osym',
+      customInstruction: "TCDD'yi üste al",
+    });
+    assert.equal(plan.slots[0].announcementId, 'tcdd-4a-kit-memur-2026');
+    assert.ok(plan.appliedInstructionNote?.includes('TCDD'));
+  });
+
+  it('ölü tercih / ters sıralama hatasını denetimde yakalar (KGM üstte, DHMİ altta)', () => {
+    const evals = Object.fromEntries(
+      ANNOUNCEMENTS_DATA.map((a) => [a.id, evaluateAnnouncementMatch(a, baseProfile)])
+    );
+    const audit = auditAiPreferences(
+      ['kgm-4a-memur-merkezi-2026', 'dhmi-399-kit-memur-2026'],
+      baseProfile,
+      ANNOUNCEMENTS_DATA,
+      evals
+    );
+    assert.ok(audit.issues.some((i) => i.title.includes('Ölü Tercih')));
+    assert.equal(audit.recommendedOrderIds[0], 'dhmi-399-kit-memur-2026');
+  });
+});
+
+describe('81 İl Yerel Kurum Kapsamı & 1 Kontenjan Canlı Radarı', () => {
+  it('Valilik/SYDV, Adliye, Belediye ve İl Özel İdaresi kategorileri ile 1 kontenjanlı ilanları kapsar', () => {
+    const cats = new Set(ANNOUNCEMENTS_DATA.map((a) => inferInstitutionCategory(a)));
+    assert.ok(cats.has('valilik'));
+    assert.ok(cats.has('adliye'));
+    assert.ok(cats.has('belediye'));
+    assert.ok(cats.has('il_ozel_idare'));
+    assert.ok(cats.has('bakanlik'));
+    const oneQuotaJobs = ANNOUNCEMENTS_DATA.filter((a) => a.quota === 1);
+    assert.ok(oneQuotaJobs.length >= 4);
+  });
+
+  it('sahte/resmi olmayan domainleri reddeder, .gov.tr ve .bel.tr adreslerini doğrular', () => {
+    assert.equal(isTrustedTurkishPublicDomain('https://www.bafra.bel.tr/ilan').ok, true);
+    assert.equal(isTrustedTurkishPublicDomain('https://samsun.gov.tr').ok, true);
+    assert.equal(isTrustedTurkishPublicDomain('https://sahte-kpss-basvuru.com').ok, false);
+  });
+
+  it('1 kontenjanlı yerel ilçe belediyesi metnini anında yapısal ilana dönüştürür', () => {
+    const created = buildLiveAnnouncementFromOfficialText({
+      rawText:
+        'Bafra Belediyesi Başkanlığı 1 Adet 4/A Kadrolu Bilgisayar İşletmeni: 2026 KPSS P3 en az 65 puan, 4001 lisans, 35 yaşını doldurmamış, 6225 sertifika, mülakatsız alım. Samsun Bafra.',
+      officialUrl: 'https://www.bafra.bel.tr',
+    });
+    assert.equal(created.quota, 1);
+    assert.equal(created.institutionCategory, 'belediye');
+    assert.equal(created.statusCode, '4a');
+    assert.equal(created.interview, false);
+    assert.equal(created.needs6225, true);
+    assert.equal(created.cities[0], 'Samsun');
+  });
+});
+
+describe('Faz A: Kalıcı SQLite Veritabanı, HTML Kazıyıcı, Push & AI Kota', () => {
+  it('SQLite onay kuyruğundan ilan onaylayıp kalıcı listeye ekler', () => {
+    const db = new KadroDatabase(':memory:');
+    const initialCount = db.getStats().announcementsCount;
+    const draft = buildLiveAnnouncementFromOfficialText({
+      rawText: 'Atakum Belediyesi 1 Adet 4/A Memur Alımı: KPSS P3 en az 70, 4001 lisans, mülakatsız. Samsun.',
+      officialUrl: 'https://www.atakum.bel.tr',
+    });
+    db.insertPending({
+      id: 'pend-test-1',
+      sourceChannel: 'atakum.bel.tr',
+      officialUrl: 'https://www.atakum.bel.tr',
+      rawText: draft.fullDescription,
+      draftAnnouncement: draft,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    });
+    assert.equal(db.getStats().pendingCount, 1);
+    const approved = db.approvePending('pend-test-1');
+    assert.ok(approved);
+    assert.equal(db.getStats().pendingCount, 0);
+    assert.equal(db.getStats().announcementsCount, initialCount + 1);
+  });
+
+  it('yalnızca profili %100 uyuşan push abonelerini eşleştirir', async () => {
+    const db = new KadroDatabase(':memory:');
+    db.upsertPushSubscription({
+      token: 'local-match-user',
+      platform: 'android',
+      profile: baseProfile,
+      updatedAt: new Date().toISOString(),
+    });
+    db.upsertPushSubscription({
+      token: 'local-nomatch-user',
+      platform: 'ios',
+      profile: { ...baseProfile, educationLevel: 'ortaogretim', departmentCode: '2001' },
+      updatedAt: new Date().toISOString(),
+    });
+    const samsunValilik = ANNOUNCEMENTS_DATA.find((a) => a.id === 'samsun-valiligi-yikob-1-kontenjan')!;
+    const summary = await dispatchMatchingPushNotifications(db, samsunValilik);
+    assert.equal(summary.matchedSubscribers, 1);
+  });
+
+  it('resmi HTML sayfasından yalnızca .gov.tr/.bel.tr personel alım linklerini ayıklar', () => {
+    const html = `
+      <a href="/ilan-1">Samsun Valiliği 1 Sözleşmeli Büro Personeli Alım İlanı</a>
+      <a href="https://sahte-site.com/kpss">KPSS Şartsız 50 Bin Personel Alım İlanı</a>
+      <a href="/hakkimizda">Hakkımızda</a>
+    `;
+    const entries = extractOfficialRecruitmentEntries(html, 'https://www.samsun.gov.tr');
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].url, 'https://www.samsun.gov.tr/ilan-1');
+  });
+
+  it('günlük AI kota sayacını kullanıcı ve gün bazlı artırır', () => {
+    const db = new KadroDatabase(':memory:');
+    assert.equal(db.incrementAiUsage('device-1', '2026-12-26'), 1);
+    assert.equal(db.incrementAiUsage('device-1', '2026-12-26'), 2);
+    assert.equal(db.incrementAiUsage('device-2', '2026-12-26'), 1);
+  });
+});
+
+describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
+  it('yeni üyelikte e-postaya 6 haneli kod üretir, doğrular, çıkışta oturumu kapatır ve geri girişte yeni kod ister', async () => {
+    const db = new KadroDatabase(':memory:');
+
+    // 1. Yeni üyelik için kod gönder
+    const signupReq = await requestEmailOtp(db, 'omer.aday@example.com', 'Ömer Aday', {
+      skipEmailDispatch: true,
+    });
+    assert.equal(signupReq.isNewUser, true);
+    assert.equal(signupReq.purpose, 'signup');
+    assert.match(signupReq.devCode || '', /^\d{6}$/);
+
+    // 2. Yanlış kodu reddet
+    assert.throws(() => verifyEmailOtp(db, 'omer.aday@example.com', '000000'));
+
+    // 3. Doğru kod ile üyeliği tamamla
+    const signupRes = verifyEmailOtp(db, 'omer.aday@example.com', signupReq.devCode!, 'Ömer Aday');
+    assert.equal(signupRes.isNewUser, true);
+    assert.ok(signupRes.token.startsWith('kb_'));
+    assert.equal(signupRes.user.email, 'omer.aday@example.com');
+
+    // Aynı kod ikinci kez kullanılamaz
+    assert.throws(() => verifyEmailOtp(db, 'omer.aday@example.com', signupReq.devCode!));
+
+    // 4. Oturumu doğrula ve profil kaydet
+    const me1 = getAuthenticatedUser(db, `Bearer ${signupRes.token}`);
+    assert.ok(me1);
+    db.updateUserProfile(me1.user.id, baseProfile);
+
+    // 5. Çıkış yap -> token artık geçersiz olmalı
+    db.deleteSession(signupRes.token);
+    assert.equal(getAuthenticatedUser(db, `Bearer ${signupRes.token}`), null);
+
+    // 6. Tekrar giriş için yeni 6 haneli kod gönder (mevcut üye -> purpose: 'login')
+    const reloginReq = await requestEmailOtp(db, 'omer.aday@example.com', undefined, {
+      skipCooldown: true,
+      skipEmailDispatch: true,
+    });
+    assert.equal(reloginReq.isNewUser, false);
+    assert.equal(reloginReq.purpose, 'login');
+    assert.match(reloginReq.devCode || '', /^\d{6}$/);
+
+    const reloginRes = verifyEmailOtp(db, 'omer.aday@example.com', reloginReq.devCode!);
+    assert.equal(reloginRes.isNewUser, false);
+    assert.equal(reloginRes.user.profile?.departmentCode, '4431');
+  });
+
+  it('Apple ve Google girişi ile hesap oluşturur ve hesap silmeyi eksiksiz yapar', async () => {
+    const db = new KadroDatabase(':memory:');
+    const appleRes = await authenticateWithOAuth(db, {
+      provider: 'apple',
+      email: 'apple.test@privaterelay.appleid.com',
+      fullName: 'Apple Aday',
+      providerSub: 'apple-sub-001',
+    });
+    assert.equal(appleRes.user.provider, 'apple');
+    assert.ok(getAuthenticatedUser(db, `Bearer ${appleRes.token}`));
+
+    const googleRes = await authenticateWithOAuth(db, {
+      provider: 'google',
+      email: 'google.test@gmail.com',
+      fullName: 'Google Aday',
+      providerSub: 'google-sub-002',
+    });
+    assert.equal(googleRes.user.provider, 'google');
+    assert.equal(db.getStats().usersCount, 2);
+
+    // Hesap silme (App Store 5.1.1 uyumu)
+    db.deleteUserAccount(appleRes.user.id);
+    assert.equal(getAuthenticatedUser(db, `Bearer ${appleRes.token}`), null);
+    assert.equal(db.getStats().usersCount, 1);
+  });
+});

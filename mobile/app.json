@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Kadro Baykuşu",
+    "slug": "kadrobaykusu",
+    "scheme": "kadrobaykusu",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B2545"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "usesAppleSignIn": true,
+      "bundleIdentifier": "com.kadrobaykusu.app"
+    },
+    "android": {
+      "package": "com.kadrobaykusu.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B2545",
+        "foregroundImage": "./assets/android-icon-foreground.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "name": "Kadro Baykuşu — Akıllı KPSS İlan Takip"
+    },
+    "plugins": [
+      "expo-web-browser",
+      "expo-notifications",
+      "expo-document-picker",
+      "expo-apple-authentication"
+    ]
+  }
+}
