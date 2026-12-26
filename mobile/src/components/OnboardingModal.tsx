@@ -21,6 +21,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   onComplete,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [citySearch, setCitySearch] = useState('');
   const [draft, setDraft] = useState<UserProfile>(initialProfile);
 
   useEffect(() => {
@@ -176,25 +177,40 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
                 />
 
-                <Text style={[styles.lbl, { color: theme.textMuted }]}>İkamet Şehrin</Text>
+                <Text style={[styles.lbl, { color: theme.textMuted }]}>
+                  İkamet Şehrin (81 İl — Seçili: {draft.residenceCity})
+                </Text>
+                <TextInput
+                  value={citySearch}
+                  onChangeText={setCitySearch}
+                  placeholder="İl ara (örn: Ankara, İzmir, Samsun, Muğla)..."
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
+                />
                 <View style={styles.chipsWrap}>
-                  {TURKISH_CITIES.filter((c) => c !== 'Tüm Türkiye').slice(0, 8).map((c) => (
-                    <Pressable
-                      key={c}
-                      onPress={() => setDraft({ ...draft, residenceCity: c })}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: draft.residenceCity === c ? theme.accent : theme.surfaceAlt,
-                          borderColor: draft.residenceCity === c ? theme.accent : theme.border,
-                        },
-                      ]}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: draft.residenceCity === c ? '#FFFFFF' : theme.textMuted }}>
-                        {c}
-                      </Text>
-                    </Pressable>
-                  ))}
+                  {TURKISH_CITIES.filter((c) => {
+                    if (c === 'Tüm Türkiye') return false;
+                    const q = citySearch.trim().toLocaleLowerCase('tr-TR');
+                    return !q || c.toLocaleLowerCase('tr-TR').includes(q);
+                  })
+                    .slice(0, 12)
+                    .map((c) => (
+                      <Pressable
+                        key={c}
+                        onPress={() => setDraft({ ...draft, residenceCity: c })}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: draft.residenceCity === c ? theme.accent : theme.surfaceAlt,
+                            borderColor: draft.residenceCity === c ? theme.accent : theme.border,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: draft.residenceCity === c ? '#FFFFFF' : theme.textMuted }}>
+                          {c}
+                        </Text>
+                      </Pressable>
+                    ))}
                 </View>
               </View>
             )}

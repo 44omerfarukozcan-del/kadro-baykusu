@@ -20,8 +20,10 @@ import { PRIVACY_POLICY_URL } from '../config';
 import { AnnouncementCard } from '../components/AnnouncementCard';
 
 type FeedTab = 'matching' | 'almost' | 'all' | 'saved';
+type SortMode = 'match' | 'deadline' | 'quota' | 'newest';
 type ChipFilter =
   | 'all'
+  | 'urgent'
   | 'micro'
   | 'valilik'
   | 'adliye'
@@ -84,6 +86,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
 }) => {
   const [feedTab, setFeedTab] = useState<FeedTab>('matching');
   const [chip, setChip] = useState<ChipFilter>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('match');
   const [query, setQuery] = useState('');
   const { width: windowWidth } = useWindowDimensions();
   const isDesktop = Platform.OS === 'web' && windowWidth >= 960;
@@ -112,6 +115,20 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
     [announcements, evaluations]
   );
 
+  const urgentAnnouncements = useMemo(() => {
+    return announcements
+      .filter((a) => {
+        const ev = evaluations[a.id];
+        return ev && ev.daysLeft >= 0 && ev.daysLeft <= 5;
+      })
+      .sort((a, b) => {
+        const dA = evaluations[a.id]?.daysLeft ?? 99;
+        const dB = evaluations[b.id]?.daysLeft ?? 99;
+        if (dA !== dB) return dA - dB;
+        return b.quota - a.quota;
+      });
+  }, [announcements, evaluations]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('tr-TR');
     return announcements
@@ -123,6 +140,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         if (feedTab === 'saved' && !savedIds.includes(a.id)) return false;
 
         const cat = inferInstitutionCategory(a);
+        if (chip === 'urgent' && (ev.daysLeft < 0 || ev.daysLeft > 5)) return false;
         if (chip === 'micro' && a.quota > 5) return false;
         if (chip === 'valilik' && cat !== 'valilik') return false;
         if (chip === 'adliye' && cat !== 'adliye') return false;
@@ -164,15 +182,31 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
       .sort((a, b) => {
         const evA = evaluations[a.id];
         const evB = evaluations[b.id];
+        if (sortMode === 'deadline') {
+          if (evA.daysLeft !== evB.daysLeft) return evA.daysLeft - evB.daysLeft;
+          return b.quota - a.quota;
+        }
+        if (sortMode === 'quota') {
+          if (b.quota !== a.quota) return b.quota - a.quota;
+          return evA.daysLeft - evB.daysLeft;
+        }
+        if (sortMode === 'newest') {
+          if (b.publishDate !== a.publishDate) return b.publishDate.localeCompare(a.publishDate);
+          return evB.matchPercentage - evA.matchPercentage;
+        }
         if (evB.matchPercentage !== evA.matchPercentage) {
           return evB.matchPercentage - evA.matchPercentage;
         }
         return evA.daysLeft - evB.daysLeft;
       });
-  }, [announcements, evaluations, feedTab, chip, query, savedIds, profile.residenceCity]);
+  }, [announcements, evaluations, feedTab, chip, sortMode, query, savedIds, profile.residenceCity]);
 
   const chips: Array<{ key: ChipFilter; label: string }> = [
     { key: 'all', label: 'Tümü' },
+    {
+      key: 'urgent',
+      label: urgentAnnouncements.length > 0 ? `⏰ Son 5 Gün (${urgentAnnouncements.length})` : '⏰ Son 5 Gün',
+    },
     { key: 'micro', label: '💎 1–5 Kontenjan' },
     { key: 'valilik', label: '🏛️ Valilik & SYDV' },
     { key: 'adliye', label: '⚖️ Adliye' },
@@ -373,6 +407,116 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
               );
             })}
           </ScrollView>
+        )}
+
+        {/* Akıllı Sıralama Çubuğu (En Uygun • Son Gün • En Çok Kadro • En Yeni) */}
+        <View style={styles.sortRow}>
+          <Text style={[styles.sortLabel, { color: theme.textMuted }]}>Sırala:</Text>
+          {(
+            [
+              ['match', '🎯 En Uygun'],
+              ['deadline', '⏰ Son Gün'],
+              ['quota', '👥 En Çok Kadro'],
+              ['newest', '🆕 En Yeni'],
+            ] as Array<[SortMode, string]>
+          ).map(([mode, lbl]) => {
+            const active = sortMode === mode;
+            return (
+              <Pressable
+                key={mode}
+                onPress={() => setSortMode(mode)}
+                style={[
+                  styles.sortChip,
+                  {
+                    backgroundColor: active ? theme.navy : theme.surface,
+                    borderColor: active ? theme.navy : theme.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: '700',
+                    color: active ? '#FFD966' : theme.textMuted,
+                  }}
+                >
+                  {lbl}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Acil Başvuru Alarmı (Son 5 Gün Kapanan Gerçek Fırsatlar) */}
+        {urgentAnnouncements.length > 0 && query.trim().length === 0 && chip === 'all' && (
+          <View
+            style={[
+              styles.urgentStripCard,
+              { backgroundColor: theme.dangerSoft, borderColor: theme.danger },
+            ]}
+          >
+            <View style={styles.urgentStripHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                <Ionicons name="alarm-outline" size={16} color={theme.danger} />
+                <Text style={[styles.urgentStripTitle, { color: theme.danger }]}>
+                  Son 5 Gün — Başvurusu Kapanmak Üzere ({urgentAnnouncements.length} İlan)
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  setFeedTab('all');
+                  setChip('urgent');
+                  setSortMode('deadline');
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.danger }}>
+                  Tümünü Gör →
+                </Text>
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {urgentAnnouncements.slice(0, 8).map((ua) => {
+                const ev = evaluations[ua.id];
+                const d = ev?.daysLeft ?? 0;
+                const badge = d === 0 ? 'BUGÜN SON!' : d === 1 ? 'YARIN SON!' : `Son ${d} gün`;
+                return (
+                  <Pressable
+                    key={ua.id}
+                    onPress={() => onSelectAnnouncement(ua.id)}
+                    style={[
+                      styles.urgentMiniCard,
+                      { backgroundColor: theme.surface, borderColor: theme.border },
+                    ]}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <Text style={{ fontSize: 11, fontWeight: '900', color: theme.danger }}>
+                        {badge}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
+                        {ua.quota.toLocaleString('tr-TR')} Kadro
+                      </Text>
+                    </View>
+                    <Text
+                      style={{ fontSize: 12.5, fontWeight: '800', color: theme.text }}
+                      numberOfLines={1}
+                    >
+                      {ua.institutionShort}
+                    </Text>
+                    <Text
+                      style={{ fontSize: 11.5, color: theme.textMuted }}
+                      numberOfLines={1}
+                    >
+                      {ua.title}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
         )}
 
         {/* "1 Şartla Kaçanlar" Sekmesinde Eksik Tamamlama Radarı */}
@@ -1088,6 +1232,46 @@ const styles = StyleSheet.create({
   compareClear: {
     paddingHorizontal: 6,
     paddingVertical: 4,
+  },
+  sortRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sortLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    marginRight: 2,
+  },
+  sortChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  urgentStripCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 9,
+  },
+  urgentStripHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  urgentStripTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  urgentMiniCard: {
+    width: 215,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    gap: 3,
   },
   portalQuickBox: {
     borderRadius: 14,

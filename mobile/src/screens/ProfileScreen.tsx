@@ -71,6 +71,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     });
   };
 
+  const [cityQuery, setCityQuery] = useState('');
+  const filtered81Cities = TURKISH_CITIES.filter((c) => {
+    if (c === 'Tüm Türkiye') return false;
+    const q = cityQuery.trim().toLocaleLowerCase('tr-TR');
+    return !q || c.toLocaleLowerCase('tr-TR').includes(q);
+  });
+
   const togglePreferredCity = (city: string) => {
     if (city === 'Tüm Türkiye') {
       onUpdateProfile({ ...profile, preferredCities: ['Tüm Türkiye'] });
@@ -566,40 +573,57 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </View>
       </View>
 
-      {/* İkamet & Hedef Şehirler */}
+      {/* İkamet & Hedef Şehirler (81 İl Tam Liste) */}
       <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
         <Text style={[styles.cardTitle, { color: theme.text }]}>
-          İkamet İli (İŞKUR İçin) & Hedef Şehirler
+          İkamet İli (81 İl — İŞKUR/SYDV İçin) & Hedef Şehirler
         </Text>
-        <Text style={[styles.label, { color: theme.textMuted }]}>MERNİS İkamet İlin</Text>
+        <TextInput
+          value={cityQuery}
+          onChangeText={setCityQuery}
+          placeholder="81 il içinde ara (örn: İzmir, Samsun, Tekirdağ, Rize)..."
+          placeholderTextColor={theme.textMuted}
+          style={[
+            styles.input,
+            { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text },
+          ]}
+        />
+        <Text style={[styles.label, { color: theme.textMuted }]}>
+          MERNİS İkamet İlin: {profile.residenceCity}
+        </Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-          {TURKISH_CITIES.filter((c) => c !== 'Tüm Türkiye').map((c) => {
-            const active = profile.residenceCity === c;
-            return (
-              <Pressable
-                key={c}
-                onPress={() => onUpdateProfile({ ...profile, residenceCity: c })}
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: active ? theme.accent : theme.surfaceAlt,
-                    borderColor: active ? theme.accent : theme.border,
-                  },
-                ]}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFFFFF' : theme.textMuted }}>
-                  {c}
-                </Text>
-              </Pressable>
-            );
-          })}
+          {(cityQuery.trim()
+            ? filtered81Cities
+            : [profile.residenceCity, ...filtered81Cities.filter((c) => c !== profile.residenceCity)]
+          )
+            .slice(0, 24)
+            .map((c) => {
+              const active = profile.residenceCity === c;
+              return (
+                <Pressable
+                  key={c}
+                  onPress={() => onUpdateProfile({ ...profile, residenceCity: c })}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? theme.accent : theme.surfaceAlt,
+                      borderColor: active ? theme.accent : theme.border,
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#FFFFFF' : theme.textMuted }}>
+                    {c}
+                  </Text>
+                </Pressable>
+              );
+            })}
         </ScrollView>
 
         <Text style={[styles.label, { color: theme.textMuted, marginTop: 4 }]}>
-          Bildirim Almak İstediğin Hedef Şehirler
+          Bildirim Almak İstediğin Hedef Şehirler ({profile.preferredCities.join(', ')})
         </Text>
         <View style={styles.chipsWrap}>
-          {TURKISH_CITIES.slice(0, 10).map((c) => {
+          {['Tüm Türkiye', ...filtered81Cities.slice(0, cityQuery.trim() ? 18 : 14)].map((c) => {
             const active = profile.preferredCities.includes(c);
             return (
               <Pressable

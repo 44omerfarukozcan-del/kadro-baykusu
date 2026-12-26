@@ -146,6 +146,18 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   }, [codeQuery]);
 
   const centralAnnouncements = announcements.filter((a) => a.isCentralAtama);
+  const quickAddCandidates =
+    centralAnnouncements.length > 0
+      ? centralAnnouncements
+      : [...announcements]
+          .filter((a) => evaluations[a.id]?.tier !== 'ineligible')
+          .sort((a, b) => {
+            const mA = evaluations[a.id]?.matchPercentage ?? 0;
+            const mB = evaluations[b.id]?.matchPercentage ?? 0;
+            if (mB !== mA) return mB - mA;
+            return b.quota - a.quota;
+          })
+          .slice(0, 20);
 
   const tabs: Array<{ key: ToolTab; label: string }> = [
     { key: 'interview_prep', label: '🎯 Mülakat Hazırlık' },
@@ -519,9 +531,11 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
 
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <Text style={[styles.title, { color: theme.text }]}>
-              Hızlı Ekle (Aktif ÖSYM Merkezi Kadrolar)
+              {centralAnnouncements.length > 0
+                ? 'Hızlı Ekle (Aktif ÖSYM Merkezi Kadrolar)'
+                : `Hızlı Ekle (Sana Uygun Açık Canlı Kadrolar — ${quickAddCandidates.length})`}
             </Text>
-            {centralAnnouncements.map((ca) => {
+            {quickAddCandidates.map((ca) => {
               const added = preferences.some((p) => p.announcementId === ca.id);
               return (
                 <View key={ca.id} style={[styles.prefRow, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>

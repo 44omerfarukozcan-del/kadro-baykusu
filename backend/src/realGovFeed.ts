@@ -523,6 +523,79 @@ function splitPlainSbbText(fullText: string): {
   return null;
 }
 
+function buildOfficialDocumentChecklist(
+  idHash: string,
+  statusCode: StatusCode,
+  officialPdfUrl: string,
+  isIskurOrLocal: boolean
+): Array<{ id: string; name: string; edevletPath: string; mandatory: boolean }> {
+  const portalPath =
+    statusCode === 'iskur'
+      ? 'esube.iskur.gov.tr (İŞKUR e-Şube / ALO 170)'
+      : 'kariyerkapisi.gov.tr (e-Devlet Kariyer Kapısı)';
+  const docs: Array<{ id: string; name: string; edevletPath: string; mandatory: boolean }> = [
+    {
+      id: `${idHash}-d1`,
+      name: 'Orijinal Resmî İlan Metnini / Özel Şartları İncele',
+      edevletPath: officialPdfUrl,
+      mandatory: true,
+    },
+    {
+      id: `${idHash}-d2`,
+      name: 'Barkodlu Mezuniyet Belgesi (Diploma)',
+      edevletPath: 'e-Devlet → Yükseköğretim / MEB Mezun Belgesi Sorgulama',
+      mandatory: true,
+    },
+  ];
+
+  if (statusCode === 'iskur') {
+    docs.push(
+      {
+        id: `${idHash}-d3`,
+        name: 'İŞKUR İş Arayan Kaydı & MERNİS İkametgah Belgesi',
+        edevletPath: 'e-Devlet → Yerleşim Yeri (İkametgah) Belgesi Sorgulama',
+        mandatory: true,
+      },
+      {
+        id: `${idHash}-d4`,
+        name: 'Adli Sicil (Sabıka) & Askerlik Durum Belgesi',
+        edevletPath: 'e-Devlet → Adli Sicil Kaydı / Askerliğim (Barkodlu PDF)',
+        mandatory: true,
+      },
+      {
+        id: `${idHash}-d5`,
+        name: 'Başvuru Onayı & Kura/Mülakat Takibi',
+        edevletPath: portalPath,
+        mandatory: true,
+      }
+    );
+  } else {
+    docs.push(
+      {
+        id: `${idHash}-d3`,
+        name: 'ÖSYM KPSS Sonuç Belgesi (Doğrulama Kodlu PDF)',
+        edevletPath: 'sonuc.osym.gov.tr → KPSS Sonuç Çıktısı',
+        mandatory: true,
+      },
+      {
+        id: `${idHash}-d4`,
+        name: 'Barkodlu Adli Sicil, Askerlik & Vesikalık Fotoğraf',
+        edevletPath: 'e-Devlet → Adli Sicil & Askerlik Durum Belgesi',
+        mandatory: true,
+      },
+      {
+        id: `${idHash}-d5`,
+        name: isIskurOrLocal
+          ? 'İkametgah / Ehliyet / Sertifika (Varsa Özel Belgeler)'
+          : 'Transkript (6225 Eşdeğerliği) veya Özel Sertifikalar',
+        edevletPath: portalPath,
+        mandatory: false,
+      }
+    );
+  }
+  return docs;
+}
+
 function normalizeInstKey(inst: string): string {
   return inst
     .toLocaleLowerCase('tr-TR')
@@ -725,17 +798,7 @@ export async function fetchLiveSbbAnnouncements(limit = 110): Promise<Announceme
           ? 'Bu alım birden fazla unvan içerebilir; mezuniyet ve KPSS taban puanı için resmî PDF metnini kontrol ediniz.'
           : 'Unvana özel mezuniyet, KPSS puan türü ve belge şartları resmî PDF ilan metninde belirtilmiştir.',
       ],
-      documents: [
-        {
-          id: `${idHash}-d1`,
-          name: 'Resmî İlan Metni (PDF) ve e-Devlet Barkodlu Belgeler',
-          edevletPath:
-            details.statusCode === 'iskur'
-              ? 'esube.iskur.gov.tr üzerinden çevrimiçi başvuru'
-              : 'kariyerkapisi.gov.tr (e-Devlet) üzerinden çevrimiçi başvuru',
-          mandatory: true,
-        },
-      ],
+      documents: buildOfficialDocumentChecklist(idHash, details.statusCode, officialPdfUrl, category === 'belediye'),
       historicalCutoffs: [],
       poolScores: [],
       clauses: [
@@ -906,14 +969,7 @@ export async function fetchLiveCsbYerelYonetimlerAnnouncements(
       specialConditions: [
         'Mezuniyet, KPSS taban puanı ve başvuru takvimi için resmi Yerel Yönetimler duyurusunu inceleyiniz.',
       ],
-      documents: [
-        {
-          id: `${idHash}-d1`,
-          name: 'Resmî Belediye / Yerel Yönetim İlan Metni',
-          edevletPath: fullUrl,
-          mandatory: true,
-        },
-      ],
+      documents: buildOfficialDocumentChecklist(idHash, details.statusCode, fullUrl, true),
       historicalCutoffs: [],
       poolScores: [],
       clauses: [
@@ -1076,14 +1132,7 @@ export async function fetchLiveAdaletPgmCteAnnouncements(
         fullDescription: `${portal.inst} resmi web sitesinde (${portal.domain}) yayımlanan güncel personel alım duyurusudur. Tüm başvuru şartları ve komisyon listeleri için resmi bağlantıyı açabilirsiniz.`,
         generalConditions: ['657 sayılı Devlet Memurları Kanunu’nun 48. maddesindeki şartları taşımak.'],
         specialConditions: ['Adalet Bakanlığı resmi ilan sayfasındaki özel şartları inceleyiniz.'],
-        documents: [
-          {
-            id: `${idHash}-d1`,
-            name: 'Adalet Bakanlığı Resmî İlan Metni',
-            edevletPath: fullUrl,
-            mandatory: true,
-          },
-        ],
+        documents: buildOfficialDocumentChecklist(idHash, details.statusCode, fullUrl, false),
         historicalCutoffs: [],
         poolScores: [],
         clauses: [],
@@ -1239,14 +1288,12 @@ export async function fetchLiveResmiGazeteAnnouncements(
         fullDescription: `${instClean} kurumunun ${dd}.${mm}.${yyyy} tarihli T.C. Resmî Gazete Çeşitli İlanlar bölümünde yayımlanan orijinal ilanıdır.\n\nDoğrudan Resmî Gazete PDF belgesini açarak tüm kadro, kontenjan, KPSS puanı ve son başvuru tarihi bilgilerini inceleyebilirsiniz.`,
         generalConditions: ['Resmî Gazete ilan metninde belirtilen genel ve özel şartları taşımak.'],
         specialConditions: ['Orijinal Resmî Gazete PDF belgesindeki başvuru adresi ve belgeler geçerlidir.'],
-        documents: [
-          {
-            id: `${idHash}-pdf`,
-            name: 'Resmî Gazete Orijinal İlan Metni (PDF)',
-            edevletPath: fullPdfUrl,
-            mandatory: true,
-          },
-        ],
+        documents: buildOfficialDocumentChecklist(
+          idHash,
+          category === 'belediye' ? '4a' : '4b',
+          fullPdfUrl,
+          category === 'belediye'
+        ),
         historicalCutoffs: [],
         poolScores: [],
         clauses: [
@@ -1437,14 +1484,12 @@ export async function fetchLive81ValilikAnnouncements(limit = 35): Promise<Annou
                 ? 'İŞKUR İşgücü Uyum Programı (İUP) / TYP başvuruları e-Şube veya ALO 170 üzerinden alınır.'
                 : 'SYDV / Valilik başvuru şartları ve istenen evraklar resmî duyuru sayfasındadır.',
             ],
-            documents: [
-              {
-                id: `${idHash}-d1`,
-                name: `${city} Valiliği Resmî Duyuru Sayfası`,
-                edevletPath: fullUrl,
-                mandatory: true,
-              },
-            ],
+            documents: buildOfficialDocumentChecklist(
+              idHash,
+              isIskurProgram ? 'iskur' : '4b',
+              fullUrl,
+              true
+            ),
             historicalCutoffs: [],
             poolScores: [],
             clauses: [

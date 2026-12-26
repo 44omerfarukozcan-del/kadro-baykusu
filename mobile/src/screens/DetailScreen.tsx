@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -127,22 +128,20 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
             <Ionicons name="shield-checkmark" size={13} color={theme.success} />
             <Text style={[styles.verifiedText, { color: theme.success }]}>Resmi Kaynak</Text>
           </View>
-          {announcement.isCentralAtama && (
-            <Pressable
-              onPress={onTogglePreference}
-              style={[
-                styles.iconAction,
-                { backgroundColor: isInPreferences ? theme.accentSoft : theme.surfaceAlt },
-              ]}
-              accessibilityLabel="30 Tercih Listesine Ekle"
-            >
-              <Ionicons
-                name={isInPreferences ? 'list-circle' : 'list-circle-outline'}
-                size={19}
-                color={isInPreferences ? theme.accent : theme.textMuted}
-              />
-            </Pressable>
-          )}
+          <Pressable
+            onPress={onTogglePreference}
+            style={[
+              styles.iconAction,
+              { backgroundColor: isInPreferences ? theme.accentSoft : theme.surfaceAlt },
+            ]}
+            accessibilityLabel="Hedef / Tercih Listesine Ekle"
+          >
+            <Ionicons
+              name={isInPreferences ? 'list-circle' : 'list-circle-outline'}
+              size={19}
+              color={isInPreferences ? theme.accent : theme.textMuted}
+            />
+          </Pressable>
           <Pressable
             onPress={onToggleSave}
             style={[styles.iconAction, { backgroundColor: theme.surfaceAlt }]}
@@ -232,7 +231,56 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
               </Text>
             </Pressable>
 
-            {announcement.title.toLocaleLowerCase('tr-TR').includes('zabıt katib') &&
+            {/* Doğrudan Resmî PDF / İlan Sayfası */}
+            {Boolean(announcement.officialPdfUrl) && (
+              <Pressable
+                onPress={() => Linking.openURL(announcement.officialPdfUrl)}
+                style={[
+                  styles.smallTag,
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    paddingHorizontal: 11,
+                    paddingVertical: 7,
+                    backgroundColor: theme.successSoft,
+                  },
+                ]}
+              >
+                <Ionicons name="document-text-outline" size={14} color={theme.success} />
+                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.success }}>
+                  Resmî İlan Metni (PDF)
+                </Text>
+              </Pressable>
+            )}
+
+            {/* Mülakatlı Alımlarda Tek Tıkla Mülakat Simülasyonu */}
+            {announcement.interview && (
+              <Pressable
+                onPress={() => onLaunchInterviewSim(announcement.id)}
+                style={[
+                  styles.smallTag,
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    paddingHorizontal: 11,
+                    paddingVertical: 7,
+                    backgroundColor: theme.goldSoft,
+                  },
+                ]}
+              >
+                <Ionicons name="mic-outline" size={14} color={theme.goldText} />
+                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.goldText }}>
+                  Mülakata Hazırlan
+                </Text>
+              </Pressable>
+            )}
+
+            {(announcement.title.toLocaleLowerCase('tr-TR').includes('zabıt katib') ||
+              announcement.institutionCategory === 'adliye' ||
+              announcement.title.toLocaleLowerCase('tr-TR').includes('büro') ||
+              announcement.title.toLocaleLowerCase('tr-TR').includes('veri hazırlama')) &&
               onOpenKeyboardTest && (
                 <Pressable
                   onPress={onOpenKeyboardTest}
