@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Image,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -15,6 +16,7 @@ import { Announcement, MatchEvaluation, UserProfile } from '../types';
 import { ThemePalette } from '../theme';
 import { buildMissingSkillRadar } from '../engine/matchingEngine';
 import { inferInstitutionCategory } from '../data/announcements';
+import { PRIVACY_POLICY_URL } from '../config';
 import { AnnouncementCard } from '../components/AnnouncementCard';
 
 type FeedTab = 'matching' | 'almost' | 'all' | 'saved';
@@ -55,6 +57,7 @@ interface FeedScreenProps {
   onOpenLiveRadar: () => void;
   onOpenAiCoach: () => void;
   onOpenProfile: () => void;
+  onOpenTool?: (tool: 'keyboard' | 'interview_prep' | 'ai_pref') => void;
 }
 
 export const FeedScreen: React.FC<FeedScreenProps> = ({
@@ -77,6 +80,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
   onOpenLiveRadar,
   onOpenAiCoach,
   onOpenProfile,
+  onOpenTool,
 }) => {
   const [feedTab, setFeedTab] = useState<FeedTab>('matching');
   const [chip, setChip] = useState<ChipFilter>('all');
@@ -447,6 +451,171 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             />
           ))
         )}
+
+        {/* Az eşleşme olduğunda alt boşluk kalmaması için diğer güncel kamu ilanları vitrini */}
+        {feedTab === 'matching' && filtered.length < 4 && announcements.length > filtered.length && (
+          <View style={{ gap: 10, marginTop: 10 }}>
+            <View style={styles.sectionDividerRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                  Diğer Güncel Kamu İlanları
+                </Text>
+                <Text style={[styles.sectionSub, { color: theme.textMuted }]}>
+                  1 şartla kaçırdığın fırsatlar ve tüm eğitim düzeylerinden açık alımlar
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  setFeedTab('all');
+                  setChip('all');
+                }}
+                style={[styles.seeAllBtn, { backgroundColor: theme.primarySoft, borderColor: theme.primary }]}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.primary }}>
+                  Tüm {announcements.length} İlanı Gör →
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={isDesktop ? styles.cardsGridDesktop : { gap: 10 }}>
+              {announcements
+                .filter((a) => !filtered.some((f) => f.id === a.id))
+                .sort((a, b) => {
+                  const ea = evaluations[a.id];
+                  const eb = evaluations[b.id];
+                  return (eb?.matchPercentage || 0) - (ea?.matchPercentage || 0);
+                })
+                .slice(0, isDesktop ? 4 : 2)
+                .map((ann) => (
+                  <View key={ann.id} style={isDesktop ? styles.cardGridCol : undefined}>
+                    <AnnouncementCard
+                      announcement={ann}
+                      evaluation={evaluations[ann.id]}
+                      theme={theme}
+                      isSaved={savedIds.includes(ann.id)}
+                      isTracked={trackedIds.includes(ann.id)}
+                      isSelectedForCompare={compareIds.includes(ann.id)}
+                      onPress={() => onSelectAnnouncement(ann.id)}
+                      onToggleSave={() => onToggleSave(ann.id)}
+                      onToggleCompare={() => onToggleCompare(ann.id)}
+                      onAddToCalendar={() => onAddToCalendar(ann)}
+                    />
+                  </View>
+                ))}
+            </View>
+          </View>
+        )}
+
+        {/* Hızlı Hazırlık & Araçlar Vitrini */}
+        {onOpenTool && (
+          <View style={{ gap: 10, marginTop: 14 }}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>
+              Sınava ve Mülakata Hazırlık Araçları
+            </Text>
+            <View style={isDesktop ? styles.toolsStripDesktop : { gap: 8 }}>
+              <Pressable
+                onPress={() => onOpenTool('keyboard')}
+                style={[
+                  styles.toolCard,
+                  isDesktop && { flex: 1 },
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
+              >
+                <View style={[styles.toolIconBox, { backgroundColor: theme.primarySoft }]}>
+                  <Ionicons name="keypad-outline" size={20} color={theme.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.toolCardTitle, { color: theme.text }]}>
+                    Zabıt Katibi Klavye Testi
+                  </Text>
+                  <Text style={[styles.toolCardSub, { color: theme.textMuted }]}>
+                    3 dakikada 90 kelime hedefi, F/Q klavye ve resmi mevzuat metinleriyle hız ölç.
+                  </Text>
+                </View>
+              </Pressable>
+
+              <Pressable
+                onPress={() => onOpenTool('interview_prep')}
+                style={[
+                  styles.toolCard,
+                  isDesktop && { flex: 1 },
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
+              >
+                <View style={[styles.toolIconBox, { backgroundColor: theme.successSoft }]}>
+                  <Ionicons name="school-outline" size={20} color={theme.success} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.toolCardTitle, { color: theme.text }]}>
+                    Kamu Mülakatı Denemeleri
+                  </Text>
+                  <Text style={[styles.toolCardSub, { color: theme.textMuted }]}>
+                    Doğru/Yanlış, süreli toplu sınavlar, açıklamalı çözümler ve hata defteri.
+                  </Text>
+                </View>
+              </Pressable>
+
+              <Pressable
+                onPress={() => onOpenTool('ai_pref')}
+                style={[
+                  styles.toolCard,
+                  isDesktop && { flex: 1 },
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
+              >
+                <View style={[styles.toolIconBox, { backgroundColor: theme.goldSoft }]}>
+                  <Ionicons name="compass-outline" size={20} color={theme.goldText} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.toolCardTitle, { color: theme.text }]}>
+                    Baykuş AI Tercih Danışmanı
+                  </Text>
+                  <Text style={[styles.toolCardSub, { color: theme.textMuted }]}>
+                    Puanına ve şehir tercihine göre Hayal → Hedef → Garanti taslak liste hazırla.
+                  </Text>
+                </View>
+              </Pressable>
+            </View>
+          </View>
+        )}
+
+        {/* Profesyonel Web Alt Bilgisi (Footer) */}
+        {Platform.OS === 'web' && (
+          <View style={[styles.webFooter, { borderTopColor: theme.border }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Image
+                source={require('../../assets/owl-mascot.png')}
+                style={{ width: 24, height: 24, borderRadius: 12 }}
+              />
+              <Text style={{ fontSize: 13, fontWeight: '800', color: theme.text }}>
+                Kadro Baykuşu
+              </Text>
+              <Text style={{ fontSize: 12, color: theme.textMuted }}>
+                • 81 İl KPSS ve Kamu İlan Takibi
+              </Text>
+            </View>
+            <View style={styles.footerLinks}>
+              <Pressable onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}>
+                <Text style={[styles.footerLinkText, { color: theme.primary }]}>
+                  Gizlilik & KVKK
+                </Text>
+              </Pressable>
+              <Text style={{ color: theme.textMuted }}>•</Text>
+              <Pressable onPress={() => Linking.openURL('mailto:kadrobaykusu@gmail.com')}>
+                <Text style={[styles.footerLinkText, { color: theme.textMuted }]}>
+                  kadrobaykusu@gmail.com
+                </Text>
+              </Pressable>
+              <Text style={{ color: theme.textMuted }}>•</Text>
+              <Pressable onPress={() => Linking.openURL('https://instagram.com/kadrobaykusu')}>
+                <Text style={[styles.footerLinkText, { color: theme.textMuted }]}>
+                  @kadrobaykusu
+                </Text>
+              </Pressable>
+              <Text style={{ fontSize: 11.5, color: theme.textMuted }}>© 2026</Text>
+            </View>
+          </View>
+        )}
       </ScrollView>
 
       {/* Yan Yana Karşılaştırma Yüzen Barı */}
@@ -519,6 +688,76 @@ const styles = StyleSheet.create({
   },
   cardGridCol: {
     width: '49.2%',
+  },
+  sectionDividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  sectionTitle: {
+    fontSize: 15.5,
+    fontWeight: '900',
+  },
+  sectionSub: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  seeAllBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  toolsStripDesktop: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  toolCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: 15,
+    borderWidth: 1,
+  },
+  toolIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toolCardTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  toolCardSub: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    marginTop: 2,
+  },
+  webFooter: {
+    marginTop: 18,
+    paddingTop: 16,
+    paddingBottom: 10,
+    borderTopWidth: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  footerLinks: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  footerLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   heroOwlAvatar: {
     width: 44,

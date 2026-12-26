@@ -1212,6 +1212,15 @@ function KadroBaykusuApp() {
                 setActiveTab('ai');
               }}
               onOpenProfile={() => setActiveTab('profile')}
+              onOpenTool={(tool) => {
+                if (tool === 'ai_pref') {
+                  setAiInitialMode('draft_pref');
+                  setActiveTab('ai');
+                } else {
+                  setToolsInitialTab(tool);
+                  setActiveTab('tools');
+                }
+              }}
             />
           ) : activeTab === 'ai' ? (
             <KadroAiScreen
