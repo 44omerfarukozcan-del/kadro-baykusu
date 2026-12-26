@@ -74,6 +74,9 @@ app.get('/admin', (_req, res) => {
 app.get('/privacy', (_req, res) => {
   res.sendFile(path.join(publicDir, 'privacy.html'));
 });
+app.get('/preview-16pm', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'preview-16pm.html'));
+});
 app.get('/owl-icon.png', (_req, res) => {
   res.sendFile(path.join(publicDir, 'owl-icon.png'));
 });
