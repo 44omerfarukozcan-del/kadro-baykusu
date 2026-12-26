@@ -53,19 +53,26 @@ export interface UserSubscriptionRecord {
   orderRef?: string;
 }
 
+export const DEMO_ANNOUNCEMENT_IDS = new Set(ANNOUNCEMENTS_DATA.map((a) => a.id));
+
 export class KadroDatabase {
   private db: DatabaseSync;
   private pgMirror = new PostgresCloudMirror();
+  private isTestMemoryDb: boolean;
 
   constructor(dbPath?: string) {
     const resolved =
       dbPath || path.resolve(process.cwd(), 'data', 'kadrobaykusu.db');
-    if (resolved !== ':memory:') {
+    this.isTestMemoryDb = resolved === ':memory:';
+    if (!this.isTestMemoryDb) {
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
     }
     this.db = new DatabaseSync(resolved);
     this.initSchema();
-    this.seedIfEmpty();
+    // Yalnızca birim testleri (:memory:) için örnek seed yükle; canlı sunucu %100 gerçek resmi ilanlarla dolar
+    if (this.isTestMemoryDb) {
+      this.seedIfEmpty();
+    }
   }
 
   getDbMode(): 'postgres-cloud' | 'sqlite-local' {
@@ -159,33 +166,43 @@ export class KadroDatabase {
       putSub.run(r.user_id, r.plan_id, r.provider, r.activated_at, r.expires_at, r.order_ref);
     }
 
-    // 2) Yerleşik resmi ilanları ilk açılışta buluta da kaydet (mevcutları ezmeden)
-    const now = new Date().toISOString();
-    const existingAnnIds = new Set(hydrated.announcements.map((a) => a.id));
-    for (const ann of ANNOUNCEMENTS_DATA) {
-      if (!existingAnnIds.has(ann.id)) {
-        this.pgMirror.enqueue(
-          `INSERT INTO announcements (id, payload_json, created_at, updated_at)
-           VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
-          [ann.id, JSON.stringify(ann), now, now]
-        );
-      }
-    }
-    const existingNoticeIds = new Set(hydrated.notices.map((n) => n.id));
-    for (const notice of INITIAL_INSTITUTION_NOTICES) {
-      if (!existingNoticeIds.has(notice.id)) {
-        this.pgMirror.enqueue(
-          `INSERT INTO institution_notices (id, payload_json, published_at)
-           VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
-          [notice.id, JSON.stringify(notice), notice.publishedAt]
-        );
-      }
-    }
     await this.pgMirror.flush();
     console.log(
-      `[PostgreSQL Bulut Aktif] ${hydrated.users.length} kullanıcı, ${hydrated.subscriptions.length} Pro üyelik, ${hydrated.sessions.length} aktif oturum ve ${Math.max(hydrated.announcements.length, ANNOUNCEMENTS_DATA.length)} ilan yüklendi.`
+      `[PostgreSQL Bulut Aktif] ${hydrated.users.length} kullanıcı, ${hydrated.subscriptions.length} Pro üyelik, ${hydrated.sessions.length} aktif oturum ve ${hydrated.announcements.length} kayıtlı ilan yüklendi.`
     );
     return true;
+  }
+
+  /**
+   * Eski örnek/demo ilanları ve son başvuru tarihi geçmiş ilanları temizler,
+   * yalnızca gerçek canlı resmi devlet ilanlarını veritabanına (SQLite + Neon PostgreSQL) yazar.
+   */
+  async syncRealOfficialAnnouncements(
+    liveAnnouncements: Announcement[],
+    todayIso: string
+  ): Promise<{ addedOrUpdated: number; removedCount: number; totalActive: number }> {
+    let removedCount = 0;
+    const current = this.listAnnouncements();
+    for (const ann of current) {
+      const isDemo = DEMO_ANNOUNCEMENT_IDS.has(ann.id);
+      const isExpired = Boolean(ann.deadlineDate && ann.deadlineDate < todayIso);
+      if (isDemo || isExpired) {
+        if (this.deleteAnnouncement(ann.id)) {
+          removedCount += 1;
+        }
+      }
+    }
+
+    for (const liveAnn of liveAnnouncements) {
+      this.upsertAnnouncement(liveAnn);
+    }
+
+    await this.flushCloudWrites();
+    return {
+      addedOrUpdated: liveAnnouncements.length,
+      removedCount,
+      totalActive: this.listAnnouncements().length,
+    };
   }
 
   async flushCloudWrites(): Promise<void> {

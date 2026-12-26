@@ -40,7 +40,14 @@ export function calculateExactAgeAtDate(birthDateIso: string, referenceDateIso: 
   return age;
 }
 
-export function calculateDaysLeft(deadlineDateIso: string, todayIso = '2026-12-26'): number {
+function getTodayTurkeyIso(): string {
+  return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+export function calculateDaysLeft(
+  deadlineDateIso: string,
+  todayIso = getTodayTurkeyIso()
+): number {
   const deadline = new Date(deadlineDateIso + 'T23:59:59');
   const today = new Date(todayIso + 'T00:00:00');
   const diffMs = deadline.getTime() - today.getTime();
@@ -48,6 +55,17 @@ export function calculateDaysLeft(deadlineDateIso: string, todayIso = '2026-12-2
 }
 
 export function getUserScoreForAnnouncement(profile: UserProfile, announcement: Announcement): number {
+  if (
+    announcement.scoreType !== 'KPSS_SIZ' &&
+    announcement.qualCodes.includes('2001') &&
+    announcement.qualCodes.includes('4001')
+  ) {
+    return profile.educationLevel === 'lisans'
+      ? profile.scores.P3
+      : profile.educationLevel === 'onlisans'
+        ? profile.scores.P93
+        : profile.scores.P94;
+  }
   switch (announcement.scoreType) {
     case 'P3':
       return profile.scores.P3;
@@ -68,7 +86,7 @@ export function getUserScoreForAnnouncement(profile: UserProfile, announcement: 
 export function evaluateAnnouncementMatch(
   announcement: Announcement,
   profile: UserProfile,
-  todayIso = '2026-12-26'
+  todayIso = getTodayTurkeyIso()
 ): MatchEvaluation {
   const checks: RequirementCheck[] = [];
 

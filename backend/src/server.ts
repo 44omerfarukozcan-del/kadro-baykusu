@@ -27,6 +27,10 @@ import { createAiRateLimiter } from './rateLimiter.ts';
 import { dispatchMatchingPushNotifications } from './pushDispatcher.ts';
 import { runLiveHtmlScraperToQueue } from './liveScraper.ts';
 import {
+  fetchAllLiveOfficialAnnouncements,
+  fetchSbbOfficialPdfBytes,
+} from './realGovFeed.ts';
+import {
   authenticateWithOAuth,
   extractBearerToken,
   getAuthenticatedUser,
@@ -169,6 +173,61 @@ if (fs.existsSync(webDistDir)) {
 // AI günlük kota koruyucu (maliyet & hız güvenliği)
 const aiLimiter = createAiRateLimiter(db, Number(process.env.AI_DAILY_LIMIT) || 80);
 
+// Canlı resmi kaynak durumu (T.C. SBB Kamu İlan + T.C. Resmî Gazete)
+let realFeedStatus = {
+  sbbCount: 0,
+  rgCount: 0,
+  lastSyncedAt: null as string | null,
+};
+
+async function syncRealGovernmentAnnouncements(): Promise<{
+  sbbCount: number;
+  rgCount: number;
+  totalActive: number;
+}> {
+  const todayIso = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const fetched = await fetchAllLiveOfficialAnnouncements();
+  if (fetched.announcements.length > 0) {
+    const summary = await db.syncRealOfficialAnnouncements(fetched.announcements, todayIso);
+    realFeedStatus = {
+      sbbCount: fetched.sbbCount,
+      rgCount: fetched.rgCount,
+      lastSyncedAt: new Date().toISOString(),
+    };
+    console.log(
+      `[Canlı Resmî İlanlar] SBB: ${fetched.sbbCount} • Resmî Gazete: ${fetched.rgCount} • Silinen eski/demo: ${summary.removedCount} • Toplam aktif gerçek ilan: ${summary.totalActive}`
+    );
+    return { sbbCount: fetched.sbbCount, rgCount: fetched.rgCount, totalActive: summary.totalActive };
+  }
+  return {
+    sbbCount: realFeedStatus.sbbCount,
+    rgCount: realFeedStatus.rgCount,
+    totalActive: db.listAnnouncements().length,
+  };
+}
+
+// SBB Resmî İlan PDF Aktarıcı (ASP.NET oturum çerezini otomatik alıp orijinal resmi PDF'i açar)
+app.get('/api/official-pdf/sbb', async (req, res) => {
+  const kod = String(req.query.kod || '').trim();
+  if (!kod) {
+    res.redirect('https://kamuilan.sbb.gov.tr/');
+    return;
+  }
+  try {
+    const pdf = await fetchSbbOfficialPdfBytes(encodeURIComponent(kod));
+    if (!pdf) {
+      res.redirect('https://kamuilan.sbb.gov.tr/');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="resmi-kamu-ilani.pdf"');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(pdf.buffer);
+  } catch {
+    res.redirect('https://kamuilan.sbb.gov.tr/');
+  }
+});
+
 app.get('/api/health', (_req, res) => {
   const stats = db.getStats();
   const dbMode = db.getDbMode();
@@ -176,8 +235,8 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     service:
       dbMode === 'postgres-cloud'
-        ? 'Kadro Baykuşu API (PostgreSQL Bulut Kalıcı)'
-        : 'Kadro Baykuşu API (SQLite Yerel)',
+        ? 'Kadro Baykuşu API (PostgreSQL Bulut Kalıcı • %100 Gerçek İlanlar)'
+        : 'Kadro Baykuşu API (SQLite Yerel • %100 Gerçek İlanlar)',
     dbMode,
     aiMode: process.env.GEMINI_API_KEY?.trim() ? 'gemini' : 'baykus-ai-local',
     mailMode: process.env.RESEND_API_KEY?.trim()
@@ -185,6 +244,7 @@ app.get('/api/health', (_req, res) => {
       : process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()
         ? 'smtp'
         : 'dev-preview',
+    realFeed: realFeedStatus,
     ...stats,
     timestamp: new Date().toISOString(),
   });
@@ -695,6 +755,11 @@ app.get('/api/crawler/status', (_req, res) => {
 });
 
 app.post('/api/crawler/scan', async (_req, res) => {
+  try {
+    await syncRealGovernmentAnnouncements();
+  } catch {
+    // Mevcut güncel resmi kayıtlarla devam et
+  }
   const all = db.listAnnouncements();
   const snapshot = await runLiveOfficialChannelScan(all);
   res.json({ snapshot, announcements: all });
@@ -823,21 +888,27 @@ app.use((req, res, next) => {
   next();
 });
 
-// 15 dakikada bir 7 resmi devlet kanalını arka planda tarayan zamanlayıcı
+// 30 dakikada bir T.C. SBB Kamu İlan + Resmî Gazete canlı tarama ve süresi dolanları temizleme
 const bgScanner = setInterval(() => {
+  syncRealGovernmentAnnouncements().catch(() => {});
   runLiveOfficialChannelScan(db.listAnnouncements()).catch(() => {});
   runLiveHtmlScraperToQueue(db).catch(() => {});
-}, 15 * 60 * 1000);
+}, 30 * 60 * 1000);
 bgScanner.unref?.();
 
 const PORT = Number(process.env.PORT) || 4000;
 async function startServer() {
   await db.initCloudPersistence();
+  try {
+    await syncRealGovernmentAnnouncements();
+  } catch (err) {
+    console.error('[Canlı Resmî İlan İlk Tarama Uyarısı]', (err as Error).message);
+  }
   app.listen(PORT, () => {
     const modeLabel =
       db.getDbMode() === 'postgres-cloud' ? 'PostgreSQL Bulut Kalıcı' : 'SQLite Yerel';
     console.log(
-      `[Kadro Baykuşu API] http://localhost:${PORT} (${modeLabel}: ${db.getStats().announcementsCount} ilan • Admin: /admin • KVKK: /privacy • AI: ${
+      `[Kadro Baykuşu API] http://localhost:${PORT} (${modeLabel}: ${db.getStats().announcementsCount} gerçek resmî ilan • Admin: /admin • KVKK: /privacy • AI: ${
         process.env.GEMINI_API_KEY?.trim() ? 'Gemini Canlı' : 'Baykuş AI Yerel Motor'
       })`
     );

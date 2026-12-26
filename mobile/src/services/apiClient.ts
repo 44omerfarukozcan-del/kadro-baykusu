@@ -52,8 +52,8 @@ export const FALLBACK_CHANNELS: OfficialChannelStatus[] = [
   {
     id: 'kariyer',
     name: 'Kariyer Kapısı (CBİKO)',
-    domain: 'kariyerkapisi.cbiko.gov.tr',
-    url: 'https://kariyerkapisi.cbiko.gov.tr',
+    domain: 'kariyerkapisi.gov.tr',
+    url: 'https://kariyerkapisi.gov.tr',
     coverageLabel: '81 Valilik, Bakanlıklar, Kalkınma Ajansları, 4/B & 4/A',
     frequencyLabel: 'Her 5 dk tarama',
     status: 'online',

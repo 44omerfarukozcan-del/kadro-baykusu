@@ -393,7 +393,17 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         )}
 
         {/* İlan Kartları Listesi */}
-        {filtered.length === 0 ? (
+        {announcements.length === 0 ? (
+          <View style={[styles.emptyCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Ionicons name="cloud-download-outline" size={32} color={theme.primary} />
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>
+              Resmî kamu ilanları yükleniyor…
+            </Text>
+            <Text style={[styles.emptySub, { color: theme.textMuted }]}>
+              T.C. SBB Kamu İlan Portalı ve Resmî Gazete’den güncel açık ilanlar getiriliyor.
+            </Text>
+          </View>
+        ) : filtered.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <Ionicons name="search-outline" size={32} color={theme.textMuted} />
             <Text style={[styles.emptyTitle, { color: theme.text }]}>

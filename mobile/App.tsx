@@ -93,47 +93,9 @@ import { PaywallModal, PlanOption, SubscriptionState } from './src/components/Pa
 
 type MainTab = 'feed' | 'ai' | 'track' | 'tools' | 'profile';
 
-const INITIAL_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: 'n-init-1',
-    tier: 'match',
-    title: 'Tam Eşleşme (%100): Adalet Bakanlığı 4/B Büro Personeli',
-    body: 'P3 puanın taban 70 üzerinde • Samsun & Ankara kontenjanlı • Mülakatsız alım!',
-    createdAt: '12 dk önce',
-    announcementId: 'adalet-4b-buro-2026',
-    unread: true,
-  },
-  {
-    id: 'n-init-2',
-    tier: 'deadline',
-    title: 'Son 48 Saat! Sağlık Bakanlığı VHKİ (4/A Kadrolu)',
-    body: 'ÖSYM 2026/2 merkezi tercihleri 28 Aralıkta kapanıyor. Son gün yoğunluktan önce onayla.',
-    createdAt: '2 saat önce',
-    announcementId: 'saglik-merkezi-vhki-2026',
-    unread: true,
-  },
-  {
-    id: 'n-init-3',
-    tier: 'process',
-    title: 'Tekzip Yakalandı: Tarım ve Orman Bakanlığı (+5 Kadro)',
-    body: 'Kontenjan 20’den 25’e yükseltildi; mülakata 100 aday çağrılacak.',
-    createdAt: 'Dün 14:20',
-    announcementId: 'tarim-4b-istatistik-2026',
-    unread: true,
-  },
-];
-
-const INITIAL_TRACKED: TrackedApplication[] = [
-  {
-    announcementId: 'tarim-4b-istatistik-2026',
-    stage: 2,
-    appliedAt: '20 Aralık 2026',
-    checkedDocIds: ['t1', 't2'],
-    watchReserveList: true,
-    personalNote: 'Ankara mülakatına 657 DMK ve idari işlem unsurlarından hazırlanıyorum.',
-    latestNotice: INITIAL_INSTITUTION_NOTICES[0],
-  },
-];
+const DEMO_IDS_TO_CLEAN = new Set(INITIAL_ANNOUNCEMENTS.map((a) => a.id));
+const INITIAL_NOTIFICATIONS: AppNotification[] = [];
+const INITIAL_TRACKED: TrackedApplication[] = [];
 
 const DEFAULT_NOTIF_PREFS: NotificationPrefs = {
   instantMatch: true,
@@ -227,16 +189,13 @@ function KadroBaykusuApp() {
   const [paywallStatus, setPaywallStatus] = useState<string | null>(null);
   const [paywallLoading, setPaywallLoading] = useState(false);
 
-  const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
-  const [notices, setNotices] = useState<InstitutionNotice[]>(INITIAL_INSTITUTION_NOTICES);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [notices, setNotices] = useState<InstitutionNotice[]>([]);
   const [trackedApps, setTrackedApps] = useState<TrackedApplication[]>(INITIAL_TRACKED);
-  const [savedIds, setSavedIds] = useState<string[]>(['saglik-merkezi-vhki-2026', 'adalet-4b-buro-2026']);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareModalVisible, setCompareModalVisible] = useState(false);
-  const [preferences, setPreferences] = useState<PreferenceItem[]>([
-    { announcementId: 'saglik-merkezi-vhki-2026', city: 'Ankara', addedAt: '2026-12-25' },
-    { announcementId: 'tcdd-4a-kit-memur-2026', city: 'Samsun', addedAt: '2026-12-25' },
-  ]);
+  const [preferences, setPreferences] = useState<PreferenceItem[]>([]);
 
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIF_PREFS);
@@ -244,7 +203,7 @@ function KadroBaykusuApp() {
 
   const [backendConnected, setBackendConnected] = useState(false);
   const [aiModeLabel, setAiModeLabel] = useState<'gemini' | 'baykus-ai-local'>('baykus-ai-local');
-  const [lastSyncedAt, setLastSyncedAt] = useState('11:35');
+  const [lastSyncedAt, setLastSyncedAt] = useState('Yükleniyor…');
   const [crawlerSnapshot, setCrawlerSnapshot] = useState<LiveCrawlerSnapshot | null>(null);
   const [radarModalVisible, setRadarModalVisible] = useState(false);
 
@@ -470,20 +429,51 @@ function KadroBaykusuApp() {
     setBackendConnected(res.connected);
     setLastSyncedAt(res.lastSyncedAt);
     if (res.aiMode) setAiModeLabel(res.aiMode);
+    const liveList = res.announcements && res.announcements.length > 0 ? res.announcements : announcements;
     if (res.announcements && res.announcements.length > 0) {
       setAnnouncements(res.announcements);
+      // Eski demo ilan kimliklerini kayıtlı/takip/tercih/bildirim listelerinden temizle
+      const validIds = new Set(res.announcements.map((a) => a.id));
+      setSavedIds((prev) => {
+        const cleaned = prev.filter((id) => !DEMO_IDS_TO_CLEAN.has(id) && validIds.has(id));
+        if (cleaned.length !== prev.length) saveSavedIds(cleaned);
+        return cleaned;
+      });
+      setTrackedApps((prev) => {
+        const cleaned = prev.filter(
+          (t) => !DEMO_IDS_TO_CLEAN.has(t.announcementId) && validIds.has(t.announcementId)
+        );
+        if (cleaned.length !== prev.length) saveTrackedApps(cleaned);
+        return cleaned;
+      });
+      setPreferences((prev) => {
+        const cleaned = prev.filter(
+          (p) => !DEMO_IDS_TO_CLEAN.has(p.announcementId) && validIds.has(p.announcementId)
+        );
+        if (cleaned.length !== prev.length) savePreferences(cleaned);
+        return cleaned;
+      });
+      setNotifications((prev) => {
+        const cleaned = prev.filter(
+          (n) => !n.id.startsWith('n-init-') && (!n.announcementId || !DEMO_IDS_TO_CLEAN.has(n.announcementId))
+        );
+        if (cleaned.length !== prev.length) saveNotifications(cleaned);
+        return cleaned;
+      });
     }
-    if (res.notices && res.notices.length > 0) {
+    if (res.notices) {
       setNotices(res.notices);
     }
     if (res.crawler) {
       setCrawlerSnapshot(res.crawler);
     }
     if (announceUser) {
-      const matchingCount = announcements.filter((a) => evaluations[a.id]?.tier === 'perfect').length;
+      const matchingCount = liveList.filter(
+        (a) => evaluateAnnouncementMatch(a, profile).tier === 'perfect'
+      ).length;
       showInAppBanner(
-        res.connected ? 'İlanlar güncellendi' : 'İlanlar kontrol edildi',
-        `Profiline uyan ${matchingCount} güncel ilan var.`,
+        res.connected ? 'Resmî ilanlar güncellendi' : 'Bağlantı kontrol edildi',
+        `${liveList.length} gerçek resmî ilandan profiline uyan ${matchingCount} ilan var.`,
         'primary'
       );
     }
