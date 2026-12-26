@@ -584,3 +584,85 @@ export function auditAiPreferences(
 ): PreferenceAuditReport {
   return auditUserPreferenceList(orderedIds, profile, announcements, evaluations);
 }
+
+/**
+ * 6) Canlı Mülakat & KPSS Soru Üretici (Soruların sürekli taze ve farklı gelmesi için)
+ */
+export async function generateFreshInterviewQuestions(options: {
+  category: string;
+  mode: 'tf' | 'quiz';
+  count?: number;
+}): Promise<{
+  provider: 'gemini' | 'baykus-ai-local';
+  items: Array<Record<string, unknown>>;
+}> {
+  const count = Math.min(8, Math.max(3, Number(options.count) || 5));
+  const catNames: Record<string, string> = {
+    all: 'Anayasa Hukuku, 657 Sayılı DMK, İnkılap Tarihi, Güncel Genel Kültür ve Kamu Etiği karışık',
+    anayasa: '1982 T.C. Anayasası ve İdare Hukuku',
+    dmk657: '657 Sayılı Devlet Memurları Kanunu ve Kamu Personel Mevzuatı',
+    inkilap: 'Atatürk İlkeleri ve İnkılap Tarihi',
+    guncel: 'Türkiye ve Dünya Genel Kültürü, UNESCO, Coğrafya ve Güncel Bilgiler',
+    etik: 'Kamu Görevlileri Etik İlkeleri, Adliye/Kurum Görevleri ve Mülakat Davranışı',
+  };
+  const topic = catNames[options.category] || catNames.all;
+  const seed = Math.floor(Math.random() * 9000 + 1000);
+
+  const schemaHint =
+    options.mode === 'tf'
+      ? `[{"category":"dmk657","statement":"...","isTrue":true,"explanation":"...","sourceRef":"..."}]`
+      : `[{"category":"anayasa","question":"...","options":["A şıkkı","B şıkkı","C şıkkı","D şıkkı"],"correctIndex":0,"explanation":"...","sourceRef":"..."}]`;
+
+  const prompt = `Sen Türkiye'de KPSS ve kamu kurumları (Adalet Bakanlığı, Valilik, Belediye, Bakanlık) sözlü mülakat uzmanısın.
+Konu: ${topic}. Rastgelelik kodu: #${seed}.
+Tam olarak ${count} adet ÖZGÜN, daha önce sorulmamış, kesin hukuki/tarihi doğruluğu olan ${
+    options.mode === 'tf' ? 'Doğru/Yanlış' : '4 şıklı çoktan seçmeli'
+  } Türkçe mülakat sorusu üret.
+SADECE geçerli bir JSON dizisi döndür (başına/sonuna markdown veya açıklama yazma). Şema:
+${schemaHint}
+category alanı sadece şu değerlerden biri olsun: "anayasa", "dmk657", "inkilap", "guncel", "etik".
+explanation alanı net, öğretici 1-2 cümle Türkçe açıklama olsun.`;
+
+  const raw = await callGeminiIfConfigured(prompt);
+  if (raw) {
+    try {
+      const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const start = cleaned.indexOf('[');
+      const end = cleaned.lastIndexOf(']');
+      if (start !== -1 && end > start) {
+        const parsed = JSON.parse(cleaned.slice(start, end + 1)) as Array<Record<string, unknown>>;
+        const valid = parsed
+          .filter((item) => {
+            if (options.mode === 'tf') {
+              return (
+                typeof item.statement === 'string' &&
+                typeof item.isTrue === 'boolean' &&
+                typeof item.explanation === 'string'
+              );
+            }
+            return (
+              typeof item.question === 'string' &&
+              Array.isArray(item.options) &&
+              item.options.length === 4 &&
+              typeof item.correctIndex === 'number' &&
+              item.correctIndex >= 0 &&
+              item.correctIndex <= 3 &&
+              typeof item.explanation === 'string'
+            );
+          })
+          .map((item, idx) => ({
+            ...item,
+            id: `ai-${options.mode}-${Date.now()}-${idx}`,
+            sourceRef: typeof item.sourceRef === 'string' ? item.sourceRef : 'Baykuş AI Mevzuat',
+          }));
+        if (valid.length > 0) {
+          return { provider: 'gemini', items: valid };
+        }
+      }
+    } catch {
+      // JSON parse hatasında yerel yedek dönülür
+    }
+  }
+
+  return { provider: 'baykus-ai-local', items: [] };
+}

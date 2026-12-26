@@ -16,15 +16,18 @@ import { AuthSession, EducationLevel, UserProfile } from '../types';
 import { ThemePalette } from '../theme';
 import { DEPARTMENT_OPTIONS, TURKISH_CITIES } from '../data/announcements';
 import { PRIVACY_POLICY_URL } from '../config';
+import { SUBSCRIPTION_PLANS, SubscriptionState } from '../components/PaywallModal';
 
 interface ProfileScreenProps {
   profile: UserProfile;
   authSession: AuthSession | null;
+  subscription: SubscriptionState;
   theme: ThemePalette;
   onUpdateProfile: (next: UserProfile) => void;
   onToggleTheme: () => void;
   onOpenOnboarding: () => void;
   onOpenAuth: () => void;
+  onOpenPaywall: () => void;
   onSignOut: () => void;
   onDeleteAccount: () => void;
 }
@@ -32,11 +35,13 @@ interface ProfileScreenProps {
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   profile,
   authSession,
+  subscription,
   theme,
   onUpdateProfile,
   onToggleTheme,
   onOpenOnboarding,
   onOpenAuth,
+  onOpenPaywall,
   onSignOut,
   onDeleteAccount,
 }) => {
@@ -218,6 +223,54 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </View>
         )}
       </View>
+
+      {/* Baykuş Pro Üyelik Paketi Kartı */}
+      <Pressable
+        onPress={onOpenPaywall}
+        style={[
+          styles.card,
+          {
+            backgroundColor: subscription.active ? theme.successSoft : theme.goldSoft,
+            borderColor: subscription.active ? theme.success : '#F5B700',
+            borderWidth: 1.4,
+          },
+        ]}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <View style={{ flex: 1 }}>
+            <Text
+              style={{
+                fontSize: 14,
+                fontWeight: '900',
+                color: subscription.active ? theme.success : theme.goldText,
+              }}
+            >
+              {subscription.active
+                ? `👑 Baykuş Pro Aktif (${
+                    SUBSCRIPTION_PLANS.find((p) => p.id === subscription.planId)?.title || 'Pro'
+                  })`
+                : '👑 Baykuş Pro’ya Geç (Aylık ₺49,90’dan)'}
+            </Text>
+            <Text style={{ fontSize: 11.5, color: theme.text, marginTop: 2, lineHeight: 16 }}>
+              {subscription.active
+                ? 'Tüm toplu mülakat sınavları, sınırsız AI soru üretimi ve Adliye Klavye Pro açık.'
+                : 'Aylık • 3 Aylık • 6 Aylık • Yıllık cüzi paketlerle tüm toplu sınavlar & AI soru üreticiyi aç!'}
+            </Text>
+          </View>
+          <View
+            style={{
+              backgroundColor: '#0B2545',
+              paddingHorizontal: 11,
+              paddingVertical: 7,
+              borderRadius: 10,
+            }}
+          >
+            <Text style={{ color: '#FFD966', fontSize: 11.5, fontWeight: '800' }}>
+              {subscription.active ? 'Paketler' : 'İncele →'}
+            </Text>
+          </View>
+        </View>
+      </Pressable>
 
       {/* Profil Üst Kartı */}
       <View

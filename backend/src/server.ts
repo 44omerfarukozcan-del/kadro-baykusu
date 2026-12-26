@@ -13,6 +13,7 @@ import {
   evaluateInterviewAnswer,
   generateAiDraftPreferences,
   generateCareerCoachReport,
+  generateFreshInterviewQuestions,
   parseRawAnnouncementText,
 } from './aiService.ts';
 import {
@@ -246,6 +247,20 @@ app.post('/api/push/register', (req, res) => {
 });
 
 // --- KADRO AI UÇLARI (Günlük Kota Korumalı) ---
+app.post('/api/ai/interview-questions', aiLimiter, async (req, res) => {
+  const { category, mode, count } = (req.body || {}) as {
+    category?: string;
+    mode?: 'tf' | 'quiz';
+    count?: number;
+  };
+  const result = await generateFreshInterviewQuestions({
+    category: category || 'all',
+    mode: mode === 'quiz' ? 'quiz' : 'tf',
+    count: count || 5,
+  });
+  res.json(result);
+});
+
 app.post('/api/ai/ask', aiLimiter, async (req, res) => {
   const { announcementId, profile, question } = req.body as {
     announcementId?: string;

@@ -7,6 +7,7 @@ import {
   TrackedApplication,
   UserProfile,
 } from '../types';
+import { SubscriptionState } from '../components/PaywallModal';
 
 const KEYS = {
   PROFILE: '@kadrobaykusu/profile_v1',
@@ -18,6 +19,7 @@ const KEYS = {
   THEME: '@kadrobaykusu/theme_v1',
   AUTH_SESSION: '@kadrobaykusu/auth_session_v1',
   GUEST_ACK: '@kadrobaykusu/guest_ack_v1',
+  SUBSCRIPTION: '@kadrobaykusu/subscription_v1',
 };
 
 export interface PersistedAppData {
@@ -30,6 +32,7 @@ export interface PersistedAppData {
   themeMode?: 'light' | 'dark';
   authSession?: AuthSession;
   guestAcknowledged?: boolean;
+  subscription?: SubscriptionState;
 }
 
 export async function loadPersistedData(): Promise<PersistedAppData> {
@@ -55,6 +58,7 @@ export async function loadPersistedData(): Promise<PersistedAppData> {
       themeMode: parse<'light' | 'dark'>(KEYS.THEME),
       authSession: parse<AuthSession>(KEYS.AUTH_SESSION),
       guestAcknowledged: parse<boolean>(KEYS.GUEST_ACK),
+      subscription: parse<SubscriptionState>(KEYS.SUBSCRIPTION),
     };
   } catch {
     return {};
@@ -116,5 +120,11 @@ export async function saveAuthSession(session: AuthSession | null): Promise<void
 export async function saveGuestAcknowledged(ack: boolean): Promise<void> {
   try {
     await AsyncStorage.setItem(KEYS.GUEST_ACK, JSON.stringify(ack));
+  } catch {}
+}
+
+export async function saveSubscription(sub: SubscriptionState): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.SUBSCRIPTION, JSON.stringify(sub));
   } catch {}
 }

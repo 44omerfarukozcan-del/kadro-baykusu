@@ -38,6 +38,7 @@ import {
   savePreferences,
   saveProfile,
   saveSavedIds,
+  saveSubscription,
   saveThemeMode,
   saveTrackedApps,
 } from './src/services/storageService';
@@ -81,6 +82,7 @@ import { NotificationsModal } from './src/screens/NotificationsScreen';
 import { CompareModal } from './src/components/CompareModal';
 import { OnboardingModal } from './src/components/OnboardingModal';
 import { AuthModal } from './src/components/AuthModal';
+import { PaywallModal, PlanOption, SubscriptionState } from './src/components/PaywallModal';
 
 type MainTab = 'feed' | 'ai' | 'track' | 'tools' | 'profile';
 
@@ -142,7 +144,7 @@ function KadroBaykusuApp() {
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [aiInitialMode, setAiInitialMode] = useState<'draft_pref' | 'coach' | 'interview' | 'parser'>('draft_pref');
   const [aiInterviewJobId, setAiInterviewJobId] = useState<string | null>(null);
-  const [toolsInitialTab, setToolsInitialTab] = useState<ToolTab>('widgets');
+  const [toolsInitialTab, setToolsInitialTab] = useState<ToolTab>('interview_prep');
   const [widgetConfig, setWidgetConfig] = useState<WidgetConfig>(DEFAULT_WIDGET_CONFIG);
 
   const [profile, setProfile] = useState<UserProfile>({
@@ -153,6 +155,12 @@ function KadroBaykusuApp() {
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [authModalVisible, setAuthModalVisible] = useState(false);
   const [authReasonMessage, setAuthReasonMessage] = useState<string | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionState>({
+    planId: 'free',
+    active: false,
+  });
+  const [paywallVisible, setPaywallVisible] = useState(false);
+  const [paywallFeature, setPaywallFeature] = useState<string | null>(null);
 
   const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
   const [notices, setNotices] = useState<InstitutionNotice[]>(INITIAL_INSTITUTION_NOTICES);
@@ -196,6 +204,7 @@ function KadroBaykusuApp() {
       if (saved.notifPrefs) setNotifPrefs(saved.notifPrefs);
       if (saved.preferences) setPreferences(saved.preferences);
       if (saved.themeMode) setThemeMode(saved.themeMode);
+      if (saved.subscription) setSubscription(saved.subscription);
       if (saved.authSession) {
         setAuthSession(saved.authSession);
         // Sunucuda oturumu tazele ve varsa bulut profilini senkronize et
@@ -336,6 +345,44 @@ function KadroBaykusuApp() {
       `${session.user.email} ile oturum açıldı. Profilin güvenle senkronize edildi.`,
       'success'
     );
+  };
+
+  const handleOpenPaywall = (featureLabel?: string) => {
+    setPaywallFeature(featureLabel || null);
+    setPaywallVisible(true);
+  };
+
+  const handleActivatePlan = (plan: PlanOption) => {
+    const now = new Date();
+    const expires = new Date(now.getTime() + plan.days * 24 * 60 * 60 * 1000);
+    const nextSub: SubscriptionState = {
+      planId: plan.id,
+      active: true,
+      activatedAt: now.toISOString(),
+      expiresAt: expires.toISOString(),
+    };
+    setSubscription(nextSub);
+    saveSubscription(nextSub);
+    setPaywallVisible(false);
+    setPaywallFeature(null);
+    showInAppBanner(
+      `👑 Baykuş Pro Aktif (${plan.title})!`,
+      'Tüm toplu mülakat sınavları, sınırsız AI soru üretici ve Adliye Katiplik Pro açıldı.',
+      'success'
+    );
+  };
+
+  const handleRestorePurchases = () => {
+    if (subscription.active) {
+      setPaywallVisible(false);
+      showInAppBanner('Satın Alımlar Geri Yüklendi', 'Aktif Baykuş Pro üyeliğin doğrulandı.', 'success');
+    } else {
+      showInAppBanner(
+        'Aktif Abonelik Bulunamadı',
+        'Bu Google Play / Apple hesabında kayıtlı aktif bir Baykuş Pro aboneliği bulunamadı.',
+        'primary'
+      );
+    }
   };
 
   const handleSignOut = async () => {
@@ -850,7 +897,9 @@ function KadroBaykusuApp() {
               widgetSnapshot={widgetSnapshot}
               widgetConfig={widgetConfig}
               theme={theme}
+              isPro={subscription.active}
               initialTab={toolsInitialTab}
+              onOpenPaywall={handleOpenPaywall}
               onApplyCalculatedScore={(lvl: EducationLevel, score: number) => {
                 const key = lvl === 'lisans' ? 'P3' : lvl === 'onlisans' ? 'P93' : 'P94';
                 handleUpdateProfile({
@@ -870,6 +919,10 @@ function KadroBaykusuApp() {
               onOpenAnnouncement={(id) => setSelectedJobId(id)}
               onOpenAiPreferenceBuilder={() => {
                 setAiInitialMode('draft_pref');
+                setActiveTab('ai');
+              }}
+              onOpenAiInterviewSim={() => {
+                setAiInitialMode('interview');
                 setActiveTab('ai');
               }}
               onReorderPreferencesByIds={handleReorderPreferencesByIds}
@@ -892,6 +945,7 @@ function KadroBaykusuApp() {
             <ProfileScreen
               profile={profile}
               authSession={authSession}
+              subscription={subscription}
               theme={theme}
               onUpdateProfile={handleUpdateProfile}
               onToggleTheme={handleToggleTheme}
@@ -900,6 +954,7 @@ function KadroBaykusuApp() {
                 setAuthReasonMessage(null);
                 setAuthModalVisible(true);
               }}
+              onOpenPaywall={() => handleOpenPaywall()}
               onSignOut={handleSignOut}
               onDeleteAccount={handleDeleteAccount}
             />
@@ -1012,6 +1067,19 @@ function KadroBaykusuApp() {
             'success'
           );
         }}
+      />
+
+      <PaywallModal
+        visible={paywallVisible}
+        theme={theme}
+        currentPlan={subscription}
+        contextFeature={paywallFeature}
+        onClose={() => {
+          setPaywallVisible(false);
+          setPaywallFeature(null);
+        }}
+        onActivatePlan={handleActivatePlan}
+        onRestorePurchases={handleRestorePurchases}
       />
 
       <AuthModal

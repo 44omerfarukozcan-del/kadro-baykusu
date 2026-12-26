@@ -47,11 +47,14 @@ eas build -p ios --profile production
 
 ## 3. Google Play & App Store Hazır Mağaza Metinleri
 
-### Uygulama Adı
-`Kadro Baykuşu: KPSS İlan & AI Tercih`
+### App Store (iOS)
+- **Uygulama Adı:** `Kadro Baykuşu`
+- **Alt Başlık (Subtitle — 28/30 krk):** `KPSS İlan, AI & Klavye Testi`
+- **Anahtar Kelimeler (99/100 krk):** `kpss,kamu ilan,memur alımı,zabıt katibi,klavye testi,adliye,belediye,valilik,tercih robotu,işkur,ai`
 
-### Kısa Açıklama (80 Karakter)
-`KPSS, Valilik, Belediye, Adliye 1 kontenjanlı ilanlar ve AI tercih asistanı.`
+### Google Play Store (Android)
+- **Uygulama Adı:** `Kadro Baykuşu` *(veya arama destekli: `Kadro Baykuşu: KPSS & Kamu`)*
+- **Kısa Açıklama (79/80 krk):** `KPSS, Adliye, Valilik ilanları, AI tercih listesi ve Zabıt Katibi klavye testi.`
 
 ### Tam Açıklama (Google Play Government Apps Politikasına %100 Uyumlu)
 > **Kadro Baykuşu** ile Türkiye’deki tüm KPSS (Lisans P3, Önlisans P93, Ortaöğretim P94, A Grubu, EKPSS), Valilik, Kaymakamlık SYDV, Adliye, İlçe/Büyükşehir Belediyesi, İl Özel İdaresi ve İŞKUR alımlarını — **1 kontenjanlık alımlar dahil** — tek yerden takip edin!

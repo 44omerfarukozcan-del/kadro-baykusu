@@ -1,36 +1,191 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemePalette } from '../theme';
 
 interface KeyboardTestPanelProps {
   theme: ThemePalette;
+  isPro?: boolean;
+  onOpenPaywall?: (featureLabel?: string) => void;
 }
+
+interface KeyboardAttempt {
+  id: string;
+  dateLabel: string;
+  passageTitle: string;
+  durationSec: number;
+  keyboardType: 'F' | 'Q';
+  strictPunctuation: boolean;
+  correct: number;
+  wrong: number;
+  wpm: number;
+  errorRate: number;
+  passed: boolean;
+}
+
+const HISTORY_KEY = '@kadrobaykusu/keyboard_history_v1';
 
 const EXAM_PASSAGES = [
   {
-    title: 'Ceza Mahkemesi Duruşma Zaptı',
-    text: 'Mahkememizin açık yargılamasına devam olundu. Sanık müdafii ile katılan vekili duruşma salonunda hazır bulundu. Dosya içerisindeki bilirkişi raporu ve tanık beyanları okunarak taraflara diyecekleri soruldu. Cumhuriyet savcısı esas hakkındaki mütalaasını tekrar ettiğini beyan ederek eksik hususların giderilmesini talep etti. Mahkemece delillerin toplanmış olması ve yargılamanın geldiği aşama dikkate alınarak karar verilmek üzere duruşmanın ertelenmesine oy birliği ile karar verildi. Adalet hizmetlerinin hızlı şeffaf ve tarafsız yürütülmesi hukuk devletinin temel güvencesidir. Zabıt katibi duruşma sırasında söylenen sözleri eksiksiz ve imla kurallarına uygun şekilde tutanağa geçirmekle yükümlüdür.',
+    id: 'cmk',
+    title: 'Ceza Duruşma Zaptı',
+    tag: 'CMK • Resmi',
+    text: 'Mahkememizin açık yargılamasına devam olundu. Sanık müdafii ile katılan vekili duruşma salonunda hazır bulundu. Dosya içerisindeki bilirkişi raporu ve tanık beyanları okunarak taraflara diyecekleri soruldu. Cumhuriyet savcısı esas hakkındaki mütalaasını tekrar ettiğini beyan ederek eksik hususların giderilmesini talep etti. Mahkemece delillerin toplanmış olması ve yargılamanın geldiği aşama dikkate alınarak karar verilmek üzere duruşmanın ertelenmesine oy birliği ile karar verildi. Adalet hizmetlerinin hızlı, şeffaf ve tarafsız yürütülmesi hukuk devletinin temel güvencesidir. Zabıt katibi duruşma sırasında söylenen sözleri eksiksiz ve imla kurallarına uygun şekilde tutanağa geçirmekle yükümlüdür. Dosya içerisindeki tüm müzekkereler kontrol edilerek ilgili kurumlara UYAP üzerinden ivedilikle gönderildi. Taraflara yasal süreler ve istinaf kanun yolu açıkça hatırlatıldı. Karar açıkça okunup usulen anlatıldı.',
   },
   {
-    title: '657 DMK & Kamu Hizmeti Metni',
-    text: 'Devlet memurları Türkiye Cumhuriyeti Anayasasına ve kanunlarına sadakatle bağlı kalmak ve milletin hizmetinde Türk kanunlarını sadakatle uygulamak zorundadır. Kamu hizmetlerinin yürütülmesinde tarafsızlık eşitlik ve kamu yararı ilkeleri daima ön planda tutulur. Memurlar görevlerini dikkat ve itina ile yerine getirmek ve kendilerine teslim edilen devlet malını korumakla sorumludur. Kurum içi iletişimde nezaket kurallarına uyulması vatandaş memnuniyetini doğrudan artırır. Süresi içinde teslim edilen evraklar kayıt altına alınarak ilgili birimlere ivedilikle sevk edilir.',
+    id: 'dmk',
+    title: '657 DMK & Memuriyet',
+    tag: '657 DMK',
+    text: 'Devlet memurları Türkiye Cumhuriyeti Anayasasına ve kanunlarına sadakatle bağlı kalmak ve milletin hizmetinde Türk kanunlarını sadakatle uygulamak zorundadır. Kamu hizmetlerinin yürütülmesinde tarafsızlık, eşitlik ve kamu yararı ilkeleri daima ön planda tutulur. Memurlar görevlerini dikkat ve itina ile yerine getirmek ve kendilerine teslim edilen devlet malını korumakla sorumludur. Kurum içi iletişimde nezaket kurallarına uyulması vatandaş memnuniyetini doğrudan artırır. Süresi içinde teslim edilen evraklar kayıt altına alınarak ilgili birimlere ivedilikle sevk edilir. Devlet memurları herhangi bir siyasi partiye üye olamaz, görevlerini yerine getirirken dil, ırk, cinsiyet, siyasi düşünce, felsefi inanç, din ve mezhep ayrımı yapamazlar. Adaylık süresi bir yıldan az iki yıldan çok olamaz. Temel eğitim, hazırlayıcı eğitim ve staj devrelerini başarıyla tamamlayan adayların asaleti onaylanır.',
+  },
+  {
+    id: 'hmk',
+    title: 'Hukuk Gerekçeli Karar',
+    tag: 'HMK • Hukuk',
+    text: 'Davacı vekili dava dilekçesinde özetle taraflar arasında akdedilen sözleşmeden kaynaklanan alacağın tahsilini ve yargılama giderlerinin karşı tarafa yükletilmesini talep etmiştir. Davalı vekili süresinde sunduğu cevap dilekçesinde zamanaşımı itirazında bulunarak davanın reddini savunmuştur. Ön inceleme duruşmasında uyuşmazlık konuları tespit edilmiş, tarafların sulh olma ihtimalleri sorulmuş ancak sulh sağlanamadığından tahkikat aşamasına geçilmiştir. Dosya kapsamında alınan hesap bilirkişisi raporu denetime elverişli ve gerekçeli bulunmuştur. Toplanan tüm deliller, banka kayıtları ve tanık ifadeleri birlikte değerlendirildiğinde davanın kısmen kabulüne, bakiye talebin reddine karar vermek gerekmiştir. Gerekçeli kararın tebliğinden itibaren iki hafta içinde Bölge Adliye Mahkemesine istinaf başvurusu yapılabileceği hüküm altına alınmıştır.',
+  },
+  {
+    id: 'icra',
+    title: 'İcra & Haciz Tutanağı',
+    tag: 'İİK • İcra',
+    text: 'Alacaklı vekilinin talebi üzerine borçlunun dosya kapsamındaki adresine icra müdür yardımcısı ve zabıt katibi ile birlikte gidildi. Kapı borçlunun hazır bulunması üzerine açıldı, icra memurluğunca geliş amacı ve takip miktarı açıkça bildirildi. Borçlu tarafından ödeme taahhüdünde bulunulmaması üzerine haczi kabil taşınır malların tespitine geçildi. İcra ve İflas Kanunu uyarınca borçlu ve aynı çatı altında yaşayan aile bireyleri için lüzumlu eşyalar haciz dışı bırakıldı. Tespit edilen malların kıymet takdiri yapılarak tutanağa eksiksiz geçirildi ve yediemin olarak güvenli şekilde teslim edildi. Hazır bulunan taraflara tutanağa karşı şikayet hakları ve yedi günlük yasal süreleri hatırlatıldı. Düzenlenen haciz tutanağı okunarak doğruluğu onaylandı ve birlikte imza altına alındı.',
+  },
+  {
+    id: 'anayasa',
+    title: 'Anayasa & Hukuk Devleti',
+    tag: 'Anayasa',
+    text: 'Türkiye Cumhuriyeti toplumun huzuru, milli dayanışma ve adalet anlayışı içinde, insan haklarına saygılı, Atatürk milliyetçiliğine bağlı, demokratik, laik ve sosyal bir hukuk devletidir. Egemenlik kayıtsız şartsız milletindir. Yasama yetkisi Türk Milleti adına Türkiye Büyük Millet Meclisinindir ve bu yetki devredilemez. Yürütme yetkisi ve görevi Cumhurbaşkanı tarafından Anayasaya ve kanunlara uygun olarak kullanılır. Yargı yetkisi Türk Milleti adına bağımsız ve tarafsız mahkemelerce kullanılır. Kanun önünde herkes dil, ırk, renk, cinsiyet, siyasi düşünce ve inanç ayrımı gözetilmeksizin eşittir. Hiçbir kişiye, aileye, zümreye veya sınıfa imtiyaz tanınamaz. Devlet organları ve idare makamları bütün işlemlerinde kanun önünde eşitlik ilkesine uygun olarak hareket etmek zorundadır.',
+  },
+  {
+    id: 'idare',
+    title: 'İdare Mahkemesi Savunma',
+    tag: 'İYUK • İdare',
+    text: 'İdari işlemler yetki, şekil, sebep, konu ve maksat yönlerinden biri ile hukuka aykırı olduklarından dolayı iptalleri için menfaatleri ihlal edilenler tarafından açılan davalara iptal davası denir. İdari eylem ve işlemlerden dolayı kişisel hakları doğrudan muhtel olanlar tarafından açılan davalara ise tam yargı davası adı verilir. İdari yargı yetkisi idari eylem ve işlemlerin hukuka uygunluğunun denetimi ile sınırlıdır; yerindelik denetimi yapılamaz. Dava açma süresi özel kanunlarında ayrı süre gösterilmeyen hallerde Danıştayda ve idare mahkemelerinde altmış, vergi mahkemelerinde otuz gündür. İdarenin her türlü eylem ve işlemlerine karşı yargı yolu açıktır. Yürütmenin durdurulması kararı verilebilmesi için idari işlemin uygulanması halinde telafisi güç veya imkansız zararların doğması ve işlemin açıkça hukuka aykırı olması şartları birlikte aranır.',
   },
 ];
 
-export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({ theme }) => {
+function normalizeWord(word: string, strictPunctuation: boolean): string {
+  if (strictPunctuation) return word.trim();
+  return word
+    .trim()
+    .toLocaleLowerCase('tr-TR')
+    .replace(/[.,;:!?"'()[\]{}«»…–—-]/g, '');
+}
+
+export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({
+  theme,
+  isPro = false,
+  onOpenPaywall,
+}) => {
   const [passageIdx, setPassageIdx] = useState(0);
-  const [durationSec, setDurationSec] = useState<180 | 60>(180);
-  const [keyboardType, setKeyboardType] = useState<'F' | 'Q'>('Q');
+  const [customMode, setCustomMode] = useState(false);
+  const [customText, setCustomText] = useState(
+    'Adalet Bakanlığı zabıt katipliği uygulama sınavında adayların üç dakika içerisinde en az doksan doğru kelime yazması gerekmektedir. Düzenli pratik ile hızınızı ve doğruluğunuzu her gün artırabilirsiniz.'
+  );
+  const [durationSec, setDurationSec] = useState<60 | 180 | 300>(180);
+  const [keyboardType, setKeyboardType] = useState<'F' | 'Q'>('F');
+  const [strictPunctuation, setStrictPunctuation] = useState(false);
   const [typed, setTyped] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(180);
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [history, setHistory] = useState<KeyboardAttempt[]>([]);
+  const [showMistakes, setShowMistakes] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(HISTORY_KEY);
+        if (raw) setHistory(JSON.parse(raw) as KeyboardAttempt[]);
+      } catch {}
+    })();
+  }, []);
+
+  const activeText = customMode ? customText : EXAM_PASSAGES[passageIdx].text;
+  const activeTitle = customMode ? 'Özel Çalışma Metni' : EXAM_PASSAGES[passageIdx].title;
 
   const targetWords = useMemo(
-    () => EXAM_PASSAGES[passageIdx].text.split(/\s+/).filter(Boolean),
-    [passageIdx]
+    () => activeText.trim().split(/\s+/).filter(Boolean),
+    [activeText]
   );
+
+  // Canlı kelime karşılaştırması
+  const analysis = useMemo(() => {
+    const endsWithSpace = /\s$/.test(typed);
+    const typedTokens = typed.trim() ? typed.trim().split(/\s+/) : [];
+    const committedCount = endsWithSpace ? typedTokens.length : Math.max(0, typedTokens.length - 1);
+    const activeIndex = endsWithSpace ? typedTokens.length : Math.max(0, typedTokens.length - 1);
+
+    let correct = 0;
+    let wrong = 0;
+    const statuses: Array<'pending' | 'active' | 'correct' | 'wrong'> = targetWords.map(() => 'pending');
+    const mistakes: Array<{ idx: number; expected: string; got: string }> = [];
+
+    const evalCount = finished ? typedTokens.length : committedCount;
+    for (let i = 0; i < Math.min(evalCount, targetWords.length); i++) {
+      const exp = normalizeWord(targetWords[i], strictPunctuation);
+      const got = normalizeWord(typedTokens[i], strictPunctuation);
+      if (exp === got) {
+        correct += 1;
+        statuses[i] = 'correct';
+      } else {
+        wrong += 1;
+        statuses[i] = 'wrong';
+        mistakes.push({ idx: i + 1, expected: targetWords[i], got: typedTokens[i] });
+      }
+    }
+
+    if (!finished && activeIndex < targetWords.length) {
+      statuses[activeIndex] = 'active';
+    }
+
+    const total = correct + wrong;
+    const errorRate = total > 0 ? Math.round((wrong / total) * 100) : 0;
+    const accuracy = total > 0 ? Math.round((correct / total) * 100) : 100;
+    const elapsedSec = Math.max(1, durationSec - secondsLeft);
+    const wpm = Math.round((correct / elapsedSec) * 60);
+    const requiredWords = durationSec === 180 ? 90 : durationSec === 300 ? 150 : 30;
+    const barPercent = Math.min(100, Math.round((correct / requiredWords) * 100));
+    const passed = correct >= requiredWords && errorRate <= 40;
+
+    return {
+      correct,
+      wrong,
+      total,
+      errorRate,
+      accuracy,
+      wpm,
+      requiredWords,
+      barPercent,
+      passed,
+      statuses,
+      mistakes,
+      activeIndex,
+    };
+  }, [typed, targetWords, strictPunctuation, finished, durationSec, secondsLeft]);
+
+  const recordAttempt = (snapshot: typeof analysis) => {
+    if (snapshot.total === 0) return;
+    const entry: KeyboardAttempt = {
+      id: `kb-${Date.now()}`,
+      dateLabel: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+      passageTitle: activeTitle,
+      durationSec,
+      keyboardType,
+      strictPunctuation,
+      correct: snapshot.correct,
+      wrong: snapshot.wrong,
+      wpm: snapshot.wpm,
+      errorRate: snapshot.errorRate,
+      passed: snapshot.passed,
+    };
+    setHistory((prev) => {
+      const next = [entry, ...prev].slice(0, 10);
+      AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!running || finished) return;
@@ -48,13 +203,23 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({ theme }) =
     return () => clearInterval(id);
   }, [running, finished]);
 
-  const resetTest = (nextDur = durationSec, nextPassage = passageIdx) => {
+  // Süre sıfırlanarak bittiğinde otomatik kaydet
+  useEffect(() => {
+    if (finished && secondsLeft === 0 && analysis.total > 0) {
+      recordAttempt(analysis);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished, secondsLeft]);
+
+  const resetTest = (nextDur = durationSec, nextPassage = passageIdx, nextCustom = customMode) => {
     setDurationSec(nextDur);
     setPassageIdx(nextPassage);
+    setCustomMode(nextCustom);
     setTyped('');
     setSecondsLeft(nextDur);
     setRunning(false);
     setFinished(false);
+    setShowMistakes(false);
   };
 
   const handleTyping = (val: string) => {
@@ -63,196 +228,480 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({ theme }) =
     setTyped(val);
   };
 
-  const stats = useMemo(() => {
-    const typedWords = typed.trim().split(/\s+/).filter(Boolean);
-    let correct = 0;
-    let wrong = 0;
-    for (let i = 0; i < typedWords.length; i++) {
-      if (typedWords[i] === targetWords[i]) correct += 1;
-      else wrong += 1;
-    }
-    const total = typedWords.length;
-    const errorRate = total > 0 ? Math.round((wrong / total) * 100) : 0;
-    const elapsedSec = Math.max(1, durationSec - secondsLeft);
-    const wpm = Math.round((correct / elapsedSec) * 60);
-    const requiredWords = durationSec === 180 ? 90 : 30;
-    const passed = correct >= requiredWords && errorRate <= 40;
-    return { correct, wrong, total, errorRate, wpm, requiredWords, passed };
-  }, [typed, targetWords, durationSec, secondsLeft]);
+  const handleManualFinish = () => {
+    setRunning(false);
+    setFinished(true);
+    setTimeout(() => recordAttempt(analysis), 20);
+  };
+
+  const bestCorrect = useMemo(
+    () => history.reduce((max, h) => Math.max(max, h.correct), 0),
+    [history]
+  );
+  const bestWpm = useMemo(
+    () => history.reduce((max, h) => Math.max(max, h.wpm), 0),
+    [history]
+  );
 
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const ss = String(secondsLeft % 60).padStart(2, '0');
 
   return (
-    <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-      <View style={styles.headRow}>
-        <Text style={[styles.title, { color: theme.text }]}>
-          ⌨️ Adliye Zabıt Katibi Klavye Hız Testi
-        </Text>
-        <View
-          style={[
-            styles.timerPill,
-            { backgroundColor: secondsLeft <= 15 ? theme.dangerSoft : theme.primarySoft },
-          ]}
-        >
-          <Text
-            style={{
-              fontSize: 14,
-              fontWeight: '900',
-              color: secondsLeft <= 15 ? theme.danger : theme.primary,
-            }}
+    <View style={{ gap: 12 }}>
+      {/* Üst Baykuş Katiplik Başlık & Kişisel Rekor Kartı */}
+      <View
+        style={[
+          styles.heroBanner,
+          { backgroundColor: theme.navy, borderColor: 'rgba(245, 183, 0, 0.45)' },
+        ]}
+      >
+        <View style={styles.headRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: '#FFD966', fontSize: 15.5, fontWeight: '900' }}>
+              ⌨️ Adliye Zabıt Katibi Klavye Pro
+            </Text>
+            <Text style={{ color: '#CBD5E1', fontSize: 11.5, marginTop: 2 }}>
+              Adalet Bakanlığı Yönetmeliği • 3 Dk 90+ Doğru Kelime & %40 Hata Kalkanı
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.timerPill,
+              {
+                backgroundColor:
+                  secondsLeft <= 15 && running ? '#DC2626' : 'rgba(245, 183, 0, 0.18)',
+                borderColor: secondsLeft <= 15 && running ? '#FCA5A5' : '#F5B700',
+              },
+            ]}
           >
-            {mm}:{ss}
-          </Text>
+            <Text
+              style={{
+                fontSize: 16,
+                fontWeight: '900',
+                color: secondsLeft <= 15 && running ? '#FFFFFF' : '#FFD966',
+              }}
+            >
+              {mm}:{ss}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.recordRow}>
+          <View style={styles.recordPill}>
+            <Text style={styles.recordNum}>{bestCorrect}</Text>
+            <Text style={styles.recordLbl}>Rekor Kelime</Text>
+          </View>
+          <View style={styles.recordPill}>
+            <Text style={styles.recordNum}>{bestWpm}</Text>
+            <Text style={styles.recordLbl}>En İyi WPM</Text>
+          </View>
+          <View style={styles.recordPill}>
+            <Text style={styles.recordNum}>{history.length}</Text>
+            <Text style={styles.recordLbl}>Toplam Deneme</Text>
+          </View>
         </View>
       </View>
 
-      <Text style={[styles.sub, { color: theme.textMuted }]}>
-        Adalet Bakanlığı kuralı: 3 dakikada en az 90 doğru kelime ve %40 altı hata oranı gerekir. Yazmaya başladığın an sayaç otomatik başlar!
-      </Text>
+      {/* Ana Test Kartı */}
+      <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+        {/* Süre, F/Q ve İmla Ayarları */}
+        <View style={styles.controlsRow}>
+          {(
+            [
+              [60, '1 Dk Isınma'],
+              [180, '3 Dk Resmi (90+)'],
+              [300, '5 Dk Maraton'],
+            ] as Array<[60 | 180 | 300, string]>
+          ).map(([sec, lbl]) => {
+            const active = durationSec === sec;
+            return (
+              <Pressable
+                key={sec}
+                onPress={() => resetTest(sec, passageIdx, customMode)}
+                style={[
+                  styles.chip,
+                  { backgroundColor: active ? theme.primary : theme.surfaceAlt },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: '800',
+                    color: active ? '#FFFFFF' : theme.textMuted,
+                  }}
+                >
+                  {lbl}
+                </Text>
+              </Pressable>
+            );
+          })}
 
-      {/* Süre & Klavye Seçicileri */}
-      <View style={styles.controlsRow}>
-        <Pressable
-          onPress={() => resetTest(180, passageIdx)}
-          style={[
-            styles.chip,
-            { backgroundColor: durationSec === 180 ? theme.primary : theme.surfaceAlt },
-          ]}
-        >
-          <Text style={{ fontSize: 11.5, fontWeight: '800', color: durationSec === 180 ? '#FFFFFF' : theme.textMuted }}>
-            Resmi (3 Dk • 90 Kl.)
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => resetTest(60, passageIdx)}
-          style={[
-            styles.chip,
-            { backgroundColor: durationSec === 60 ? theme.primary : theme.surfaceAlt },
-          ]}
-        >
-          <Text style={{ fontSize: 11.5, fontWeight: '800', color: durationSec === 60 ? '#FFFFFF' : theme.textMuted }}>
-            Hızlı (1 Dk • 30 Kl.)
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setKeyboardType((k) => (k === 'F' ? 'Q' : 'F'))}
-          style={[styles.chip, { backgroundColor: theme.accentSoft }]}
-        >
-          <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.accent }}>
-            {keyboardType} Klavye
-          </Text>
-        </Pressable>
-      </View>
-
-      {/* Metin Seçimi */}
-      <View style={styles.controlsRow}>
-        {EXAM_PASSAGES.map((p, idx) => (
           <Pressable
-            key={p.title}
-            onPress={() => resetTest(durationSec, idx)}
+            onPress={() => setKeyboardType((k) => (k === 'F' ? 'Q' : 'F'))}
+            style={[styles.chip, { backgroundColor: theme.goldSoft, borderWidth: 1, borderColor: theme.gold }]}
+          >
+            <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.goldText }}>
+              ⌨️ {keyboardType} Klavye
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setStrictPunctuation((v) => !v)}
+            style={[
+              styles.chip,
+              {
+                backgroundColor: strictPunctuation ? theme.warningSoft : theme.accentSoft,
+                borderWidth: 1,
+                borderColor: strictPunctuation ? theme.warning : theme.accent,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                fontSize: 11.5,
+                fontWeight: '800',
+                color: strictPunctuation ? theme.warning : theme.accent,
+              }}
+            >
+              {strictPunctuation ? 'İmlalı (Birebir)' : 'İmlasız (Standart)'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* 6 Resmi Metin + Özel Metin Seçici (İlk 2 ücretsiz, diğer 4 + Özel Metin Pro) */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+          {EXAM_PASSAGES.map((p, idx) => {
+            const active = !customMode && passageIdx === idx;
+            const locked = idx >= 2 && !isPro;
+            return (
+              <Pressable
+                key={p.id}
+                onPress={() => {
+                  if (locked && onOpenPaywall) {
+                    onOpenPaywall(`Adliye Katiplik Pro: ${p.title}`);
+                    return;
+                  }
+                  resetTest(durationSec, idx, false);
+                }}
+                style={[
+                  styles.chip,
+                  {
+                    borderWidth: 1,
+                    borderColor: active ? theme.primary : locked ? theme.gold : theme.border,
+                    backgroundColor: active ? theme.primarySoft : theme.surface,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: active ? '800' : '600',
+                    color: active ? theme.primary : theme.textMuted,
+                  }}
+                >
+                  {locked ? '👑 ' : ''}{p.title}
+                </Text>
+              </Pressable>
+            );
+          })}
+          <Pressable
+            onPress={() => {
+              if (!isPro && onOpenPaywall) {
+                onOpenPaywall('Kendi Metnini Yapıştır (Katiplik Pro)');
+                return;
+              }
+              resetTest(durationSec, passageIdx, true);
+            }}
             style={[
               styles.chip,
               {
                 borderWidth: 1,
-                borderColor: passageIdx === idx ? theme.primary : theme.border,
-                backgroundColor: passageIdx === idx ? theme.primarySoft : theme.surface,
+                borderColor: customMode ? theme.gold : theme.border,
+                backgroundColor: customMode ? theme.goldSoft : theme.surface,
               },
             ]}
           >
-            <Text style={{ fontSize: 11.5, fontWeight: '700', color: passageIdx === idx ? theme.primary : theme.textMuted }}>
-              {p.title}
+            <Text
+              style={{
+                fontSize: 11.5,
+                fontWeight: '800',
+                color: customMode ? theme.goldText : theme.textMuted,
+              }}
+            >
+              {!isPro ? '👑 ' : ''}✍️ Kendi Metnim
             </Text>
           </Pressable>
-        ))}
-      </View>
+        </ScrollView>
 
-      {/* İmla Metni */}
-      <View style={[styles.passageBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
-        <Text style={[styles.passageText, { color: theme.text }]}>
-          {EXAM_PASSAGES[passageIdx].text}
-        </Text>
-      </View>
+        {customMode && !running && (
+          <TextInput
+            value={customText}
+            onChangeText={setCustomText}
+            placeholder="Çalışmak istediğin resmi tutanak veya sınav metnini buraya yapıştır..."
+            placeholderTextColor={theme.textMuted}
+            multiline
+            style={[
+              styles.customInput,
+              { backgroundColor: theme.bg, borderColor: theme.gold, color: theme.text },
+            ]}
+          />
+        )}
 
-      {/* Yazma Alanı */}
-      <TextInput
-        value={typed}
-        onChangeText={handleTyping}
-        placeholder="Yukarıdaki resmi duruşma metnini buraya yazmaya başla..."
-        placeholderTextColor={theme.textMuted}
-        multiline
-        editable={!finished}
-        autoCorrect={false}
-        style={[
-          styles.inputArea,
-          { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text },
-        ]}
-      />
-
-      {/* Canlı Metrikler */}
-      <View style={styles.statsRow}>
-        <View style={[styles.statBox, { backgroundColor: theme.successSoft }]}>
-          <Text style={{ fontSize: 18, fontWeight: '900', color: theme.success }}>{stats.correct}</Text>
-          <Text style={{ fontSize: 11, fontWeight: '700', color: theme.success }}>Doğru Kelime</Text>
+        {/* 90 Kelime Barajı Canlı İlerleme Çubuğu */}
+        <View style={{ gap: 4 }}>
+          <View style={styles.progressHead}>
+            <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.textMuted }}>
+              Hedef Baraj: {analysis.correct} / {analysis.requiredWords} doğru kelime
+            </Text>
+            <Text
+              style={{
+                fontSize: 11.5,
+                fontWeight: '900',
+                color: analysis.correct >= analysis.requiredWords ? theme.success : theme.primary,
+              }}
+            >
+              {analysis.correct >= analysis.requiredWords
+                ? '🎉 BARAJ GEÇİLDİ!'
+                : `%${analysis.barPercent}`}
+            </Text>
+          </View>
+          <View style={[styles.progressTrack, { backgroundColor: theme.surfaceAlt }]}>
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${analysis.barPercent}%`,
+                  backgroundColor:
+                    analysis.errorRate > 40
+                      ? theme.danger
+                      : analysis.correct >= analysis.requiredWords
+                        ? theme.success
+                        : '#F5B700',
+                },
+              ]}
+            />
+          </View>
         </View>
-        <View style={[styles.statBox, { backgroundColor: theme.dangerSoft }]}>
-          <Text style={{ fontSize: 18, fontWeight: '900', color: theme.danger }}>{stats.wrong}</Text>
-          <Text style={{ fontSize: 11, fontWeight: '700', color: theme.danger }}>
-            Yanlış (%{stats.errorRate})
+
+        {/* Canlı Kelime-Kelime Renklendirmeli Metin Kutusu */}
+        <View style={[styles.passageBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+          <Text style={[styles.passageText, { color: theme.text }]}>
+            {targetWords.map((w, i) => {
+              const st = analysis.statuses[i];
+              return (
+                <Text
+                  key={`${i}-${w}`}
+                  style={
+                    st === 'correct'
+                      ? { color: theme.success, fontWeight: '700' }
+                      : st === 'wrong'
+                        ? {
+                            color: theme.danger,
+                            fontWeight: '800',
+                            textDecorationLine: 'underline',
+                          }
+                        : st === 'active'
+                          ? {
+                              backgroundColor: '#F5B700',
+                              color: '#0B2545',
+                              fontWeight: '900',
+                            }
+                          : { color: theme.textMuted }
+                  }
+                >
+                  {w}{' '}
+                </Text>
+              );
+            })}
           </Text>
         </View>
-        <View style={[styles.statBox, { backgroundColor: theme.primarySoft }]}>
-          <Text style={{ fontSize: 18, fontWeight: '900', color: theme.primary }}>{stats.wpm}</Text>
-          <Text style={{ fontSize: 11, fontWeight: '700', color: theme.primary }}>Kelime / Dk</Text>
-        </View>
-      </View>
 
-      {/* Butonlar */}
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Pressable
-          onPress={() => {
-            setRunning(false);
-            setFinished(true);
-          }}
-          style={[styles.btn, { backgroundColor: theme.primary, flex: 1 }]}
-        >
-          <Ionicons name="checkmark-done" size={16} color="#FFFFFF" />
-          <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>Bitir & Değerlendir</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => resetTest(durationSec, passageIdx)}
-          style={[styles.btn, { backgroundColor: theme.surfaceAlt, paddingHorizontal: 14 }]}
-        >
-          <Ionicons name="refresh" size={16} color={theme.text} />
-        </Pressable>
-      </View>
-
-      {finished && (
-        <View
+        {/* Yazma Alanı */}
+        <TextInput
+          value={typed}
+          onChangeText={handleTyping}
+          placeholder="Yazmaya başladığın an sayaç otomatik başlar; her kelime sonunda boşluk (Space) bırak..."
+          placeholderTextColor={theme.textMuted}
+          multiline
+          editable={!finished}
+          autoCorrect={false}
+          autoCapitalize="none"
           style={[
-            styles.verdictBox,
+            styles.inputArea,
             {
-              backgroundColor: stats.passed ? theme.successSoft : theme.warningSoft,
-              borderColor: stats.passed ? theme.success : theme.warning,
+              backgroundColor: theme.bg,
+              borderColor: running ? '#F5B700' : theme.border,
+              color: theme.text,
             },
           ]}
-        >
-          <Text
+        />
+
+        {/* Canlı 4 Metrik */}
+        <View style={styles.statsRow}>
+          <View style={[styles.statBox, { backgroundColor: theme.successSoft }]}>
+            <Text style={{ fontSize: 17, fontWeight: '900', color: theme.success }}>{analysis.correct}</Text>
+            <Text style={{ fontSize: 10.5, fontWeight: '700', color: theme.success }}>Doğru</Text>
+          </View>
+          <View style={[styles.statBox, { backgroundColor: theme.dangerSoft }]}>
+            <Text style={{ fontSize: 17, fontWeight: '900', color: theme.danger }}>{analysis.wrong}</Text>
+            <Text style={{ fontSize: 10.5, fontWeight: '700', color: theme.danger }}>
+              Hata (%{analysis.errorRate})
+            </Text>
+          </View>
+          <View style={[styles.statBox, { backgroundColor: theme.primarySoft }]}>
+            <Text style={{ fontSize: 17, fontWeight: '900', color: theme.primary }}>{analysis.wpm}</Text>
+            <Text style={{ fontSize: 10.5, fontWeight: '700', color: theme.primary }}>Kelime/Dk</Text>
+          </View>
+          <View style={[styles.statBox, { backgroundColor: theme.goldSoft }]}>
+            <Text style={{ fontSize: 17, fontWeight: '900', color: theme.goldText }}>%{analysis.accuracy}</Text>
+            <Text style={{ fontSize: 10.5, fontWeight: '700', color: theme.goldText }}>Doğruluk</Text>
+          </View>
+        </View>
+
+        {analysis.errorRate > 30 && analysis.total >= 5 && (
+          <View
             style={{
-              fontSize: 13.5,
-              fontWeight: '900',
-              color: stats.passed ? theme.success : theme.warning,
+              backgroundColor: analysis.errorRate > 40 ? theme.dangerSoft : theme.warningSoft,
+              borderRadius: 10,
+              padding: 9,
             }}
           >
-            {stats.passed
-              ? `✅ TEBRİKLER! ${stats.requiredWords} Kelime Barajını Geçtin (${keyboardType} Klavye)`
-              : `⚠️ Baraj Altı (${stats.correct}/${stats.requiredWords} Doğru Kelime)`}
-          </Text>
-          <Text style={{ fontSize: 12, color: theme.text, marginTop: 3, lineHeight: 17 }}>
-            {stats.errorRate > 40
-              ? 'Hata oranın %40 sınırını aştı — Adalet Bakanlığı sınavında doğruluk en az hız kadar önemlidir.'
-              : `Hızın dakikada ${stats.wpm} kelime, hata oranın %${stats.errorRate}. Günde 15 dakika çalışarak rahatlıkla 110+ kelimeye çıkabilirsin!`}
-          </Text>
+            <Text
+              style={{
+                fontSize: 11.5,
+                fontWeight: '800',
+                color: analysis.errorRate > 40 ? theme.danger : theme.warning,
+              }}
+            >
+              {analysis.errorRate > 40
+                ? '🚨 Dikkat: Hata oranın %40 yönetmelik sınırını aştı! Biraz yavaşlayıp hatasız yazmaya odaklan.'
+                : '⚠️ Hata oranın %30 üstüne çıktı (%40 üstü sınavda elenme sebebidir).'}
+            </Text>
+          </View>
+        )}
+
+        {/* Aksiyon Butonları */}
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Pressable
+            onPress={handleManualFinish}
+            disabled={finished}
+            style={[
+              styles.btn,
+              { backgroundColor: finished ? theme.border : theme.primary, flex: 1 },
+            ]}
+          >
+            <Ionicons name="checkmark-done" size={16} color="#FFFFFF" />
+            <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
+              Bitir & Karne Çıkar
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => resetTest(durationSec, passageIdx, customMode)}
+            style={[styles.btn, { backgroundColor: theme.surfaceAlt, paddingHorizontal: 14 }]}
+          >
+            <Ionicons name="refresh" size={16} color={theme.text} />
+          </Pressable>
+        </View>
+
+        {/* Sınav Sonucu & Hata Analizi */}
+        {finished && (
+          <View
+            style={[
+              styles.verdictBox,
+              {
+                backgroundColor: analysis.passed ? theme.successSoft : theme.warningSoft,
+                borderColor: analysis.passed ? theme.success : theme.warning,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                fontSize: 13.5,
+                fontWeight: '900',
+                color: analysis.passed ? theme.success : theme.warning,
+              }}
+            >
+              {analysis.passed
+                ? `✅ TEBRİKLER! ${analysis.requiredWords} Kelime Barajını Geçtin (${keyboardType} Klavye)`
+                : `⚠️ Baraj Altı (${analysis.correct}/${analysis.requiredWords} Doğru Kelime)`}
+            </Text>
+            <Text style={{ fontSize: 12, color: theme.text, marginTop: 3, lineHeight: 17 }}>
+              Net Hız: {analysis.wpm} kelime/dk • Doğruluk: %{analysis.accuracy} • Hata Oranı: %{analysis.errorRate}.
+              {analysis.errorRate > 40
+                ? ' Adalet Bakanlığı kuralına göre hata oranını %40 altına çekmelisin.'
+                : ' Günde 15 dakika düzenli tekrar ile 110+ kelime bandına rahatlıkla çıkabilirsin.'}
+            </Text>
+
+            {analysis.mistakes.length > 0 && (
+              <Pressable
+                onPress={() => setShowMistakes((v) => !v)}
+                style={{ marginTop: 8 }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.primary }}>
+                  {showMistakes
+                    ? '▲ Hatalı Kelimeleri Gizle'
+                    : `🔍 Hatalı Yazılan ${analysis.mistakes.length} Kelimeyi İncele`}
+                </Text>
+              </Pressable>
+            )}
+
+            {showMistakes && analysis.mistakes.length > 0 && (
+              <View style={{ marginTop: 6, gap: 4 }}>
+                {analysis.mistakes.slice(0, 12).map((m) => (
+                  <Text key={m.idx} style={{ fontSize: 11.5, color: theme.text }}>
+                    #{m.idx}. Doğrusu:{' '}
+                    <Text style={{ fontWeight: '800', color: theme.success }}>{m.expected}</Text> →
+                    Yazılan:{' '}
+                    <Text style={{ fontWeight: '800', color: theme.danger }}>{m.got}</Text>
+                  </Text>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+
+      {/* Son Denemeler & Gelişim Geçmişi */}
+      {history.length > 0 && (
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <View style={styles.headRow}>
+            <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.text }}>
+              📈 Son Klavye Denemelerin
+            </Text>
+            <Pressable
+              onPress={() => {
+                setHistory([]);
+                AsyncStorage.removeItem(HISTORY_KEY).catch(() => {});
+              }}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.textMuted }}>Temizle</Text>
+            </Pressable>
+          </View>
+          {history.slice(0, 5).map((h) => (
+            <View
+              key={h.id}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingVertical: 7,
+                borderTopWidth: 1,
+                borderTopColor: theme.border,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 12, fontWeight: '800', color: theme.text }} numberOfLines={1}>
+                  {h.passed ? '✅' : '⏳'} {h.passageTitle} ({h.keyboardType})
+                </Text>
+                <Text style={{ fontSize: 11, color: theme.textMuted }}>
+                  {h.dateLabel} • {Math.round(h.durationSec / 60)} dk • Hata %{h.errorRate}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 13, fontWeight: '900', color: theme.primary }}>
+                {h.correct} kl. ({h.wpm} WPM)
+              </Text>
+            </View>
+          ))}
         </View>
       )}
     </View>
@@ -260,25 +709,66 @@ export const KeyboardTestPanel: React.FC<KeyboardTestPanelProps> = ({ theme }) =
 };
 
 const styles = StyleSheet.create({
+  heroBanner: {
+    borderRadius: 16,
+    borderWidth: 1.2,
+    padding: 14,
+    gap: 10,
+  },
+  recordRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  recordPill: {
+    flex: 1,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 10,
+    paddingVertical: 7,
+    alignItems: 'center',
+  },
+  recordNum: {
+    color: '#FFD966',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  recordLbl: {
+    color: '#CBD5E1',
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
   card: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 10 },
-  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { fontSize: 15, fontWeight: '800', flex: 1 },
-  timerPill: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 10 },
-  sub: { fontSize: 12, lineHeight: 17 },
+  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  timerPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 11,
+    borderWidth: 1.2,
+  },
   controlsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 9 },
-  passageBox: { borderRadius: 12, borderWidth: 1, padding: 11 },
-  passageText: { fontSize: 12.5, lineHeight: 19 },
-  inputArea: {
+  customInput: {
     borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    minHeight: 70,
+    fontSize: 12.5,
+    textAlignVertical: 'top',
+  },
+  progressHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  progressTrack: { height: 8, borderRadius: 999, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 999 },
+  passageBox: { borderRadius: 12, borderWidth: 1, padding: 11, maxHeight: 170 },
+  passageText: { fontSize: 13, lineHeight: 21 },
+  inputArea: {
+    borderWidth: 1.4,
     borderRadius: 12,
     padding: 11,
     minHeight: 92,
-    fontSize: 13,
+    fontSize: 13.5,
     textAlignVertical: 'top',
   },
-  statsRow: { flexDirection: 'row', gap: 8 },
-  statBox: { flex: 1, borderRadius: 11, paddingVertical: 9, alignItems: 'center' },
+  statsRow: { flexDirection: 'row', gap: 6 },
+  statBox: { flex: 1, borderRadius: 11, paddingVertical: 8, alignItems: 'center' },
   btn: {
     flexDirection: 'row',
     alignItems: 'center',

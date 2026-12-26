@@ -27,12 +27,14 @@ import { WidgetConfig, WidgetLiveSnapshot } from '../services/widgetBridge';
 import { BranchRankPanel } from '../components/BranchRankPanel';
 import { KeyboardTestPanel } from '../components/KeyboardTestPanel';
 import { WidgetStudioPanel } from '../components/WidgetStudioPanel';
+import { InterviewPrepPanel } from '../components/InterviewPrepPanel';
 
 export type ToolTab =
-  | 'calculator'
-  | 'widgets'
-  | 'branch'
+  | 'interview_prep'
   | 'keyboard'
+  | 'widgets'
+  | 'calculator'
+  | 'branch'
   | 'tercih'
   | 'codes'
   | 'salary'
@@ -46,13 +48,16 @@ interface ToolsScreenProps {
   widgetSnapshot: WidgetLiveSnapshot;
   widgetConfig: WidgetConfig;
   theme: ThemePalette;
+  isPro: boolean;
   initialTab?: ToolTab;
+  onOpenPaywall: (featureLabel?: string) => void;
   onApplyCalculatedScore: (level: EducationLevel, score: number) => void;
   onMovePreference: (idx: number, dir: -1 | 1) => void;
   onRemovePreference: (announcementId: string) => void;
   onAddPreference: (announcementId: string) => void;
   onOpenAnnouncement: (id: string) => void;
   onOpenAiPreferenceBuilder: () => void;
+  onOpenAiInterviewSim?: () => void;
   onReorderPreferencesByIds: (orderedIds: string[]) => void;
   onUpdateWidgetConfig: (next: WidgetConfig) => void;
   onSyncWidgetNow: () => void;
@@ -68,13 +73,16 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   widgetSnapshot,
   widgetConfig,
   theme,
-  initialTab = 'calculator',
+  isPro,
+  initialTab = 'interview_prep',
+  onOpenPaywall,
   onApplyCalculatedScore,
   onMovePreference,
   onRemovePreference,
   onAddPreference,
   onOpenAnnouncement,
   onOpenAiPreferenceBuilder,
+  onOpenAiInterviewSim,
   onReorderPreferencesByIds,
   onUpdateWidgetConfig,
   onSyncWidgetNow,
@@ -140,10 +148,11 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
   const centralAnnouncements = announcements.filter((a) => a.isCentralAtama);
 
   const tabs: Array<{ key: ToolTab; label: string }> = [
+    { key: 'interview_prep', label: '🎯 Mülakat Hazırlık' },
+    { key: 'keyboard', label: '⌨️ Katiplik Pro' },
     { key: 'widgets', label: "📱 Widget'lar" },
     { key: 'calculator', label: '🧮 Puan Hesapla' },
     { key: 'branch', label: '📊 Branş Sırası' },
-    { key: 'keyboard', label: '⌨️ Klavye Testi' },
     { key: 'tercih', label: `📋 30'lu Tercih (${preferences.length})` },
     { key: 'codes', label: '📖 Nitelik Kodları' },
     { key: 'salary', label: '💰 2026 Maaş' },
@@ -185,6 +194,16 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
           );
         })}
       </ScrollView>
+
+      {/* --- 0A. GENEL KAMU MÜLAKATI HAZIRLIK (D/Y, TEST, TOPLU SINAV, HATA DEFTERİ) --- */}
+      {toolTab === 'interview_prep' && (
+        <InterviewPrepPanel
+          theme={theme}
+          isPro={isPro}
+          onOpenPaywall={onOpenPaywall}
+          onLaunchAiInterviewSim={onOpenAiInterviewSim}
+        />
+      )}
 
       {/* --- 0. ANA EKRAN & KİLİT EKRANI WİDGET STÜDYOSU --- */}
       {toolTab === 'widgets' && (
@@ -327,7 +346,13 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
       {toolTab === 'branch' && <BranchRankPanel profile={profile} theme={theme} />}
 
       {/* --- 1C. ADLİYE ZABIT KATİBİ 3 DK KLAVYE HIZ TESTİ --- */}
-      {toolTab === 'keyboard' && <KeyboardTestPanel theme={theme} />}
+      {toolTab === 'keyboard' && (
+        <KeyboardTestPanel
+          theme={theme}
+          isPro={isPro}
+          onOpenPaywall={onOpenPaywall}
+        />
+      )}
 
       {/* --- 2. ÖSYM 30'LU MERKEZİ TERCİH SİMÜLATÖRÜ --- */}
       {toolTab === 'tercih' && (
