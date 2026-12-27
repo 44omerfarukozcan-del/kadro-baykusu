@@ -35,6 +35,7 @@ import {
 } from './src/data/announcements';
 import { evaluateAnnouncementMatch, isProfileBlank } from './src/engine/matchingEngine';
 import {
+  clearStoredProfile,
   loadPersistedData,
   loadProfileForEmail,
   markYdsZeroMigrated,
@@ -354,10 +355,12 @@ function KadroBaykusuApp() {
       if (!saved.ydsZeroMigrated) {
         markYdsZeroMigrated();
       }
-      const loadedProfile = saved.profile
-        ? applyLegacyYdsCleanup(sanitizeStoredProfile(saved.profile))
-        : { ...DEFAULT_USER_PROFILE, onboardingCompleted: false };
-      if (saved.profile) {
+      const hasSavedAuth = Boolean(saved.authSession);
+      const loadedProfile =
+        hasSavedAuth && saved.profile
+          ? applyLegacyYdsCleanup(sanitizeStoredProfile(saved.profile))
+          : { ...DEFAULT_USER_PROFILE, onboardingCompleted: false };
+      if (hasSavedAuth && saved.profile) {
         setProfile(loadedProfile);
         if (
           loadedProfile.fullName !== saved.profile.fullName ||
@@ -365,10 +368,21 @@ function KadroBaykusuApp() {
         ) {
           saveProfile(loadedProfile);
         }
+      } else if (!hasSavedAuth && saved.profile) {
+        // Üye olmadan (misafir) girişte önceki oturum/sürümden kalan yerel profili temizle
+        clearStoredProfile();
       }
       if (saved.trackedApps) setTrackedApps(saved.trackedApps);
       if (saved.savedIds) setSavedIds(saved.savedIds);
-      if (saved.notifications) setNotifications(saved.notifications);
+      if (saved.notifications) {
+        const cleanedNotifs = hasSavedAuth
+          ? saved.notifications
+          : saved.notifications.filter((n) => n.tier !== 'match');
+        setNotifications(cleanedNotifs);
+        if (!hasSavedAuth && cleanedNotifs.length !== saved.notifications.length) {
+          saveNotifications(cleanedNotifs);
+        }
+      }
       if (saved.notifPrefs) setNotifPrefs(saved.notifPrefs);
       if (saved.preferences) setPreferences(saved.preferences);
       if (saved.themeMode) setThemeMode(saved.themeMode);
@@ -1001,8 +1015,8 @@ function KadroBaykusuApp() {
     const confirmed: UserProfile = { ...next, onboardingCompleted: true };
     setProfile(confirmed);
     profileRef.current = confirmed;
-    saveProfile(confirmed);
     if (authSession) {
+      saveProfile(confirmed);
       saveProfileForEmail(authSession.user.email, confirmed);
       if (profileSyncTimerRef.current) {
         clearTimeout(profileSyncTimerRef.current);
@@ -1256,7 +1270,7 @@ function KadroBaykusuApp() {
     const resetEmpty = { ...DEFAULT_USER_PROFILE };
     setProfile(resetEmpty);
     profileRef.current = resetEmpty;
-    saveProfile(resetEmpty);
+    await clearStoredProfile();
     setAuthReasonMessage(
       'Hesaptan çıkış yaptın. İstediğin yöntemle tekrar giriş yapabilirsin.'
     );
@@ -1274,7 +1288,7 @@ function KadroBaykusuApp() {
     const resetAfterDelete = { ...DEFAULT_USER_PROFILE };
     setProfile(resetAfterDelete);
     profileRef.current = resetAfterDelete;
-    saveProfile(resetAfterDelete);
+    await clearStoredProfile();
     setAuthReasonMessage('Hesabınız ve bulut kaydınız kalıcı olarak silindi.');
     setAuthModalVisible(true);
   };

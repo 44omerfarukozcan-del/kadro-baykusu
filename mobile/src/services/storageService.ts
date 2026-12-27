@@ -77,6 +77,12 @@ export async function saveProfile(profile: UserProfile): Promise<void> {
   } catch {}
 }
 
+export async function clearStoredProfile(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(KEYS.PROFILE);
+  } catch {}
+}
+
 export async function markYdsZeroMigrated(): Promise<void> {
   try {
     await AsyncStorage.setItem(KEYS.YDS_DEFAULT_ZERO_MIGRATED, JSON.stringify(true));
