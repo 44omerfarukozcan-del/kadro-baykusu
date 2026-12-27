@@ -234,6 +234,11 @@ function KadroBaykusuApp() {
   const tourSeenRef = useRef(false);
   const pendingProfileAfterTourRef = useRef(false);
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [authCompleting, setAuthCompleting] = useState<boolean>(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return false;
+    const h = window.location.hash || '';
+    return h.includes('id_token=') || h.includes('session_token=');
+  });
   const [authModalVisible, setAuthModalVisible] = useState(false);
   const [authReasonMessage, setAuthReasonMessage] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<SubscriptionState>({
@@ -342,8 +347,11 @@ function KadroBaykusuApp() {
 
   const theme = themeMode === 'dark' ? DARK_THEME : LIGHT_THEME;
 
-  // İlk açılışta kayıtlı verileri yükle & backend ile senkronize et
+  // İlk açılışta ilanları, kayıtlı verileri ve oturumu paralel yükle (sıralı gecikme yok)
   useEffect(() => {
+    // İlan akışını OAuth/push/storage bekletmeden 0. milisaniyede paralel başlat
+    handleSyncBackend(false);
+
     (async () => {
       const saved = await loadPersistedData();
       const applyLegacyYdsCleanup = (p: UserProfile): UserProfile => {
@@ -512,6 +520,7 @@ function KadroBaykusuApp() {
           }
         }
       }
+      setAuthCompleting(false);
 
       const webPaymentParam =
         Platform.OS === 'web' && typeof window !== 'undefined'
@@ -519,11 +528,16 @@ function KadroBaykusuApp() {
           : null;
 
       if (!oauthHandled && saved.authSession) {
-        setAuthSession(saved.authSession);
-        // Sunucuda oturumu tazele ve varsa bulut profilini senkronize et
-        const liveUser = await fetchCurrentAuthUser(saved.authSession.token);
-        if (liveUser) {
-          const refreshed: AuthSession = { token: saved.authSession.token, user: liveUser };
+        const initialSess = saved.authSession;
+        setAuthSession(initialSess);
+        if (!alreadySawTour && !initialWebRoute.jobId) {
+          startFeatureTour(false);
+        }
+        // Sunucu oturum tazelemesini UI'ı bekletmeden arka planda yap
+        (async () => {
+          const liveUser = await fetchCurrentAuthUser(initialSess.token);
+          if (!liveUser) return;
+          const refreshed: AuthSession = { token: initialSess.token, user: liveUser };
           setAuthSession(refreshed);
           saveAuthSession(refreshed);
           const emailBackup = await loadProfileForEmail(liveUser.email);
@@ -531,13 +545,15 @@ function KadroBaykusuApp() {
             mergeProfileWithAuthUser(loadedProfile, liveUser, emailBackup)
           );
           setProfile(syncedProfile);
+          profileRef.current = syncedProfile;
           saveProfile(syncedProfile);
           saveProfileForEmail(liveUser.email, syncedProfile);
           if (
-            !liveUser.profile ||
-            !isRealUserName(liveUser.profile.fullName) ||
-            syncedProfile.fullName !== liveUser.profile.fullName ||
-            syncedProfile.ydsScore !== liveUser.profile.ydsScore
+            hasUserProfileData(syncedProfile) &&
+            (!liveUser.profile ||
+              !isRealUserName(liveUser.profile.fullName) ||
+              syncedProfile.fullName !== liveUser.profile.fullName ||
+              syncedProfile.ydsScore !== liveUser.profile.ydsScore)
           ) {
             syncProfileToAccount(refreshed, syncedProfile);
           }
@@ -545,10 +561,7 @@ function KadroBaykusuApp() {
             setSubscription(liveUser.subscription);
             saveSubscription(liveUser.subscription);
           }
-        }
-        if (!alreadySawTour && !initialWebRoute.jobId) {
-          startFeatureTour(false);
-        }
+        })().catch(() => {});
       } else if (!oauthHandled && !saved.guestAcknowledged) {
         setAuthModalVisible(true);
       } else if (!oauthHandled && !alreadySawTour && !initialWebRoute.jobId) {
@@ -578,33 +591,35 @@ function KadroBaykusuApp() {
           }
         });
       }
-      const wCfg = await loadWidgetConfig();
-      setWidgetConfig(wCfg);
 
-      const effectivePrefs = saved.notifPrefs || DEFAULT_NOTIF_PREFS;
-      const pushReg = await registerForRealPushToken();
-      if (pushReg.token) {
-        pushTokenRef.current = pushReg.token;
-      }
-      const regToken = pushReg.token || (Platform.OS !== 'web' ? `local-device-${Platform.OS}` : null);
-      let serverRegistered = false;
-      if (regToken) {
-        const regRes = await registerPushTokenWithBackend(
-          regToken,
-          Platform.OS,
-          loadedProfile,
-          effectivePrefs
-        );
-        serverRegistered = regRes.ok;
-      }
-      setPushStatus({
-        registered: serverRegistered,
-        isRealDevicePush: pushReg.isRealDevicePush,
-        permissionGranted: pushReg.granted,
-        statusNote: pushReg.reason,
-      });
+      // Widget ve push bildirim kaydını ana akışı bloklamadan arka planda çalıştır
+      (async () => {
+        const wCfg = await loadWidgetConfig();
+        setWidgetConfig(wCfg);
 
-      handleSyncBackend(false);
+        const effectivePrefs = saved.notifPrefs || DEFAULT_NOTIF_PREFS;
+        const pushReg = await registerForRealPushToken();
+        if (pushReg.token) {
+          pushTokenRef.current = pushReg.token;
+        }
+        const regToken = pushReg.token || (Platform.OS !== 'web' ? `local-device-${Platform.OS}` : null);
+        let serverRegistered = false;
+        if (regToken) {
+          const regRes = await registerPushTokenWithBackend(
+            regToken,
+            Platform.OS,
+            profileRef.current,
+            effectivePrefs
+          );
+          serverRegistered = regRes.ok;
+        }
+        setPushStatus({
+          registered: serverRegistered,
+          isRealDevicePush: pushReg.isRealDevicePush,
+          permissionGranted: pushReg.granted,
+          statusNote: pushReg.reason,
+        });
+      })().catch(() => {});
     })();
   }, []);
 
@@ -1058,14 +1073,21 @@ function KadroBaykusuApp() {
 
   const handleAuthSuccess = async (session: AuthSession, isNewUser: boolean) => {
     setAuthSession(session);
-    saveAuthSession(session);
-    saveGuestAcknowledged(true);
     setAuthModalVisible(false);
     setAuthReasonMessage(null);
+    saveAuthSession(session);
+    saveGuestAcknowledged(true);
 
     if (session.user.subscription) {
       setSubscription(session.user.subscription);
       saveSubscription(session.user.subscription);
+    }
+
+    // Sunucu profili zaten geldiyse anında ekrana bas (bekleme veya boş profil sıçraması olmasın)
+    if (!isNewUser && session.user.profile && hasUserProfileData(session.user.profile)) {
+      const immediateProfile = mergeProfileWithAuthUser(profile, session.user);
+      setProfile(immediateProfile);
+      profileRef.current = immediateProfile;
     }
 
     const emailBackup = await loadProfileForEmail(session.user.email);
@@ -1328,28 +1350,41 @@ function KadroBaykusuApp() {
     }
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = () => {
     if (profileSyncTimerRef.current) {
       clearTimeout(profileSyncTimerRef.current);
       profileSyncTimerRef.current = null;
     }
-    if (authSession) {
-      await saveProfileForEmail(authSession.user.email, profile);
-      await syncProfileToAccount(authSession, profile);
-      await logoutAccount(authSession.token);
-    }
-    setAuthSession(null);
-    await saveAuthSession(null);
-    setSubscription({ planId: 'free', active: false });
-    saveSubscription({ planId: 'free', active: false });
+    const prevSession = authSession;
+    const prevProfile = profile;
+
+    // 0 ms anlık çıkış: Arayüzü ağ isteğini bekletmeden hemen sıfırla
     const resetEmpty = { ...DEFAULT_USER_PROFILE };
+    setAuthSession(null);
+    setSubscription({ planId: 'free', active: false });
     setProfile(resetEmpty);
     profileRef.current = resetEmpty;
-    await clearStoredProfile();
     setAuthReasonMessage(
       'Hesaptan çıkış yaptın. İstediğin yöntemle tekrar giriş yapabilirsin.'
     );
     setAuthModalVisible(true);
+
+    // Yerel depolama temizliği + sunucu yedekleme/oturum kapatma arka planda paralel çalışsın
+    void Promise.all([
+      saveAuthSession(null),
+      saveSubscription({ planId: 'free', active: false }),
+      clearStoredProfile(),
+    ]).catch(() => {});
+
+    if (prevSession) {
+      void (async () => {
+        if (hasUserProfileData(prevProfile)) {
+          await saveProfileForEmail(prevSession.user.email, prevProfile);
+          await syncProfileToAccount(prevSession, prevProfile);
+        }
+        await logoutAccount(prevSession.token);
+      })().catch(() => {});
+    }
   };
 
   const handleDeleteAccount = async () => {
@@ -1929,14 +1964,24 @@ function KadroBaykusuApp() {
 
                 {!authSession && isDesktopWeb && (
                   <Pressable
+                    disabled={authCompleting}
                     onPress={() => {
                       setAuthReasonMessage(null);
                       setAuthModalVisible(true);
                     }}
-                    style={[styles.loginHeaderPill, { backgroundColor: '#0B2545' }]}
+                    style={[
+                      styles.loginHeaderPill,
+                      { backgroundColor: '#0B2545', opacity: authCompleting ? 0.8 : 1 },
+                    ]}
                   >
-                    <Ionicons name="person-add-outline" size={14} color="#FFD966" />
-                    <Text style={styles.loginHeaderPillText}>Giriş Yap</Text>
+                    <Ionicons
+                      name={authCompleting ? 'sync-outline' : 'person-add-outline'}
+                      size={14}
+                      color="#FFD966"
+                    />
+                    <Text style={styles.loginHeaderPillText}>
+                      {authCompleting ? 'Giriş yapılıyor…' : 'Giriş Yap'}
+                    </Text>
                   </Pressable>
                 )}
 

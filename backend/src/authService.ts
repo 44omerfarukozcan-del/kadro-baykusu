@@ -195,8 +195,37 @@ export function verifyEmailOtp(
   };
 }
 
+const JWKS_TTL_MS = 6 * 60 * 60 * 1000;
+const jwksCache = new Map<string, { keys: Array<crypto.JsonWebKey & { kid?: string }>; fetchedAt: number }>();
+
+async function getCachedJwks(
+  url: string,
+  forceRefresh = false
+): Promise<Array<crypto.JsonWebKey & { kid?: string }>> {
+  const cached = jwksCache.get(url);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < JWKS_TTL_MS && cached.keys.length > 0) {
+    return cached.keys;
+  }
+  const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+  if (!res.ok) {
+    if (cached && cached.keys.length > 0) return cached.keys;
+    throw new Error(`JWKS yüklenemedi (${res.status})`);
+  }
+  const data = (await res.json()) as { keys?: Array<crypto.JsonWebKey & { kid?: string }> };
+  const keys = data.keys || [];
+  if (keys.length > 0) {
+    jwksCache.set(url, { keys, fetchedAt: Date.now() });
+  }
+  return keys;
+}
+
+export function warmAuthJwksCache(): void {
+  void getCachedJwks('https://www.googleapis.com/oauth2/v3/certs').catch(() => {});
+  void getCachedJwks('https://appleid.apple.com/auth/keys').catch(() => {});
+}
+
 /**
- * Apple identityToken JWT doğrulaması (Apple JWKS ile gerçek imza kontrolü).
+ * Apple identityToken JWT doğrulaması (Önbellekli Apple JWKS ile ~1 ms yerel imza kontrolü).
  */
 async function verifyAppleIdentityToken(identityToken: string): Promise<{
   sub: string;
@@ -233,14 +262,13 @@ async function verifyAppleIdentityToken(identityToken: string): Promise<{
     throw new Error('Apple uygulama kimliği (Bundle/Service ID) eşleşmiyor.');
   }
 
-  const jwksRes = await fetch('https://appleid.apple.com/auth/keys');
-  if (!jwksRes.ok) {
-    throw new Error('Apple doğrulama anahtarlarına erişilemedi.');
+  const appleJwksUrl = 'https://appleid.apple.com/auth/keys';
+  let keys = await getCachedJwks(appleJwksUrl);
+  let matchingKey = keys.find((k) => k.kid === header.kid);
+  if (!matchingKey) {
+    keys = await getCachedJwks(appleJwksUrl, true);
+    matchingKey = keys.find((k) => k.kid === header.kid);
   }
-  const jwks = (await jwksRes.json()) as {
-    keys: Array<crypto.JsonWebKey & { kid?: string }>;
-  };
-  const matchingKey = jwks.keys.find((k) => k.kid === header.kid);
   if (!matchingKey) {
     throw new Error('Apple genel imza anahtarı eşleşmedi.');
   }
@@ -256,15 +284,73 @@ async function verifyAppleIdentityToken(identityToken: string): Promise<{
 }
 
 /**
- * Google idToken doğrulaması (Google tokeninfo ucu ile).
+ * Google idToken doğrulaması (Önce önbellekli Google JWKS ile ~1 ms yerel RSA-SHA256 doğrulama,
+ * anahtar erişilemezse tokeninfo yedek doğrulaması).
  */
 async function verifyGoogleIdToken(idToken: string): Promise<{
   sub: string;
   email: string;
   name?: string;
 }> {
+  const expectedClient = process.env.GOOGLE_CLIENT_ID?.trim();
+  const parts = idToken.split('.');
+
+  if (parts.length === 3) {
+    try {
+      const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as {
+        kid?: string;
+        alg?: string;
+      };
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+        iss?: string;
+        aud?: string;
+        exp?: number;
+        sub?: string;
+        email?: string;
+        name?: string;
+        given_name?: string;
+        family_name?: string;
+      };
+
+      const validIss =
+        payload.iss === 'https://accounts.google.com' || payload.iss === 'accounts.google.com';
+      if (validIss && payload.sub && payload.email && payload.exp && payload.exp * 1000 > Date.now()) {
+        if (expectedClient && payload.aud !== expectedClient) {
+          throw new Error('Google istemci kimliği (Client ID) uyuşmuyor.');
+        }
+        const googleJwksUrl = 'https://www.googleapis.com/oauth2/v3/certs';
+        let keys = await getCachedJwks(googleJwksUrl);
+        let matchingKey = keys.find((k) => k.kid === header.kid);
+        if (!matchingKey) {
+          keys = await getCachedJwks(googleJwksUrl, true);
+          matchingKey = keys.find((k) => k.kid === header.kid);
+        }
+        if (matchingKey) {
+          const pubKey = crypto.createPublicKey({ key: matchingKey, format: 'jwk' });
+          const signingInput = Buffer.from(`${parts[0]}.${parts[1]}`);
+          const signature = Buffer.from(parts[2], 'base64url');
+          if (crypto.verify('RSA-SHA256', signingInput, pubKey, signature)) {
+            const resolvedName =
+              payload.name?.trim() ||
+              [payload.given_name, payload.family_name].filter(Boolean).join(' ').trim() ||
+              undefined;
+            return { sub: payload.sub, email: normalizeEmail(payload.email), name: resolvedName };
+          }
+          throw new Error('Google kimlik imzası doğrulanamadı.');
+        }
+      }
+    } catch (localErr) {
+      const msg = (localErr as Error).message || '';
+      if (msg.includes('Client ID') || msg.includes('imzası')) {
+        throw localErr;
+      }
+      // JWKS ağı erişilemezse tokeninfo yedeğine düş
+    }
+  }
+
   const res = await fetch(
-    `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+    `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+    { signal: AbortSignal.timeout(6000) }
   );
   if (!res.ok) {
     throw new Error('Google oturum belirteci doğrulanamadı.');
@@ -281,7 +367,6 @@ async function verifyGoogleIdToken(idToken: string): Promise<{
   if (!data.sub || !data.email) {
     throw new Error('Google hesabından e-posta bilgisi alınamadı.');
   }
-  const expectedClient = process.env.GOOGLE_CLIENT_ID?.trim();
   if (expectedClient && data.aud !== expectedClient) {
     throw new Error('Google istemci kimliği (Client ID) uyuşmuyor.');
   }

@@ -37,6 +37,7 @@ import {
   getAuthenticatedUser,
   requestEmailOtp,
   verifyEmailOtp,
+  warmAuthJwksCache,
 } from './authService.ts';
 import {
   buildShopierPaymentHtml,
@@ -386,7 +387,8 @@ app.post('/api/auth/email/verify-code', async (req, res) => {
   };
   try {
     const result = verifyEmailOtp(db, email || '', code || '', fullName);
-    await db.flushCloudWrites();
+    // SQLite'a anında yazıldı; PostgreSQL aynası yanıtı geciktirmeden arka planda işlenir
+    void db.flushCloudWrites().catch(() => {});
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: (err as Error).message || 'Kod doğrulanamadı.' });
@@ -411,7 +413,7 @@ app.post('/api/auth/oauth', async (req, res) => {
       fullName: body.fullName,
       providerSub: body.providerSub,
     });
-    await db.flushCloudWrites();
+    void db.flushCloudWrites().catch(() => {});
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: (err as Error).message || 'Sosyal giriş başarısız.' });
@@ -454,7 +456,7 @@ app.post(
         email: parsedEmail,
         fullName: parsedName,
       });
-      await db.flushCloudWrites();
+      void db.flushCloudWrites().catch(() => {});
       const frag = new URLSearchParams({
         session_token: result.token,
         provider: 'apple',
@@ -489,15 +491,15 @@ app.put('/api/auth/profile', async (req, res) => {
     return;
   }
   const updated = db.updateUserProfile(auth.user.id, profile);
-  await db.flushCloudWrites();
+  void db.flushCloudWrites().catch(() => {});
   res.json({ ok: true, user: updated });
 });
 
-app.post('/api/auth/logout', async (req, res) => {
+app.post('/api/auth/logout', (req, res) => {
   const token = extractBearerToken(req.header('authorization'));
   if (token) {
     db.deleteSession(token);
-    await db.flushCloudWrites();
+    void db.flushCloudWrites().catch(() => {});
   }
   res.json({ ok: true });
 });
@@ -1268,6 +1270,7 @@ async function startServer() {
       })`
     );
   });
+  warmAuthJwksCache();
   syncRealGovernmentAnnouncements().catch((err) => {
     console.error('[Canlı Resmî İlan İlk Tarama Uyarısı]', (err as Error).message);
   });
