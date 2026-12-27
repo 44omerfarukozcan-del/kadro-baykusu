@@ -33,31 +33,49 @@ export const DEPARTMENT_OPTIONS = [
 export const DEFAULT_USER_PROFILE: UserProfile = {
   fullName: '',
   educationLevel: 'lisans',
-  departmentCode: '4431',
-  departmentName: 'İşletme / Yönetim Bilimleri (İİBF)',
+  departmentCode: '',
+  departmentName: '',
   examYear: 2026,
   scores: {
-    P3: 84.6,
-    P93: 82.0,
-    P94: 80.5,
+    P3: 0,
+    P93: 0,
+    P94: 0,
     P48: 0,
     EKPSS: 0,
   },
   isEkpssCandidate: false,
   isAGroupCandidate: false,
-  birthDate: '1998-05-14',
-  gender: 'erkek',
-  militaryStatus: 'yapildi',
-  residenceCity: 'Samsun',
-  preferredCities: ['Samsun', 'Ankara', 'İstanbul'],
+  birthDate: '',
+  gender: 'belirtilmedi',
+  militaryStatus: 'ilgisiz',
+  residenceCity: '',
+  preferredCities: [],
   hasCert6225: false,
   hasTranscriptComputerCourse: false,
-  driverLicenses: ['B'],
+  certificates: [],
+  customCertificates: [],
+  driverLicenses: [],
   ydsScore: 0,
   currentlyWorking4B: false,
   placedViaCentralAtama: false,
   onboardingCompleted: false,
 };
+
+export function hasUserProfileData(profile: UserProfile): boolean {
+  const hasAnyScore =
+    profile.scores.P3 > 0 ||
+    profile.scores.P93 > 0 ||
+    profile.scores.P94 > 0 ||
+    profile.scores.P48 > 0 ||
+    profile.scores.EKPSS > 0;
+  return Boolean(
+    profile.onboardingCompleted ||
+      profile.departmentCode.trim().length > 0 ||
+      hasAnyScore ||
+      profile.birthDate.trim().length > 0 ||
+      profile.residenceCity.trim().length > 0
+  );
+}
 
 export const QUALIFICATION_CODES: QualificationCodeInfo[] = [
   {

@@ -29,10 +29,11 @@ import {
 import { DARK_THEME, LIGHT_THEME } from './src/theme';
 import {
   DEFAULT_USER_PROFILE,
+  hasUserProfileData,
   INITIAL_ANNOUNCEMENTS,
   INITIAL_INSTITUTION_NOTICES,
 } from './src/data/announcements';
-import { evaluateAnnouncementMatch } from './src/engine/matchingEngine';
+import { evaluateAnnouncementMatch, isProfileBlank } from './src/engine/matchingEngine';
 import {
   loadPersistedData,
   loadProfileForEmail,
@@ -178,11 +179,15 @@ function mergeProfileWithAuthUser(
   user: AuthSession['user'],
   emailBackup?: UserProfile
 ): UserProfile {
-  const cloudProfile = user.profile ? sanitizeStoredProfile(user.profile) : undefined;
-  const backupProfile = emailBackup ? sanitizeStoredProfile(emailBackup) : undefined;
-  const localProfile = sanitizeStoredProfile(baseProfile);
+  const cloudProfile =
+    user.profile && hasUserProfileData(user.profile) ? sanitizeStoredProfile(user.profile) : undefined;
+  const backupProfile =
+    emailBackup && hasUserProfileData(emailBackup) ? sanitizeStoredProfile(emailBackup) : undefined;
+  const localProfile = hasUserProfileData(baseProfile)
+    ? sanitizeStoredProfile(baseProfile)
+    : { ...DEFAULT_USER_PROFILE };
 
-  // Öncelik: 1) Sunucu profili  2) Bu e-posta için cihaz yedeği  3) Mevcut cihaz profili
+  // Öncelik: 1) Sunucuda dolu kayıtlı profil  2) Bu e-posta için dolu cihaz yedeği  3) Mevcut dolu cihaz profili (yoksa tamamen boş profil!)
   const base = cloudProfile || backupProfile || localProfile;
 
   // Özel isim önceliği: Kullanıcının elle kaydettiği gerçek ad (e-posta ön eki olmayan) her zaman öndedir
@@ -358,14 +363,21 @@ function KadroBaykusuApp() {
               setAuthModalVisible(false);
               oauthHandled = true;
               const emailBackup = await loadProfileForEmail(liveUser.email);
-              const syncedProfile = mergeProfileWithAuthUser(loadedProfile, liveUser, emailBackup);
+              const isNewOauthUser = hashParams.get('is_new') === '1';
+              const syncedProfile = mergeProfileWithAuthUser(
+                isNewOauthUser ? { ...DEFAULT_USER_PROFILE } : loadedProfile,
+                liveUser,
+                emailBackup
+              );
+              const needsProfileSetup = isNewOauthUser || !hasUserProfileData(syncedProfile);
               setProfile(syncedProfile);
               saveProfile(syncedProfile);
               saveProfileForEmail(liveUser.email, syncedProfile);
               if (
-                !liveUser.profile ||
-                !isRealUserName(liveUser.profile.fullName) ||
-                syncedProfile.fullName !== liveUser.profile.fullName
+                hasUserProfileData(syncedProfile) &&
+                (!liveUser.profile ||
+                  !isRealUserName(liveUser.profile.fullName) ||
+                  syncedProfile.fullName !== liveUser.profile.fullName)
               ) {
                 syncProfileToAccount(newSess, syncedProfile);
               }
@@ -373,11 +385,17 @@ function KadroBaykusuApp() {
                 setSubscription(liveUser.subscription);
                 saveSubscription(liveUser.subscription);
               }
+              if (needsProfileSetup) {
+                setActiveTab('profile');
+                setOnboardingVisible(true);
+              }
               showInAppBanner(
-                hashParams.get('is_new') === '1'
+                isNewOauthUser
                   ? 'Kadro Baykuşu’na hoş geldin'
                   : 'Tekrar hoş geldin',
-                `${syncedProfile.fullName || liveUser.email} ile giriş yapıldı.`,
+                needsProfileSetup
+                  ? 'Üyeliğin tamamlandı — sana uyan ilanları görmek için profil bilgilerini doldur.'
+                  : `${syncedProfile.fullName || liveUser.email} ile giriş yapıldı.`,
                 'success'
               );
             }
@@ -407,14 +425,20 @@ function KadroBaykusuApp() {
             setAuthModalVisible(false);
             oauthHandled = true;
             const emailBackup = await loadProfileForEmail(res.user.email);
-            const syncedProfile = mergeProfileWithAuthUser(loadedProfile, res.user, emailBackup);
+            const syncedProfile = mergeProfileWithAuthUser(
+              res.isNewUser ? { ...DEFAULT_USER_PROFILE } : loadedProfile,
+              res.user,
+              emailBackup
+            );
+            const needsProfileSetup = res.isNewUser || !hasUserProfileData(syncedProfile);
             setProfile(syncedProfile);
             saveProfile(syncedProfile);
             saveProfileForEmail(res.user.email, syncedProfile);
             if (
-              !res.user.profile ||
-              !isRealUserName(res.user.profile.fullName) ||
-              syncedProfile.fullName !== res.user.profile.fullName
+              hasUserProfileData(syncedProfile) &&
+              (!res.user.profile ||
+                !isRealUserName(res.user.profile.fullName) ||
+                syncedProfile.fullName !== res.user.profile.fullName)
             ) {
               syncProfileToAccount(newSess, syncedProfile);
             }
@@ -422,9 +446,15 @@ function KadroBaykusuApp() {
               setSubscription(res.user.subscription);
               saveSubscription(res.user.subscription);
             }
+            if (needsProfileSetup) {
+              setActiveTab('profile');
+              setOnboardingVisible(true);
+            }
             showInAppBanner(
               res.isNewUser ? 'Kadro Baykuşu’na hoş geldin' : 'Tekrar hoş geldin',
-              `${syncedProfile.fullName || res.user.email} ile giriş yapıldı.`,
+              needsProfileSetup
+                ? 'Üyeliğin tamamlandı — sana uyan ilanları görmek için profil bilgilerini doldur.'
+                : `${syncedProfile.fullName || res.user.email} ile giriş yapıldı.`,
               'success'
             );
           } catch {
@@ -899,12 +929,16 @@ function KadroBaykusuApp() {
       setCrawlerSnapshot(res.crawler);
     }
     if (announceUser) {
-      const matchingCount = liveList.filter(
-        (a) => evaluateAnnouncementMatch(a, profileRef.current).tier === 'perfect'
-      ).length;
+      const matchingCount = isProfileBlank(profileRef.current)
+        ? 0
+        : liveList.filter(
+            (a) => evaluateAnnouncementMatch(a, profileRef.current).tier === 'perfect'
+          ).length;
       showInAppBanner(
         res.connected ? 'Resmî ilanlar güncellendi' : 'Bağlantı kontrol edildi',
-        `${liveList.length} gerçek resmî ilandan profiline uyan ${matchingCount} ilan var.`,
+        isProfileBlank(profileRef.current)
+          ? `${liveList.length} güncel resmî ilan yüklendi. Eşleştirme için Profilim sekmesinden bilgilerini gir.`
+          : `${liveList.length} gerçek resmî ilandan profiline uyan ${matchingCount} ilan var.`,
         'primary'
       );
     }
@@ -943,23 +977,36 @@ function KadroBaykusuApp() {
     }
 
     const emailBackup = await loadProfileForEmail(session.user.email);
-    const syncedProfile = mergeProfileWithAuthUser(profile, session.user, emailBackup);
+    const syncedProfile = mergeProfileWithAuthUser(
+      isNewUser ? { ...DEFAULT_USER_PROFILE } : profile,
+      session.user,
+      emailBackup
+    );
+    const needsProfileSetup = isNewUser || !hasUserProfileData(syncedProfile);
     setProfile(syncedProfile);
     profileRef.current = syncedProfile;
     saveProfile(syncedProfile);
     saveProfileForEmail(session.user.email, syncedProfile);
     syncDevicePushSubscription(syncedProfile, notifPrefsRef.current).catch(() => {});
     if (
-      !session.user.profile ||
-      !isRealUserName(session.user.profile.fullName) ||
-      syncedProfile.fullName !== session.user.profile.fullName
+      hasUserProfileData(syncedProfile) &&
+      (!session.user.profile ||
+        !isRealUserName(session.user.profile.fullName) ||
+        syncedProfile.fullName !== session.user.profile.fullName)
     ) {
       syncProfileToAccount(session, syncedProfile);
     }
 
+    if (needsProfileSetup) {
+      setActiveTab('profile');
+      setOnboardingVisible(true);
+    }
+
     showInAppBanner(
       isNewUser ? 'Kadro Baykuşu’na hoş geldin' : 'Tekrar hoş geldin',
-      `${syncedProfile.fullName || session.user.email} ile giriş yapıldı. Bilgilerin kaydedildi.`,
+      needsProfileSetup
+        ? 'Hesabın oluşturuldu — sana uyan ilanları hesaplayabilmemiz için profil bilgilerini doldur.'
+        : `${syncedProfile.fullName || session.user.email} ile giriş yapıldı. Bilgilerin yüklendi.`,
       'success'
     );
   };
@@ -1126,11 +1173,10 @@ function KadroBaykusuApp() {
     await saveAuthSession(null);
     setSubscription({ planId: 'free', active: false });
     saveSubscription({ planId: 'free', active: false });
-    setProfile((prev) => {
-      const cleared = { ...prev, fullName: '' };
-      saveProfile(cleared);
-      return cleared;
-    });
+    const resetEmpty = { ...DEFAULT_USER_PROFILE };
+    setProfile(resetEmpty);
+    profileRef.current = resetEmpty;
+    saveProfile(resetEmpty);
     setAuthReasonMessage(
       'Hesaptan çıkış yaptın. İstediğin yöntemle tekrar giriş yapabilirsin.'
     );
@@ -1145,11 +1191,10 @@ function KadroBaykusuApp() {
     await saveAuthSession(null);
     setSubscription({ planId: 'free', active: false });
     saveSubscription({ planId: 'free', active: false });
-    setProfile((prev) => {
-      const cleared = { ...prev, fullName: '' };
-      saveProfile(cleared);
-      return cleared;
-    });
+    const resetAfterDelete = { ...DEFAULT_USER_PROFILE };
+    setProfile(resetAfterDelete);
+    profileRef.current = resetAfterDelete;
+    saveProfile(resetAfterDelete);
     setAuthReasonMessage('Hesabınız ve bulut kaydınız kalıcı olarak silindi.');
     setAuthModalVisible(true);
   };
@@ -1778,6 +1823,10 @@ function KadroBaykusuApp() {
                 setToolsLaunchTick((n) => n + 1);
                 setActiveTab('tools');
               }}
+              onOpenProfile={() => {
+                setSelectedJobId(null);
+                setActiveTab('profile');
+              }}
             />
           ) : activeTab === 'feed' ? (
             <FeedScreen
@@ -2047,6 +2096,7 @@ function KadroBaykusuApp() {
         onComplete={(p) => {
           handleUpdateProfile(p);
           setOnboardingVisible(false);
+          setActiveTab('matched');
           showInAppBanner(
             'Profilin hazır',
             'Sana uyan ilanları en üste sıraladık.',

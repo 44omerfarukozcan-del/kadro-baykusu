@@ -11,7 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Announcement, MatchEvaluation, UserProfile } from '../types';
 import { ThemePalette } from '../theme';
-import { buildMissingSkillRadar } from '../engine/matchingEngine';
+import { buildMissingSkillRadar, isProfileBlank } from '../engine/matchingEngine';
 import { AnnouncementCard } from '../components/AnnouncementCard';
 
 interface MatchedScreenProps {
@@ -126,6 +126,8 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
     ));
   };
 
+  const blankProfile = isProfileBlank(profile);
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.bg }}
@@ -139,85 +141,87 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
           <Text style={[styles.bigTitle, { color: theme.text }]}>Eşleşen İlanların</Text>
         </View>
         <Text style={[styles.subCaption, { color: theme.textMuted }]}>
-          {announcements.length} resmî ilandaki {totalQuotas.toLocaleString('tr-TR')} kadro{' '}
-          {profile.onboardingCompleted
-            ? `${profile.departmentName} profilinle tarandı`
-            : `örnek profil (${profile.departmentName} · P3 ${profile.scores.P3}) ile önizlendi`}
+          {blankProfile
+            ? `${announcements.length} güncel resmî ilandaki ${totalQuotas.toLocaleString('tr-TR')} kadro profil bilgilerini bekliyor`
+            : `${announcements.length} resmî ilandaki ${totalQuotas.toLocaleString('tr-TR')} kadro ${profile.departmentName || 'profilin'} ile tarandı`}
         </Text>
       </View>
 
-      {/* Misafir Örnek Profil Uyarısı */}
-      {!profile.onboardingCompleted && (
+      {blankProfile ? (
         <View
           style={[
-            styles.radarCard,
-            { backgroundColor: theme.warningSoft, borderColor: theme.warning },
+            styles.emptyBox,
+            { backgroundColor: theme.surface, borderColor: theme.border, paddingVertical: 28 },
           ]}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="information-circle" size={18} color={theme.warning} />
-            <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.warning, flex: 1 }}>
-              Örnek profille önizliyorsun
-            </Text>
-          </View>
-          <Text style={{ fontSize: 12.5, color: theme.text, lineHeight: 18 }}>
-            Aşağıdaki sonuçlar varsayılan örnek profile (Lisans · İşletme · P3 84,6 · 28 yaş) göre gösteriliyor. Kendi bilgilerini girdiğinde sana özel gerçek eşleşmeler hesaplanır.
+          <Ionicons name="person-add-outline" size={34} color={theme.primary} />
+          <Text style={[styles.emptyTitle, { color: theme.text }]}>
+            Henüz profil bilgilerin girilmedi
           </Text>
-          <Pressable
-            onPress={onOpenProfile}
-            style={[styles.pillBtnPrimary, { backgroundColor: theme.navy, alignSelf: 'flex-start', marginTop: 4 }]}
-          >
-            <Text style={{ color: '#FFD966', fontSize: 12.5, fontWeight: '800' }}>
-              Kendi Profilimi Gir →
-            </Text>
-          </Pressable>
-        </View>
-      )}
-
-      {/* Kadro Baykuşu Gece Laciverti + Altın 2'li Özet Kartı */}
-      <View
-        style={[
-          styles.heroSummary,
-          { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.3)' },
-        ]}
-      >
-        <View style={[styles.summaryTile, { backgroundColor: 'rgba(20, 184, 166, 0.16)' }]}>
-          <View style={styles.tileTopRow}>
-            <Text style={styles.tileNumWhite}>{perfectList.length}</Text>
-            <View style={{ backgroundColor: profile.onboardingCompleted ? '#14B8A6' : '#F5B700', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}>
-              <Text style={{ color: '#062624', fontSize: 10.5, fontWeight: '900' }}>
-                {profile.onboardingCompleted ? 'UYUMLU' : 'ÖRNEK'}
+          <Text style={[styles.emptyDesc, { color: theme.textMuted }]}>
+            Eğitim düzeyini, bölümünü, KPSS puanını ve doğum tarihini girdiğinde tüm güncel kamu ilanlarını senin için anında eşleştiririz.
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 6 }}>
+            <Pressable
+              onPress={onOpenProfile}
+              style={[styles.pillBtnPrimary, { backgroundColor: theme.navy }]}
+            >
+              <Text style={{ color: '#FFD966', fontSize: 13, fontWeight: '800' }}>
+                Profil Bilgilerimi Gir →
               </Text>
+            </Pressable>
+            <Pressable
+              onPress={onOpenFeed}
+              style={[styles.pillBtnOutline, { borderColor: theme.border, backgroundColor: theme.surface }]}
+            >
+              <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>
+                Tüm İlanlara Bak
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <>
+          {/* Kadro Baykuşu Gece Laciverti + Altın 2'li Özet Kartı */}
+          <View
+            style={[
+              styles.heroSummary,
+              { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.3)' },
+            ]}
+          >
+            <View style={[styles.summaryTile, { backgroundColor: 'rgba(20, 184, 166, 0.16)' }]}>
+              <View style={styles.tileTopRow}>
+                <Text style={styles.tileNumWhite}>{perfectList.length}</Text>
+                <View style={{ backgroundColor: '#14B8A6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}>
+                  <Text style={{ color: '#062624', fontSize: 10.5, fontWeight: '900' }}>UYUMLU</Text>
+                </View>
+              </View>
+              <Text style={styles.tileLabel}>Başvurulabilir</Text>
+              <Text style={styles.tileSub}>Temel şartlar uyuyor (PDF doğrulamalı)</Text>
+            </View>
+
+            <View style={[styles.summaryTile, { backgroundColor: 'rgba(245, 183, 0, 0.14)' }]}>
+              <View style={styles.tileTopRow}>
+                <Text style={styles.tileNumGold}>{almostList.length}</Text>
+              </View>
+              <Text style={styles.tileLabel}>1 Şartla Kaçan</Text>
+              <Text style={styles.tileSub}>Eksik belge veya puan</Text>
             </View>
           </View>
-          <Text style={styles.tileLabel}>Başvurulabilir</Text>
-          <Text style={styles.tileSub}>Temel şartlar uyuyor (PDF doğrulamalı)</Text>
-        </View>
 
-        <View style={[styles.summaryTile, { backgroundColor: 'rgba(245, 183, 0, 0.14)' }]}>
-          <View style={styles.tileTopRow}>
-            <Text style={styles.tileNumGold}>{almostList.length}</Text>
-          </View>
-          <Text style={styles.tileLabel}>1 Şartla Kaçan</Text>
-          <Text style={styles.tileSub}>Eksik belge veya puan</Text>
-        </View>
-      </View>
-
-      {/* Başvurabilirsin Bölümü */}
-      <View style={{ gap: 10 }}>
-        <View style={styles.sectionHeaderRow}>
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>
-            {profile.onboardingCompleted ? 'Başvurabilirsin' : 'Örnek Profille Uyumlu'}
-          </Text>
-          <View style={[styles.countPill, { backgroundColor: theme.surfaceAlt }]}>
-            <Text style={[styles.countPillText, { color: theme.textMuted }]}>
-              {perfectList.length}
+          {/* Başvurabilirsin Bölümü */}
+          <View style={{ gap: 10 }}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>Başvurabilirsin</Text>
+              <View style={[styles.countPill, { backgroundColor: theme.surfaceAlt }]}>
+                <Text style={[styles.countPillText, { color: theme.textMuted }]}>
+                  {perfectList.length}
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.sectionSub, { color: theme.textMuted }]}>
+              Temel eğitim, bölüm ve puan şartlarını karşılıyor — başvuru öncesi resmî PDF şartlarını doğrula.
             </Text>
-          </View>
-        </View>
-        <Text style={[styles.sectionSub, { color: theme.textMuted }]}>
-          Temel eğitim, bölüm ve puan şartlarını karşılıyor — başvuru öncesi resmî PDF şartlarını doğrula.
-        </Text>
 
         {perfectList.length === 0 ? (
           <View style={[styles.emptyBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
@@ -320,6 +324,8 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
 
           {renderGridOrStack(almostList)}
         </View>
+      )}
+        </>
       )}
     </ScrollView>
   );

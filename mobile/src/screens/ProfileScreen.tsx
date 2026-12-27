@@ -17,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AuthSession, EducationLevel, UserProfile } from '../types';
 import { ThemePalette } from '../theme';
 import { TURKISH_CITIES } from '../data/announcements';
+import { isProfileBlank } from '../engine/matchingEngine';
 import { FULL_DEPARTMENT_OPTIONS } from '../data/departmentsCatalog';
 import {
   CERTIFICATE_CATEGORIES,
@@ -124,12 +125,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     setYdsInput(profile.ydsScore > 0 ? String(profile.ydsScore) : '');
   }, [profile.educationLevel, openSection]);
 
+  const blankProfile = isProfileBlank(profile);
+
   const completionPct = useMemo(() => {
-    let score = 20;
-    if (profile.educationLevel && profile.departmentCode) score += 20;
-    if (primaryScoreInfo.value > 0) score += 20;
-    if (profile.birthDate && age !== null) score += 15;
-    if (profile.residenceCity) score += 15;
+    let score = 0;
+    if (profile.departmentCode.trim().length > 0) score += 25;
+    if (primaryScoreInfo.value > 0) score += 25;
+    if (profile.birthDate && age !== null) score += 20;
+    if (profile.residenceCity.trim().length > 0) score += 20;
     if (profile.fullName.trim().length > 0 || authSession) score += 10;
     return Math.min(100, score);
   }, [profile, primaryScoreInfo, age, authSession]);
@@ -210,15 +213,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       ? 'Kadın'
       : profile.gender === 'erkek'
         ? 'Erkek'
-        : 'Cinsiyet belirtilmedi';
-  const personalSummary = [
-    profile.fullName.trim() || null,
-    genderLabel,
-    age ? `${age} yaş` : null,
-    profile.residenceCity,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+        : null;
+  const personalSummary =
+    [
+      profile.fullName.trim() || null,
+      genderLabel,
+      age ? `${age} yaş` : null,
+      profile.residenceCity.trim() || null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Henüz girilmedi · Dokunup ekle';
 
   const effectiveCertIds = useMemo(() => getEffectiveCertificateIds(profile), [profile]);
   const customCerts = profile.customCertificates || [];
@@ -339,30 +343,51 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <View style={styles.careerHeroTop}>
           <View style={{ flex: 1, gap: 8 }}>
             <Text style={[styles.careerEyebrow, { color: '#FFD966' }]}>
-              {profile.onboardingCompleted ? 'ADAY KARTIN' : 'ÖRNEK PROFİL AKTİF'}
+              {blankProfile ? 'PROFİLİN HENÜZ BOŞ' : 'ADAY KARTIN'}
             </Text>
             <Text style={styles.careerTitle}>
-              {!profile.onboardingCompleted
-                ? 'Kendi bilgilerini gir'
+              {blankProfile
+                ? 'Bilgilerini girerek başla'
                 : completionPct >= 90
                   ? 'Profilin hazır'
                   : 'Profilini tamamla'}
             </Text>
             <View style={[styles.pctPill, { backgroundColor: 'rgba(245, 183, 0, 0.18)', borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.45)' }]}>
               <Ionicons
-                name={profile.onboardingCompleted ? 'checkmark-circle' : 'information-circle'}
+                name={blankProfile ? 'person-add-outline' : 'checkmark-circle'}
                 size={16}
                 color="#FFD966"
               />
               <Text style={[styles.pctPillText, { color: '#FFD966' }]}>
-                {profile.onboardingCompleted ? `%${completionPct} Hazır` : 'Örnek Veri Yüklü'}
+                %{completionPct} Tamamlandı
               </Text>
             </View>
             <Text style={styles.careerDesc}>
-              {profile.onboardingCompleted
-                ? 'Puanın veya bölümün değiştiğinde güncelle, eşleşen kadrolar anında yenilensin.'
-                : 'Şu an örnek profil (Lisans · İşletme · P3 84,6) yüklü. Aşağıdaki alanlardan kendi bilgilerini seçtiğinde eşleşmeler sana özel hesaplanır.'}
+              {blankProfile
+                ? 'Eğitim, bölüm, KPSS puanı ve doğum tarihini eklediğinde sana uyan tüm kamu ilanları anında hesaplanır.'
+                : 'Puanın veya bölümün değiştiğinde güncelle, eşleşen kadrolar anında yenilensin.'}
             </Text>
+            {blankProfile && (
+              <Pressable
+                onPress={onOpenOnboarding}
+                style={{
+                  alignSelf: 'flex-start',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  backgroundColor: '#FFD966',
+                  paddingHorizontal: 14,
+                  paddingVertical: 9,
+                  borderRadius: 999,
+                  marginTop: 2,
+                }}
+              >
+                <Text style={{ color: '#0B2545', fontSize: 12.5, fontWeight: '900' }}>
+                  30 Saniyede Hızlı Doldur
+                </Text>
+                <Ionicons name="arrow-forward" size={14} color="#0B2545" />
+              </Pressable>
+            )}
           </View>
           <View style={[styles.careerAvatarBadge, { borderWidth: 1.5, borderColor: 'rgba(245, 183, 0, 0.5)' }]}>
             <Image
@@ -452,7 +477,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </View>
 
           <Text style={[styles.label, { color: theme.textMuted }]}>
-            MERNİS İkamet İlin (81 İl — Seçili: {profile.residenceCity})
+            MERNİS İkamet İlin (81 İl — {profile.residenceCity ? `Seçili: ${profile.residenceCity}` : 'Henüz seçilmedi'})
           </Text>
           <TextInput
             value={cityQuery}
@@ -464,7 +489,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
             {(cityQuery.trim()
               ? filtered81Cities
-              : [profile.residenceCity, ...filtered81Cities.filter((c) => c !== profile.residenceCity)]
+              : profile.residenceCity.trim()
+                ? [profile.residenceCity, ...filtered81Cities.filter((c) => c !== profile.residenceCity)]
+                : filtered81Cities
             )
               .slice(0, 20)
               .map((c) => {
@@ -517,9 +544,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             />
           </View>
           <Text style={[styles.tileEyebrow, { color: theme.textMuted }]}>Eğitim</Text>
-          <Text style={[styles.tileBigValue, { color: theme.text }]}>{primaryScoreInfo.label}</Text>
+          <Text style={[styles.tileBigValue, { color: profile.departmentCode ? theme.text : theme.textMuted }]}>
+            {profile.departmentCode ? primaryScoreInfo.label : 'Seçilmedi'}
+          </Text>
           <Text style={[styles.tileFoot, { color: theme.textMuted }]} numberOfLines={2}>
-            {profile.departmentName}
+            {profile.departmentName || 'Eğitim düzeyi ve bölümünü seç'}
           </Text>
         </Pressable>
 
@@ -545,13 +574,17 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             />
           </View>
           <Text style={[styles.tileEyebrow, { color: theme.textMuted }]}>KPSS sonuçları</Text>
-          <Text style={[styles.tileBigValue, { color: theme.text }]}>
-            {primaryScoreInfo.value.toFixed(1).replace('.', ',')}
+          <Text style={[styles.tileBigValue, { color: primaryScoreInfo.value > 0 ? theme.text : theme.textMuted }]}>
+            {primaryScoreInfo.value > 0
+              ? primaryScoreInfo.value.toFixed(1).replace('.', ',')
+              : '—'}
           </Text>
           <Text style={[styles.tileFoot, { color: theme.textMuted }]}>
-            {profile.educationLevel === 'lisans' && profile.isAGroupCandidate && profile.scores.P48 > 0
-              ? `${profile.examYear} · P3 · P48: ${profile.scores.P48.toFixed(1).replace('.', ',')}`
-              : `${profile.examYear} · ${primaryScoreInfo.key}`}
+            {primaryScoreInfo.value <= 0
+              ? 'KPSS puanını gir'
+              : profile.educationLevel === 'lisans' && profile.isAGroupCandidate && profile.scores.P48 > 0
+                ? `${profile.examYear} · P3 · P48: ${profile.scores.P48.toFixed(1).replace('.', ',')}`
+                : `${profile.examYear} · ${primaryScoreInfo.key}`}
           </Text>
         </Pressable>
       </View>
@@ -1020,7 +1053,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <View style={{ flex: 1 }}>
             <Text style={[styles.rowTitle, { color: theme.text }]}>Hedef şehirler</Text>
             <Text style={[styles.rowSub, { color: theme.textMuted }]} numberOfLines={1}>
-              {profile.preferredCities.join(', ')}
+              {profile.preferredCities.length > 0
+                ? profile.preferredCities.join(', ')
+                : 'Henüz seçilmedi'}
             </Text>
           </View>
         </Pressable>

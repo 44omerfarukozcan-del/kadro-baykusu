@@ -194,11 +194,79 @@ export function getUserScoreForAnnouncement(profile: UserProfile, announcement: 
   }
 }
 
+export function isProfileBlank(profile: UserProfile): boolean {
+  const hasAnyScore =
+    profile.scores.P3 > 0 ||
+    profile.scores.P93 > 0 ||
+    profile.scores.P94 > 0 ||
+    profile.scores.P48 > 0 ||
+    profile.scores.EKPSS > 0;
+  return (
+    !profile.onboardingCompleted &&
+    !profile.departmentCode.trim() &&
+    !hasAnyScore &&
+    !profile.birthDate.trim() &&
+    !profile.residenceCity.trim()
+  );
+}
+
 export function evaluateAnnouncementMatch(
   announcement: Announcement,
   profile: UserProfile,
   todayIso = getTodayTurkeyIso()
 ): MatchEvaluation {
+  const daysLeftEarly = calculateDaysLeft(announcement.deadlineDate, todayIso);
+  if (isProfileBlank(profile)) {
+    const callLimitEarly = announcement.quota * announcement.interviewMultiplier;
+    const relevantEarly = announcement.historicalCutoffs.filter(
+      (h) => h.isEkpss === announcement.isEkpss
+    );
+    const lastEarly =
+      relevantEarly.length > 0 ? relevantEarly[relevantEarly.length - 1].minScore : null;
+    return {
+      announcementId: announcement.id,
+      matchPercentage: 0,
+      tier: 'ineligible',
+      failCount: 0,
+      warnCount: 3,
+      passCount: 0,
+      missingSingleReason: null,
+      checks: [
+        {
+          id: 'education',
+          label: 'Eğitim & Bölüm Bilgisi Girilmedi',
+          status: 'warn',
+          detail: 'Uygunluk hesabının yapılabilmesi için Profilim sekmesinden eğitim düzeyini ve bölümünü seç.',
+        },
+        {
+          id: 'score',
+          label: 'KPSS Puanı Girilmedi',
+          status: 'warn',
+          detail: 'KPSS puanını girdiğinde bu ilanın taban puanı ve sıralaman otomatik hesaplanır.',
+        },
+        {
+          id: 'age',
+          label: 'Doğum Tarihi & Şehir Girilmedi',
+          status: 'warn',
+          detail: 'Doğum tarihini ve ikamet şehrini eklediğinde yaş ve şehir şartları anında kontrol edilir.',
+        },
+      ],
+      penalty4BWarning: null,
+      centralAtamaWarning: null,
+      daysLeft: daysLeftEarly,
+      isUrgent48h: daysLeftEarly <= 2,
+      chance: {
+        level: 'ineligible',
+        label: 'Profil Gerekli',
+        rankEstimate: null,
+        callLimit: callLimitEarly,
+        lastNormalCutoff: lastEarly,
+        scoreDiffFromLastCutoff: null,
+        explanation: 'Kişiselleştirilmiş uygunluk analizi ve sıralama tahmini için önce profil bilgilerini gir.',
+      },
+    };
+  }
+
   const checks: RequirementCheck[] = [];
 
   if (announcement.isEkpss) {
@@ -248,8 +316,10 @@ export function evaluateAnnouncementMatch(
     `${announcement.amendmentNote || ''} ${(announcement.specialConditions || []).join(' ')}`
   );
 
+  const hasDepartmentEntered = profile.departmentCode.trim().length > 0;
   const accepted = announcement.acceptedDeptCodes;
   const hasMtalMatch =
+    hasDepartmentEntered &&
     profile.educationLevel === 'ortaogretim' &&
     profile.departmentCode !== '2001' &&
     accepted.includes('2000-MTAL');
@@ -257,25 +327,34 @@ export function evaluateAnnouncementMatch(
     (profile.departmentCode === '4503' && accepted.includes('4429')) ||
     (profile.departmentCode === '4429' && accepted.includes('4503'));
   const deptOk =
-    accepted.includes('ANY') ||
-    accepted.includes(profile.departmentCode) ||
-    hasMtalMatch ||
-    hasPublicAdminAlias ||
-    (eduOk && accepted.includes(userGenericCode));
+    hasDepartmentEntered &&
+    (accepted.includes('ANY') ||
+      accepted.includes(profile.departmentCode) ||
+      hasMtalMatch ||
+      hasPublicAdminAlias ||
+      (eduOk && accepted.includes(userGenericCode)));
   const acceptedHumanLabel = formatAcceptedDeptsForUser(accepted, profile.educationLevel);
 
   checks.push({
     id: 'department',
-    label: isImageTablePdf ? 'Bölüm / Nitelik Kodu (PDF’ten Doğrula)' : 'Bölüm / Nitelik Kodu',
-    status: !deptOk ? 'fail' : isImageTablePdf ? 'warn' : 'pass',
-    detail: !deptOk
-      ? `Bu ilan özel meslek/bölüm mezuniyeti istiyor (${acceptedHumanLabel}); profilin (${profile.departmentCode} - ${profile.departmentName}) ile uyuşmuyor.`
+    label: !hasDepartmentEntered
+      ? 'Bölüm / Nitelik Kodu (Girilmedi)'
       : isImageTablePdf
-        ? 'Resmî PDF belgesi görsel tablo formatında olduğu için bölüm şartı otomatik doğrulanamadı — başvuru öncesi orijinal PDF’ten kontrol et.'
-        : `Bölümün (${profile.departmentCode} - ${profile.departmentName}) istenen şartlarla (${acceptedHumanLabel || announcement.qualCodes.join(', ')}) uyumlu.`,
-    actionTip: isImageTablePdf
-      ? 'Resmî İlan Metni (PDF) butonundan bölüm/unvan tablosunu incele.'
-      : undefined,
+        ? 'Bölüm / Nitelik Kodu (PDF’ten Doğrula)'
+        : 'Bölüm / Nitelik Kodu',
+    status: !hasDepartmentEntered ? 'warn' : !deptOk ? 'fail' : isImageTablePdf ? 'warn' : 'pass',
+    detail: !hasDepartmentEntered
+      ? `Profilinde bölüm bilgin henüz seçilmedi (İlan şartı: ${acceptedHumanLabel || announcement.qualCodes.join(', ')}).`
+      : !deptOk
+        ? `Bu ilan özel meslek/bölüm mezuniyeti istiyor (${acceptedHumanLabel}); profilin (${profile.departmentCode} - ${profile.departmentName}) ile uyuşmuyor.`
+        : isImageTablePdf
+          ? 'Resmî PDF belgesi görsel tablo formatında olduğu için bölüm şartı otomatik doğrulanamadı — başvuru öncesi orijinal PDF’ten kontrol et.'
+          : `Bölümün (${profile.departmentCode} - ${profile.departmentName}) istenen şartlarla (${acceptedHumanLabel || announcement.qualCodes.join(', ')}) uyumlu.`,
+    actionTip: !hasDepartmentEntered
+      ? 'Profilim > Eğitim bölümünden mezun olduğun bölümü seç.'
+      : isImageTablePdf
+        ? 'Resmî İlan Metni (PDF) butonundan bölüm/unvan tablosunu incele.'
+        : undefined,
   });
 
   const userScore = getUserScoreForAnnouncement(profile, announcement);
@@ -327,28 +406,40 @@ export function evaluateAnnouncementMatch(
     !isAgeUnverifiedLabel &&
     /yaş sınırı\s*(?:yok|aranmamaktadır|aranmaz|bulunmamaktadır)/i.test(ageLabelText);
 
+  const hasValidBirthDate = /^\d{4}-\d{2}-\d{2}$/.test((profile.birthDate || '').trim());
+
   if (announcement.maxAge !== null && announcement.ageCutoffMode !== 'none') {
-    const refDate =
-      announcement.ageCutoffMode === 'jan1_exam_year'
-        ? `${profile.examYear}-01-01`
-        : announcement.deadlineDate;
-    const exactAge = calculateExactAgeAtDate(profile.birthDate, refDate);
-    const ageOk = exactAge < announcement.maxAge;
-    checks.push({
-      id: 'age',
-      label: isAgeUnverifiedLabel
-        ? `Yaş Şartı (Ön Kontrol • ${announcement.maxAge} Yaş)`
-        : `Yaş Sınırı (${announcement.maxAge} Yaş)`,
-      status: !ageOk ? 'fail' : isAgeUnverifiedLabel ? 'warn' : 'pass',
-      detail: !ageOk
-        ? `${refDate} itibarıyla yaşın ${exactAge} — ${announcement.maxAge} yaş sınırını aşıyor.`
-        : isAgeUnverifiedLabel
-          ? `${refDate} itibarıyla yaşın ${exactAge}; kesin yaş kesim tarihini resmî ilandan doğrula (${ageLabelText}).`
-          : `${refDate} itibarıyla yaşın ${exactAge} — şartı sağlıyorsun (${ageLabelText}).`,
-      actionTip: isAgeUnverifiedLabel
-        ? 'Resmî İlan Metni (PDF) üzerinden yaş şartını ve doğum tarihi kesim gününü doğrula.'
-        : undefined,
-    });
+    if (!hasValidBirthDate) {
+      checks.push({
+        id: 'age',
+        label: `Yaş Sınırı (${announcement.maxAge} Yaş • Doğum Tarihi Girilmedi)`,
+        status: 'warn',
+        detail: `Bu ilanda ${announcement.maxAge} yaş sınırı var; profiline doğum tarihini eklediğinde gün bazında otomatik kontrol edilir.`,
+        actionTip: 'Profilim > Kişisel bilgiler bölümünden doğum tarihini ekle.',
+      });
+    } else {
+      const refDate =
+        announcement.ageCutoffMode === 'jan1_exam_year'
+          ? `${profile.examYear}-01-01`
+          : announcement.deadlineDate;
+      const exactAge = calculateExactAgeAtDate(profile.birthDate, refDate);
+      const ageOk = exactAge < announcement.maxAge;
+      checks.push({
+        id: 'age',
+        label: isAgeUnverifiedLabel
+          ? `Yaş Şartı (Ön Kontrol • ${announcement.maxAge} Yaş)`
+          : `Yaş Sınırı (${announcement.maxAge} Yaş)`,
+        status: !ageOk ? 'fail' : isAgeUnverifiedLabel ? 'warn' : 'pass',
+        detail: !ageOk
+          ? `${refDate} itibarıyla yaşın ${exactAge} — ${announcement.maxAge} yaş sınırını aşıyor.`
+          : isAgeUnverifiedLabel
+            ? `${refDate} itibarıyla yaşın ${exactAge}; kesin yaş kesim tarihini resmî ilandan doğrula (${ageLabelText}).`
+            : `${refDate} itibarıyla yaşın ${exactAge} — şartı sağlıyorsun (${ageLabelText}).`,
+        actionTip: isAgeUnverifiedLabel
+          ? 'Resmî İlan Metni (PDF) üzerinden yaş şartını ve doğum tarihi kesim gününü doğrula.'
+          : undefined,
+      });
+    }
   } else if (isExplicitNoAgeLimit) {
     checks.push({
       id: 'age',
@@ -591,15 +682,19 @@ export function evaluateAnnouncementMatch(
   }
 
   if (announcement.residenceCityReq) {
+    const hasResCity = (profile.residenceCity || '').trim().length > 0;
     const resOk =
+      hasResCity &&
       profile.residenceCity.toLowerCase() === announcement.residenceCityReq.toLowerCase();
     checks.push({
       id: 'residence',
       label: `İkametgah Şartı (${announcement.residenceCityReq})`,
-      status: resOk ? 'pass' : 'fail',
-      detail: resOk
-        ? `MERNİS ikamet şehrin (${profile.residenceCity}) bu ilanla birebir eşleşiyor.`
-        : `Bu ilan yalnızca ${announcement.residenceCityReq} ikametli adaylara açıktır (profilin: ${profile.residenceCity}).`,
+      status: !hasResCity ? 'warn' : resOk ? 'pass' : 'fail',
+      detail: !hasResCity
+        ? `Bu ilan ${announcement.residenceCityReq} ikamet şartı arıyor — profilinde ikamet şehri henüz girilmedi.`
+        : resOk
+          ? `MERNİS ikamet şehrin (${profile.residenceCity}) bu ilanla birebir eşleşiyor.`
+          : `Bu ilan yalnızca ${announcement.residenceCityReq} ikametli adaylara açıktır (profilin: ${profile.residenceCity}).`,
     });
   } else if (
     profile.preferredCities.length > 0 &&

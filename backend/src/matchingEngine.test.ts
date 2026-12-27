@@ -862,5 +862,34 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.equal(evImg.checks.find((c) => c.id === 'score')?.status, 'warn');
     assert.equal(evImg.checks.find((c) => c.id === 'age')?.status, 'warn');
     assert.ok(evImg.matchPercentage < 95);
+
+    // Boş (misafir / yeni üye) profil hiçbir ilanda sahte uygunluk/yüzde vermemeli
+    const blankProfile: UserProfile = {
+      fullName: '',
+      educationLevel: 'lisans',
+      departmentCode: '',
+      departmentName: '',
+      examYear: 2026,
+      scores: { P3: 0, P93: 0, P94: 0, P48: 0, EKPSS: 0 },
+      isEkpssCandidate: false,
+      isAGroupCandidate: false,
+      birthDate: '',
+      gender: 'belirtilmedi',
+      militaryStatus: 'ilgisiz',
+      residenceCity: '',
+      preferredCities: [],
+      hasCert6225: false,
+      hasTranscriptComputerCourse: false,
+      driverLicenses: [],
+      ydsScore: 0,
+      currentlyWorking4B: false,
+      placedViaCentralAtama: false,
+      onboardingCompleted: false,
+    };
+    const evBlank = evaluateAnnouncementMatch(ANNOUNCEMENTS_DATA[0], blankProfile);
+    assert.equal(evBlank.tier, 'ineligible');
+    assert.equal(evBlank.matchPercentage, 0);
+    assert.equal(evBlank.chance.label, 'Profil Gerekli');
+    assert.equal(evBlank.chance.rankEstimate, null);
   });
 });

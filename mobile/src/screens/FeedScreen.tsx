@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Announcement, MatchEvaluation, UserProfile } from '../types';
 import { ThemePalette } from '../theme';
 import { inferInstitutionCategory } from '../data/announcements';
+import { isProfileBlank } from '../engine/matchingEngine';
 import { PRIVACY_POLICY_URL } from '../config';
 import { AnnouncementCard } from '../components/AnnouncementCard';
 
@@ -94,6 +95,7 @@ function matchesScoreChip(
   }
   if (chip === 'kpsssiz') return a.scoreType === 'KPSS_SIZ' || a.statusCode === 'iskur';
   if (chip === 'city') {
+    if (!residenceCity.trim()) return false;
     return (
       a.cities.includes(residenceCity) ||
       a.cities.includes('Tüm Türkiye') ||
@@ -204,11 +206,17 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         label: "KPSS'siz",
         count: announcements.filter((a) => matchesScoreChip(a, 'kpsssiz', profile.residenceCity, savedIds)).length,
       },
-      {
-        key: 'city',
-        label: profile.residenceCity,
-        count: announcements.filter((a) => matchesScoreChip(a, 'city', profile.residenceCity, savedIds)).length,
-      },
+      ...(profile.residenceCity.trim()
+        ? [
+            {
+              key: 'city' as ScoreChip,
+              label: profile.residenceCity,
+              count: announcements.filter((a) =>
+                matchesScoreChip(a, 'city', profile.residenceCity, savedIds)
+              ).length,
+            },
+          ]
+        : []),
       {
         key: 'saved',
         label: 'Kayıtlı',
@@ -387,7 +395,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         </View>
 
         {/* Sade & Kompakt Kadro Baykuşu Eşleşme Kartı */}
-        {!profile.onboardingCompleted ? (
+        {isProfileBlank(profile) ? (
           <Pressable
             onPress={onOpenProfile}
             style={[
@@ -398,19 +406,19 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
           >
             <View style={styles.spotlightLeft}>
               <Text style={[styles.spotlightEyebrow, { color: '#FFD966' }]}>
-                ÖRNEK PROFİL ÖNİZLEMESİ
+                PROFİLİN HENÜZ BOŞ
               </Text>
               <Text style={styles.spotlightHeading}>
-                Kendi profilini gir, sana uyan ilanları gör
+                Bilgilerini gir, sana uyan ilanları gör
               </Text>
               <Text style={styles.spotlightDesc} numberOfLines={3}>
-                Şu an örnek profille (Lisans · İşletme · P3 84,6 · {counts.matching} örnek eşleşme) geziniyorsun. Kendi bölüm, puan ve doğum tarihini girince gerçek sonuçların hesaplanır.
+                Eğitim düzeyin, bölümün ve KPSS puanın henüz girilmedi. Bilgilerini 30 saniyede eklediğinde tüm güncel kamu ilanları sana özel eşleştirilir.
               </Text>
 
               <View style={styles.spotlightActions}>
                 <View style={[styles.spotlightWhiteBtn, { backgroundColor: '#FFD966' }]}>
                   <Text style={[styles.spotlightWhiteBtnText, { color: '#0B2545' }]}>
-                    Kendi Bilgilerini Gir
+                    Bilgilerimi Gir
                   </Text>
                   <Ionicons name="arrow-forward" size={14} color="#0B2545" />
                 </View>
@@ -541,10 +549,16 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             },
             {
               key: 'matching',
-              label: profile.onboardingCompleted ? 'Bana Uygun' : 'Örnek Uygun',
-              count: counts.matching,
+              label: 'Bana Uygun',
+              count: isProfileBlank(profile) ? 0 : counts.matching,
               active: onlyMatching,
-              onPress: () => setOnlyMatching((prev) => !prev),
+              onPress: () => {
+                if (isProfileBlank(profile)) {
+                  onOpenProfile();
+                } else {
+                  setOnlyMatching((prev) => !prev);
+                }
+              },
             },
             {
               key: 'sozlesmeli',

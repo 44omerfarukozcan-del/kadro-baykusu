@@ -146,11 +146,19 @@ export const DepartmentPickerField: React.FC<DepartmentPickerFieldProps> = ({
         ]}
       >
         <View style={[styles.codeBadge, { backgroundColor: theme.primarySoft }]}>
-          <Text style={[styles.codeText, { color: theme.primary }]}>{selectedCode}</Text>
+          <Text style={[styles.codeText, { color: theme.primary }]}>
+            {selectedCode || 'Seç'}
+          </Text>
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.selectedTitle, { color: theme.text }]} numberOfLines={2}>
-            {selectedName}
+          <Text
+            style={[
+              styles.selectedTitle,
+              { color: selectedName ? theme.text : theme.textMuted },
+            ]}
+            numberOfLines={2}
+          >
+            {selectedName || 'Bölümünü / lise alanını seç'}
           </Text>
           <Text style={[styles.selectedSub, { color: theme.textMuted }]}>
             {levelMeta.sourceLabel} • {levelMeta.count} bölüm/alan içinde ara

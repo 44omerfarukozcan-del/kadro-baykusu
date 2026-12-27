@@ -42,9 +42,10 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
   onToggleCompare,
   onAddToCalendar,
 }) => {
-  const isPerfect = evaluation.tier === 'perfect';
+  const isProfileMissing = evaluation.chance.label === 'Profil Gerekli';
+  const isPerfect = !isProfileMissing && evaluation.tier === 'perfect';
   const hasUnverifiedWarnings = isPerfect && evaluation.warnCount > 0;
-  const isAlmost = evaluation.tier === 'almost';
+  const isAlmost = !isProfileMissing && evaluation.tier === 'almost';
   const isClosingSoon = evaluation.daysLeft >= 0 && evaluation.daysLeft <= 5;
   const catLabel = INSTITUTION_CATEGORY_LABELS[inferInstitutionCategory(announcement)];
 

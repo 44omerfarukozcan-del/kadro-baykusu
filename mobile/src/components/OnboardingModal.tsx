@@ -110,22 +110,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <Pressable
                       key={lvl}
                       onPress={() => {
-                        const defaultByLevel: Record<EducationLevel, { code: string; name: string }> = {
-                          lisans: { code: '4431', name: 'İşletme' },
-                          onlisans: { code: '3179', name: 'Büro Yönetimi ve Yönetici Asistanlığı' },
-                          ortaogretim: { code: '2001', name: 'Anadolu Lisesi' },
-                        };
-                        const first =
-                          defaultByLevel[lvl] ||
-                          FULL_DEPARTMENT_OPTIONS.find((d) => d.edu === lvl)!;
                         const isLisans = lvl === 'lisans';
                         const nextKey = lvl === 'lisans' ? 'P3' : lvl === 'onlisans' ? 'P93' : 'P94';
                         setScoreText(draft.scores[nextKey] > 0 ? String(draft.scores[nextKey]) : '');
                         setDraft({
                           ...draft,
                           educationLevel: lvl,
-                          departmentCode: first.code,
-                          departmentName: first.name,
+                          departmentCode: draft.educationLevel === lvl ? draft.departmentCode : '',
+                          departmentName: draft.educationLevel === lvl ? draft.departmentName : '',
                           isAGroupCandidate: isLisans ? draft.isAGroupCandidate : false,
                           scores: isLisans ? draft.scores : { ...draft.scores, P48: 0 },
                         });
@@ -200,7 +192,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 />
 
                 <Text style={[styles.lbl, { color: theme.textMuted }]}>
-                  İkamet Şehrin (81 İl — Seçili: {draft.residenceCity})
+                  İkamet Şehrin (81 İl — {draft.residenceCity ? `Seçili: ${draft.residenceCity}` : 'Henüz seçilmedi'})
                 </Text>
                 <TextInput
                   value={citySearch}

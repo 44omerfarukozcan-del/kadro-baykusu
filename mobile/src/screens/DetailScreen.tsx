@@ -21,7 +21,7 @@ import {
 import { ThemePalette } from '../theme';
 import { askKadroAiAboutJob } from '../engine/aiEngine';
 import { getCommissionQuestionsForAnnouncement } from '../engine/interviewQuestions';
-import { getUserScoreForAnnouncement } from '../engine/matchingEngine';
+import { getUserScoreForAnnouncement, isProfileBlank } from '../engine/matchingEngine';
 import { addAnnouncementToCalendar } from '../services/calendarService';
 import { ApplySheetModal } from '../components/ApplySheetModal';
 
@@ -60,6 +60,7 @@ interface DetailScreenProps {
   onAddCommunityNote: (text: string, category: 'mulakat' | 'kurum' | 'evrak') => void;
   onLaunchInterviewSim: (announcementId: string) => void;
   onOpenKeyboardTest?: () => void;
+  onOpenProfile?: () => void;
 }
 
 export const DetailScreen: React.FC<DetailScreenProps> = ({
@@ -79,6 +80,7 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
   onAddCommunityNote,
   onLaunchInterviewSim,
   onOpenKeyboardTest,
+  onOpenProfile,
 }) => {
   const [subTab, setSubTab] = useState<DetailTab>('uygunluk');
   const [applyModalVisible, setApplyModalVisible] = useState(false);
@@ -405,17 +407,43 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
         {/* --- ALT SEKME 1: UYGUNLUK MATRİSİ & ATANMA ŞANSI --- */}
         {subTab === 'uygunluk' && (
           <View style={{ gap: 12 }}>
-            {!profile.onboardingCompleted && (
+            {isProfileBlank(profile) && (
               <View
                 style={[
                   styles.shieldBox,
-                  { backgroundColor: theme.warningSoft, borderColor: theme.warning },
+                  {
+                    backgroundColor: theme.navy,
+                    borderColor: 'rgba(245, 183, 0, 0.45)',
+                    flexDirection: 'column',
+                    gap: 8,
+                  },
                 ]}
               >
-                <Ionicons name="information-circle" size={18} color={theme.warning} />
-                <Text style={[styles.shieldText, { color: theme.warning }]}>
-                  Bu uygunluk analizi varsayılan örnek profile (Lisans · İşletme · P3 84,6 · 28 yaş) göre hesaplandı. Kendi bilgilerini Profil sekmesinden girince sana özel güncellenir.
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                  <Ionicons name="person-add-outline" size={18} color="#FFD966" />
+                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#FFFFFF', flex: 1 }}>
+                    Profil bilgilerin henüz boş
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 12, color: 'rgba(255,255,255,0.85)', lineHeight: 17 }}>
+                  Bu ilana başvurup başvuramayacağını milimetrik hesaplayabilmemiz için eğitim düzeyini, bölümünü, KPSS puanını ve doğum tarihini gir.
                 </Text>
+                {onOpenProfile && (
+                  <Pressable
+                    onPress={onOpenProfile}
+                    style={{
+                      alignSelf: 'flex-start',
+                      backgroundColor: '#FFD966',
+                      paddingHorizontal: 13,
+                      paddingVertical: 8,
+                      borderRadius: 999,
+                    }}
+                  >
+                    <Text style={{ color: '#0B2545', fontSize: 12.5, fontWeight: '900' }}>
+                      Bilgilerimi Gir →
+                    </Text>
+                  </Pressable>
+                )}
               </View>
             )}
 
@@ -428,8 +456,9 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                   style={[
                     styles.matchScoreText,
                     {
-                      color:
-                        evaluation.failCount > 0
+                      color: isProfileBlank(profile)
+                        ? theme.textMuted
+                        : evaluation.failCount > 0
                           ? theme.danger
                           : evaluation.warnCount > 0
                             ? theme.warning
@@ -437,9 +466,11 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                     },
                   ]}
                 >
-                  {evaluation.failCount === 0 && evaluation.warnCount > 0
-                    ? `Ön Uyum: %${evaluation.matchPercentage} (${evaluation.warnCount} kontrol)`
-                    : `Uyum: %${evaluation.matchPercentage}`}
+                  {isProfileBlank(profile)
+                    ? 'Profil Gerekli'
+                    : evaluation.failCount === 0 && evaluation.warnCount > 0
+                      ? `Ön Uyum: %${evaluation.matchPercentage} (${evaluation.warnCount} kontrol)`
+                      : `Uyum: %${evaluation.matchPercentage}`}
                 </Text>
               </View>
 
@@ -893,11 +924,13 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
             {announcement.sourceLabel}
           </Text>
           <Text style={[styles.stickySub, { color: theme.textMuted }]} numberOfLines={1}>
-            {evaluation.failCount === 0
-              ? evaluation.warnCount > 0
-                ? `Temel şartlar uyuyor • ${evaluation.warnCount} maddeyi PDF’ten doğrula`
-                : 'Profilinle uyumlu • Doğrudan resmî başvuru'
-              : `${evaluation.failCount} şart eksik • Resmî metni kontrol et`}
+            {isProfileBlank(profile)
+              ? 'Profilini girince uygunluk hesaplanır • Doğrudan resmî başvuru'
+              : evaluation.failCount === 0
+                ? evaluation.warnCount > 0
+                  ? `Temel şartlar uyuyor • ${evaluation.warnCount} maddeyi PDF’ten doğrula`
+                  : 'Profilinle uyumlu • Doğrudan resmî başvuru'
+                : `${evaluation.failCount} şart eksik • Resmî metni kontrol et`}
           </Text>
         </View>
         <Pressable
