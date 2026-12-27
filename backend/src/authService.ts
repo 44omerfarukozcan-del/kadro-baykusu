@@ -410,8 +410,13 @@ export async function authenticateWithOAuth(
     verifiedSub = a.sub;
     verifiedEmail = a.email ? normalizeEmail(a.email) : verifiedEmail;
   } else {
-    // Geliştirme / Web önizleme modu (üretimde gerçek token zorunludur)
-    if (process.env.NODE_ENV === 'production') {
+    // Geliştirme / Web önizleme modu (üretimde / Render'da gerçek imzalı token zorunludur)
+    const isProdEnv =
+      process.env.NODE_ENV === 'production' ||
+      Boolean(process.env.RENDER) ||
+      Boolean(process.env.RENDER_EXTERNAL_URL) ||
+      Boolean(process.env.DATABASE_URL?.trim());
+    if (isProdEnv) {
       throw new Error(
         provider === 'apple'
           ? 'Apple kimlik doğrulama belirteci eksik.'

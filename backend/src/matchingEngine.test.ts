@@ -380,7 +380,7 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     });
     assert.equal(auth.user.subscription.active, false);
 
-    const checkout = createWebCheckoutOrActivate(db, auth.user, 'semiannual');
+    const checkout = createWebCheckoutOrActivate(db, auth.user, 'semiannual', 'http://localhost:4000');
     assert.equal(checkout.ok, true);
     assert.equal(checkout.subscription?.active, true);
     assert.equal(checkout.subscription?.planId, 'semiannual');
@@ -406,7 +406,7 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
       departmentCode: '4419',
       departmentName: 'Hukuk',
     });
-    createWebCheckoutOrActivate(db, emailLogin.user, 'yearly');
+    createWebCheckoutOrActivate(db, emailLogin.user, 'yearly', 'http://localhost:4000');
 
     // 2) Aynı maille Google girişi → birebir aynı hesap, profil, özel ad ve Pro üyelik korunur
     const googleLogin = await authenticateWithOAuth(db, {
@@ -969,6 +969,25 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
       );
       assert.equal(checkout.mode, 'redirect');
       assert.equal(checkout.checkoutUrl, 'https://shopier.com/98765432');
+
+      // 6) Canlı domainde ödeme kapısı kapalıysa asla sahte web-sandbox Pro açılmamalı ve eski sandbox kayıtları temizlenmeli
+      delete process.env.WEB_PAY_URL_YEARLY;
+      const pendingCheckout = createWebCheckoutOrActivate(
+        db,
+        { id: 'usr-no-pay', email: 'odemesiz@example.com', fullName: 'Deneme' },
+        'monthly',
+        'https://kadrobaykusu.com'
+      );
+      assert.equal(pendingCheckout.ok, false);
+      assert.equal(pendingCheckout.mode, 'gateway-pending');
+      assert.equal(db.getUserSubscription('usr-no-pay').active, false);
+
+      db.upsertUserSubscription('usr-old-sandbox', 'monthly', 'web-sandbox', 30, 'OLD-SB');
+      const purged = db.purgeSandboxSubscriptions();
+      assert.equal(purged, 1);
+      assert.equal(db.getUserSubscription('usr-old-sandbox').active, false);
+      // Gerçek Shopier OSB aboneliği korunmalı
+      assert.equal(db.getUserSubscription(user!.id).active, true);
     } finally {
       if (prevUser === undefined) delete process.env.SHOPIER_OSB_USERNAME;
       else process.env.SHOPIER_OSB_USERNAME = prevUser;

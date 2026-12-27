@@ -46,6 +46,7 @@ import {
   getPlanById,
   handleRevenueCatWebhookEvent,
   handleShopierOsbNotification,
+  isProductionRuntime,
   isRevenueCatServerConfigured,
   isShopierConfigured,
   isShopierOsbConfigured,
@@ -700,7 +701,7 @@ app.post('/api/billing/sync-mobile', async (req, res) => {
   }
 
   // Üretim ortamında RevenueCat sunucu anahtarı yoksa sahte istemci isteğiyle ücretsiz Pro açılmasını engelle!
-  if (process.env.NODE_ENV === 'production') {
+  if (isProductionRuntime()) {
     res.status(503).json({
       error:
         'Mağaza abonelik doğrulama anahtarı (REVENUECAT_SECRET_KEY) sunucuda henüz tanımlanmamış.',

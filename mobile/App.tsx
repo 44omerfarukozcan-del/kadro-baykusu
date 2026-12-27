@@ -394,7 +394,11 @@ function KadroBaykusuApp() {
       if (saved.notifPrefs) setNotifPrefs(saved.notifPrefs);
       if (saved.preferences) setPreferences(saved.preferences);
       if (saved.themeMode) setThemeMode(saved.themeMode);
-      if (saved.subscription) setSubscription(saved.subscription);
+      if (hasSavedAuth && saved.subscription) {
+        setSubscription(saved.subscription);
+      } else if (!hasSavedAuth && saved.subscription?.active) {
+        saveSubscription({ planId: 'free', active: false });
+      }
       const alreadySawTour = Boolean(saved.featureTourSeen);
       tourSeenRef.current = alreadySawTour;
       // Web OAuth dönüş yakalayıcı: Google (#id_token) veya Apple form_post (#session_token)

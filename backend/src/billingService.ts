@@ -68,6 +68,15 @@ export function getPlanBySkuOrId(raw: string): ServerPlanOption | null {
   return null;
 }
 
+export function isProductionRuntime(): boolean {
+  return (
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.RENDER) ||
+    Boolean(process.env.RENDER_EXTERNAL_URL) ||
+    Boolean(process.env.DATABASE_URL?.trim())
+  );
+}
+
 export function isShopierConfigured(): boolean {
   return Boolean(process.env.SHOPIER_API_KEY?.trim() && process.env.SHOPIER_API_SECRET?.trim());
 }
@@ -734,8 +743,9 @@ export function createWebCheckoutOrActivate(
     };
   }
 
-  // 3) Geliştirme / Yerel test modu
-  if (process.env.NODE_ENV !== 'production') {
+  // 3) Yalnızca yerel geliştirme / birim test ortamı (üretimde, Render'da veya canlı domainde ASLA sahte Pro açmaz!)
+  const isLiveDomain = cleanSiteUrl.toLowerCase().includes('kadrobaykusu.com');
+  if (!isProductionRuntime() && !isLiveDomain) {
     const sub = db.upsertUserSubscription(user.id, plan.id, 'web-sandbox', plan.days, orderRef);
     return {
       ok: true,
@@ -743,7 +753,7 @@ export function createWebCheckoutOrActivate(
       provider: 'web-sandbox',
       orderRef,
       subscription: sub,
-      message: `${plan.title} yerel test modunda hesabınıza (${user.email}) tanımlandı. Canlıda Shopier API anahtarları girilince gerçek 3D Secure kart ödemesi açılır.`,
+      message: `${plan.title} yerel test modunda hesabınıza (${user.email}) tanımlandı. Canlıda Shopier ödeme sayfası açılır.`,
     };
   }
 

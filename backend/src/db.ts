@@ -180,13 +180,27 @@ export class KadroDatabase {
       putSession.run(r.token, r.user_id, r.created_at, r.expires_at);
     }
 
+    const sandboxProviders = new Set(['web-sandbox', 'mobile-iap-dev']);
+    let skippedSandboxSubs = 0;
     const putSub = this.db.prepare(
       `INSERT OR REPLACE INTO user_subscriptions
        (user_id, plan_id, provider, activated_at, expires_at, order_ref)
        VALUES (?, ?, ?, ?, ?, ?)`
     );
     for (const r of hydrated.subscriptions) {
+      if (sandboxProviders.has(String(r.provider || '').toLowerCase())) {
+        skippedSandboxSubs += 1;
+        continue;
+      }
       putSub.run(r.user_id, r.plan_id, r.provider, r.activated_at, r.expires_at, r.order_ref);
+    }
+
+    // Üretimde eski test/sandbox modundan kalmış ücretsiz Pro kayıtlarını hem SQLite hem Neon PostgreSQL'den temizle
+    const purgedSandbox = this.purgeSandboxSubscriptions();
+    if (skippedSandboxSubs > 0 || purgedSandbox > 0) {
+      console.log(
+        `[Abonelik Temizliği] ${Math.max(skippedSandboxSubs, purgedSandbox)} adet eski web-sandbox/test Pro kaydı kaldırıldı.`
+      );
     }
 
     const putOrder = this.db.prepare(
@@ -897,6 +911,17 @@ export class KadroDatabase {
   }
 
   // --- CROSS-PLATFORM PRO SUBSCRIPTIONS (WEB + iOS + ANDROID ORTAK) ---
+  purgeSandboxSubscriptions(): number {
+    const res = this.db
+      .prepare("DELETE FROM user_subscriptions WHERE provider IN ('web-sandbox', 'mobile-iap-dev')")
+      .run();
+    this.pgMirror.enqueue(
+      "DELETE FROM user_subscriptions WHERE provider IN ('web-sandbox', 'mobile-iap-dev')",
+      []
+    );
+    return Number(res.changes || 0);
+  }
+
   getUserSubscription(userId: string): UserSubscriptionRecord {
     const row = this.db
       .prepare('SELECT * FROM user_subscriptions WHERE user_id = ? LIMIT 1')
@@ -911,6 +936,14 @@ export class KadroDatabase {
         }
       | undefined;
     if (!row) {
+      return { planId: 'free', active: false, provider: 'none' };
+    }
+    const isProdEnv =
+      process.env.NODE_ENV === 'production' ||
+      Boolean(process.env.RENDER) ||
+      Boolean(process.env.RENDER_EXTERNAL_URL) ||
+      Boolean(process.env.DATABASE_URL?.trim());
+    if (isProdEnv && (row.provider === 'web-sandbox' || row.provider === 'mobile-iap-dev')) {
       return { planId: 'free', active: false, provider: 'none' };
     }
     const isActive = Date.parse(row.expires_at) > Date.now();
