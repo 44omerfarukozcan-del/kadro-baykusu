@@ -843,5 +843,24 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.ok(code6506?.title.includes('B Sınıfı'));
     assert.ok(code7361?.title.includes('Avukat'));
     assert.ok(code4503?.title.includes('Kamu Yönetimi'));
+
+    // Görsel tablo (taranmış) PDF'lerde bölüm ve puan maddeleri yeşil onay değil sarı uyarı (warn) almalı
+    const imageTableJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'scanned-pdf-test',
+      needs6225: false,
+      maxAge: null,
+      ageCutoffMode: 'none' as const,
+      ageCutoffLabel: 'Resmî Gazete PDF ilan metnindeki yaş şartını kontrol ediniz',
+      amendmentNote: 'Resmî PDF görsel tablo formatında — bölüm, puan ve yaş şartlarını PDF belgesinden doğrula',
+      specialConditions: [
+        'Resmî PDF belgesi görsel tablo formatındadır — kesin eğitim, bölüm, KPSS puanı ve yaş şartlarını orijinal PDF belgesinden doğrulayınız.',
+      ],
+    };
+    const evImg = evaluateAnnouncementMatch(imageTableJob, baseProfile);
+    assert.equal(evImg.checks.find((c) => c.id === 'department')?.status, 'warn');
+    assert.equal(evImg.checks.find((c) => c.id === 'score')?.status, 'warn');
+    assert.equal(evImg.checks.find((c) => c.id === 'age')?.status, 'warn');
+    assert.ok(evImg.matchPercentage < 95);
   });
 });

@@ -20,8 +20,8 @@ const STRATEGY_LABELS: Record<PreferenceStrategy, string> = {
 };
 
 const SCOPE_LABELS: Record<PreferenceScope, string> = {
-  central_osym: 'ÖSYM Merkezi Atama (4/A & 399 KİT)',
-  all_eligible: 'Tüm Uygun Alımlar (Merkezi + Açıktan 4/B & İŞKUR)',
+  central_osym: 'ÖSYM Merkezi Yerleştirme (4/A, 399 KİT & Merkezi 4/B)',
+  all_eligible: 'Tüm Uygun İlanlar (ÖSYM Merkezi + Kurum Açıktan Alımları)',
   ekpss: 'EKPSS Merkezi Tercih',
 };
 

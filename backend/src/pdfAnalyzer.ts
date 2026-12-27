@@ -1,7 +1,7 @@
 import { extractText } from 'unpdf';
 import type { EducationLevel, ScoreType } from './types.ts';
 
-export const PDF_ANALYZER_VERSION = 'v4';
+export const PDF_ANALYZER_VERSION = 'v5';
 
 export interface ParsedPdfRequirements {
   isNonPersonnelJunk: boolean;
@@ -114,9 +114,13 @@ export async function analyzeOfficialPdfBuffer(
   }
 
   // 2) Kesin Eğitim Düzeyleri (KPSS P94 / P93 / P3 / P48 / KPSS'siz)
+  const isImageOnlyOrSparsePdf =
+    cleanText.length < 320 &&
+    !/(?:kpss\s*p|mezun\s+olmak|başvuru\s+şartlar|genel\s+şartlar)/.test(low);
+  const effectiveHeadingLow = `${titleLow} ${low.slice(0, 320)}`;
   const titleRequiresLisansOnly =
-    /(?:en az dört yıl|fakülte veya yüksekokul|muvazzaf subay|komiser yardımc|müfettiş yardımc|uzman yardımc|denetçi yardımc|kontrolör|mühendis|mimar|bilişim personeli|\bavukat\b|restoratör)/.test(
-      titleLow
+    /(?:en az dört yıl|fakülte veya yüksekokul|muvazzaf subay|komiser yardımc|müfettiş yardımc|uzman yardımc|denetçi yardımc|kontrolör|sözleşmeli\s+mühendis|mühendis\s+alım|mimar\s+alım|sözleşmeli\s+bilişim\s+personeli|bilişim\s+personeli\s+alım|\bavukat\s+alım|restoratör\s+alım)/.test(
+      effectiveHeadingLow
     );
 
   const hasP94 =
@@ -473,30 +477,55 @@ export async function analyzeOfficialPdfBuffer(
 
     // --- C) LİSANS (P3 / P48) BÖLÜM ANALİZİ ---
     if (allowedEduLevels.includes('lisans')) {
-      const onlyMimar = /\bmimar\b/.test(titleLow) && !/mühendis|bilişim/.test(titleLow);
-      const onlyBilisim = /bilişim personeli/.test(titleLow);
-      const onlyEng = /mühendis/.test(titleLow) && !onlyBilisim;
-      const onlyLaw = /\bavukat\b|hukuk fakültesi/.test(titleLow);
-      const onlyTheology = /(?:din işleri|diyanet işleri uzman|imam|kur'an kursu)/.test(titleLow);
+      const onlyMimar =
+        /(?:^|\s|\d)mimar\s+(?:alım|alımı|pozisyon|kadro)|\bmimar\b/.test(effectiveHeadingLow) &&
+        !/mühendis|bilişim|büro personeli|memur alım/.test(effectiveHeadingLow);
+      const onlyBilisim =
+        /bilişim personeli/.test(effectiveHeadingLow) ||
+        /büyük ölçekli bilgi işlem birimlerinde sözleşmeli bilişim personeli/.test(low.slice(0, 900));
+      const onlyEng =
+        /(?:sözleşmeli\s+mühendis|mühendis\s+alım|mühendis\s+pozisyon|mühendis\s+istihdam)/.test(
+          effectiveHeadingLow
+        ) && !onlyBilisim;
+      const onlyLaw = /(?:\bavukat\s+(?:alım|alımı|pozisyon|kadro)|sözleşmeli\s+avukat)/.test(effectiveHeadingLow);
+      const onlyTheology = /(?:din işleri|diyanet işleri uzman|imam|kur'an kursu)/.test(effectiveHeadingLow);
       const onlyGemi = /gemi adamı|gemici/.test(`${titleLow} ${low.slice(0, 600)}`);
-      const onlyRestorator = /restoratör/.test(titleLow);
-      const hasOpenAnyLisans =
-        /herhangi bir lisans|lisans programlarının herhangi birinden|en az dört yıl(?:lık)?\s*(?:süreli)?\s*(?:fakülte|yüksekokul)(?!\s*(?:iktisat|hukuk|mühendislik|psikoloji|ilahiyat))/.test(
-          low
-        ) && !onlyMimar && !onlyBilisim && !onlyEng && !onlyLaw && !onlyTheology && !onlyGemi && !onlyRestorator;
+      const onlyRestorator = /restoratör/.test(effectiveHeadingLow);
 
-      const hasSpecificLisansPhrase =
-        /fakültelerin(?:in)?\s+[^.]{3,180}?(?:bölümü|lisans\s+program|fakültesi)[^.]{0,40}?mezun|lisans\s+(?:düzeyinde\s+eğitim\s+veren\s+)?[^.]{3,160}?(?:bölümünden|programından)\s+mezun/.test(
+      const hasOpenAnyLisans =
+        !isImageOnlyOrSparsePdf &&
+        !onlyMimar &&
+        !onlyBilisim &&
+        !onlyEng &&
+        !onlyLaw &&
+        !onlyTheology &&
+        !onlyGemi &&
+        !onlyRestorator &&
+        /(?:herhangi bir lisans|lisans programlarının herhangi birinden|fakültelerin herhangi bir bölümünden|en az dört yıl(?:lık)?\s*(?:süreli)?\s*(?:fakülte|yüksekokul)(?:lardan)?\s+mezun\s+olmak)/.test(
           low
         );
 
-      if (onlyMimar) {
+      const hasSpecificLisansPhrase =
+        /fakültelerin(?:in)?[;:\s]+[^.]{3,220}?(?:bölüm|lisans\s+program|fakültesi|programlarının\s+birinden|birinden)[^.]{0,60}?mezun|lisans\s+(?:düzeyinde\s+eğitim\s+veren\s+)?[^.]{3,180}?(?:bölümünden|bölümlerinden|programından|programlarından)\s+mezun|(?:mühendisliği|mimarlık|hemşirelik|hukuk|psikoloji|sosyal hizmet|beslenme ve diyetetik)\s+lisans\s+program|nitelik\s+tablosu(?:['’]?nda)?\s+belirtilen\s+öğrenim\s+dal|dört\s+yıllık\s+[^.]{3,260}?(?:mühendisliği|bölümlerinden|programlarından)\s+(?:ya da[^.]{0,120})?mezun/.test(
+          low
+        );
+
+      if (isImageOnlyOrSparsePdf) {
+        acceptedDeptSet.add('4001');
+        branchNotes.push(
+          'Resmî PDF belgesi görsel tablo formatındadır — kesin eğitim, bölüm, KPSS puanı ve yaş şartlarını orijinal PDF belgesinden doğrulayınız.'
+        );
+      } else if (onlyMimar) {
         acceptedDeptSet.add('4669');
       } else if (onlyBilisim) {
         acceptedDeptSet.add('4531');
         acceptedDeptSet.add('4611');
+        if (/endüstri mühendis/.test(low)) acceptedDeptSet.add('4639');
+        branchNotes.push(
+          'Sözleşmeli Bilişim Personeli alımında ilgili mühendislik/bilişim mezuniyeti ve barkodlu SGK mesleki tecrübe şartı aranmaktadır (resmî PDF detayını inceleyiniz).'
+        );
       } else if (onlyEng) {
-        const engText = `${titleLow} ${low}`;
+        const engText = `${effectiveHeadingLow} ${low}`;
         if (/bilgisayar mühendis|yazılım mühendis|bilişim sistemleri/.test(engText)) acceptedDeptSet.add('4531');
         if (/elektrik[\s-]*elektronik|elektrik mühendis|elektronik mühendis/.test(engText)) acceptedDeptSet.add('4611');
         if (/makine mühendis|endüstri mühendis/.test(engText)) acceptedDeptSet.add('4639');
@@ -510,6 +539,15 @@ export async function analyzeOfficialPdfBuffer(
           acceptedDeptSet.add('4639');
           acceptedDeptSet.add('4669');
         }
+        if (
+          /en az\s*(?:\d+|bir|iki|üç|dört|beş)\s*(?:\([^)]+\)\s*)?yıl(?:lık)?\s*(?:mesleki\s*)?(?:tecrübe|deneyim)|barkodlu sgk/i.test(
+            low
+          )
+        ) {
+          branchNotes.push(
+            'İlgili mühendislik alanında barkodlu SGK mesleki tecrübe şartı aranmaktadır (resmî PDF detayını inceleyiniz).'
+          );
+        }
       } else if (onlyLaw) {
         acceptedDeptSet.add('4419');
       } else if (onlyTheology) {
@@ -522,17 +560,21 @@ export async function analyzeOfficialPdfBuffer(
       } else {
         const lisansMatchers: Array<{ code: string; label: string; re: RegExp }> = [
           { code: '4131', label: 'Psikoloji', re: /psikoloji\s*(?:bölümü|lisans)/ },
-          { code: '4419', label: 'Hukuk', re: /\bhukuk\b(?:\s+fakültesi|\s+bölümü|\s+lisans|,)/ },
-          { code: '4421', label: 'İktisat', re: /\biktisat\b/ },
-          { code: '4431', label: 'İşletme', re: /\bişletme\b/ },
-          { code: '4459', label: 'Maliye', re: /\bmaliye\b/ },
+          { code: '4419', label: 'Hukuk', re: /\bhukuk\b(?:\s+fakültesi|\s+bölümü|\s+lisans|\s+program)/ },
+          { code: '4421', label: 'İktisat', re: /\biktisat\b(?!\s*mühendis)/ },
+          {
+            code: '4431',
+            label: 'İşletme',
+            re: /\bişletme\b(?!\s*(?:mühendis|genel\s+müdür|müdürlü|başkan|merkez|birim|kurum|ve\s+iştirak))/,
+          },
+          { code: '4459', label: 'Maliye', re: /\bmaliye\b(?!\s*bakanlığ)/ },
           { code: '4503', label: 'Kamu Yönetimi / Siyaset Bilimi', re: /kamu yönetimi|siyaset bilimi|siyasal bilgiler/ },
           { code: '4429', label: 'Çalışma Ekonomisi ve Endüstri İlişkileri', re: /çalışma ekonomisi|kamu yönetimi|siyaset bilimi/ },
           { code: '4605', label: 'Hemşirelik', re: /hemşirelik\s*(?:bölümü|lisans|fakültesi)/ },
           { code: '4531', label: 'Bilgisayar / Yazılım Mühendisliği', re: /bilgisayar mühendisliği|yazılım mühendisliği/ },
           { code: '4611', label: 'Elektrik-Elektronik Mühendisliği', re: /elektrik[\s-]*elektronik mühendisliği/ },
           { code: '4669', label: 'İnşaat Mühendisliği / Mimarlık', re: /inşaat mühendisliği|\bmimarlık\b/ },
-          { code: '4639', label: 'Makine Mühendisliği', re: /makine mühendisliği/ },
+          { code: '4639', label: 'Makine Mühendisliği', re: /makine mühendisliği|endüstri mühendisliği/ },
           { code: '4177', label: 'İlahiyat', re: /\bilahiyat\b/ },
           { code: '4148', label: 'Sosyal Hizmet', re: /sosyal hizmet\s*(?:bölümü|lisans)/ },
           { code: '4729', label: 'Beslenme ve Diyetetik', re: /beslenme ve diyetetik/ },
@@ -809,9 +851,11 @@ export async function analyzeOfficialPdfBuffer(
   const levelNames = allowedEduLevels
     .map((l) => (l === 'ortaogretim' ? 'Lise (P94)' : l === 'onlisans' ? 'Önlisans (P93)' : 'Lisans (P3)'))
     .join(', ');
-  const pdfSummaryLine = isKpssSiz
-    ? `Resmî PDF şartları doğrulandı · KPSS'siz${maxAge ? ` · Max ${maxAge} yaş` : ''}`
-    : `Resmî PDF şartları doğrulandı · ${levelNames} · Taban ${minScore}${maxAge ? ` · Max ${maxAge} yaş` : ''}`;
+  const pdfSummaryLine = isImageOnlyOrSparsePdf
+    ? 'Resmî PDF görsel tablo formatında — bölüm, puan ve yaş şartlarını PDF belgesinden doğrula'
+    : isKpssSiz
+      ? `Resmî PDF şartları doğrulandı · KPSS'siz${maxAge ? ` · Max ${maxAge} yaş` : ''}`
+      : `Resmî PDF şartları doğrulandı · ${levelNames} · Taban ${minScore}${maxAge ? ` · Max ${maxAge} yaş` : ''}`;
 
   return {
     isNonPersonnelJunk: false,

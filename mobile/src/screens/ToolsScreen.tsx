@@ -547,7 +547,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
               ÖSYM 30'lu Tercih & Başvuru Öncelik Listesi ({preferences.length}/30)
             </Text>
             <Text style={[styles.sub, { color: theme.textMuted }]}>
-              ÖSYM merkezi atama (4/A & 399 KİT) ile açıktan kurum ilanları (4/B) ayrı kurallara tabidir. Aşağıda iki grubu net biçimde ayırarak sıralayabilirsin.
+              Ayrım statüye göre değil, ilan türüne göre yapılır: ÖSYM merkezi yerleştirmesinde (4/A kadrolu, 399 KİT ve kılavuzdaki 4/B sözleşmeli pozisyonlar) tek 30’lu tercih yapılır; kurumların kendi açıktan alımlarına ise ayrı portallardan başvurulur.
             </Text>
 
             {/* Baykuş AI Tercih Aksiyon Butonları */}
@@ -680,10 +680,10 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                           }}
                         >
                           {ann.isCentralAtama
-                            ? 'ÖSYM Merkezi'
+                            ? 'ÖSYM Merkezi Yerleştirme'
                             : ann.statusCode === 'iskur'
-                              ? 'İŞKUR (Tercih Dışı)'
-                              : 'Açıktan Başvuru (4/B–Kurum)'}
+                              ? 'İŞKUR (Kura / Tercih Dışı)'
+                              : 'Kurum Açıktan Alımı'}
                         </Text>
                         <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
                           • Kapanış: {ev?.chance.lastNormalCutoff || 'Veri yok'}
@@ -715,15 +715,15 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
             )}
           </View>
 
-          {/* Bölüm 1: Yalnızca ÖSYM Merkezi Atama (4/A & 399 KİT) */}
+          {/* Bölüm 1: Yalnızca ÖSYM Merkezi Yerleştirme İlanları (4/A, 399 KİT ve ÖSYM Kılavuzundaki 4/B Sözleşmeli) */}
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <Text style={[styles.title, { color: theme.text, flex: 1 }]}>
-                1. ÖSYM Merkezi Atama Kadroları (4/A & 399 KİT)
+                1. ÖSYM Merkezi Yerleştirme İlanları (30’lu Tercih)
               </Text>
               <View style={{ backgroundColor: theme.primarySoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}>
                 <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
-                  {centralAnnouncements.length} Kadro
+                  {centralAnnouncements.length} İlan
                 </Text>
               </View>
             </View>
@@ -742,7 +742,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                   Şu an aktif ÖSYM merkezi yerleştirme dönemi açık değil
                 </Text>
                 <Text style={{ fontSize: 12, color: theme.textMuted, lineHeight: 17 }}>
-                  ÖSYM AİS 30’lu merkezi atama kılavuzu (2027/1 vb.) yayımlandığında 4/A kadrolu ve 399 KİT pozisyonları otomatik burada listelenir. Açıktan 4/B ve İŞKUR ilanları ÖSYM merkezi tercih hakkına dahil değildir.
+                  ÖSYM AİS 30’lu merkezi yerleştirme kılavuzu (2027/1 vb.) yayımlandığında kılavuzda yer alan 4/A kadrolu, 399 KİT ve 4/B sözleşmeli pozisyonların tamamı otomatik burada listelenir. Kurumların kendi açtığı açıktan alımlar ve İŞKUR ilanları bu gruba dahil değildir.
                 </Text>
               </View>
             ) : (
@@ -755,7 +755,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                         {ca.institutionShort} • {ca.title}
                       </Text>
                       <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
-                        ÖSYM Merkezi • {ca.statusType} • {ca.quota} Kadro
+                        ÖSYM Merkezi Yerleştirme • {ca.statusType} • {ca.quota} Kadro
                       </Text>
                     </View>
                     <Pressable
@@ -777,11 +777,11 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
             )}
           </View>
 
-          {/* Bölüm 2: Açıktan Kurum İlanları (4/B Sözleşmeli & Kurum 4/A — İŞKUR Kamu İşçisi Hariç!) */}
+          {/* Bölüm 2: Kurumların Açıktan KPSS Alım İlanları (ÖSYM Merkezi Tercih Dışı — İŞKUR Kamu İşçisi Hariç) */}
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <Text style={[styles.title, { color: theme.text, flex: 1 }]}>
-                2. Açıktan KPSS Başvuru Takibi (4/B & Kurum)
+                2. Kurumların Açıktan KPSS İlanları (Tercih Dışı)
               </Text>
               <View style={{ backgroundColor: theme.warningSoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}>
                 <Text style={{ fontSize: 11, fontWeight: '800', color: theme.warning }}>
@@ -790,7 +790,7 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
               </View>
             </View>
             <Text style={[styles.sub, { color: theme.textMuted }]}>
-              Bu ilanlar ÖSYM 30’lu merkezi tercihine dahil değildir; her kuruma Kariyer Kapısı veya kurum portalından ayrı başvurulur. İŞKUR kamu işçisi kuraları bu listeye karıştırılmaz.
+              Bu ilanlar kurumların kendi açtığı açıktan alımlardır (açıktan 4/B sözleşmeli veya açıktan 4/A memur). ÖSYM 30’lu merkezi tercih sistemine dahil değildir; Kariyer Kapısı veya kurum portalından ayrı başvurulur. İŞKUR kamu işçisi kuraları bu listeye karıştırılmaz.
             </Text>
             {openKpssAnnouncements.length === 0 ? (
               <Text style={[styles.sub, { color: theme.textMuted, fontStyle: 'italic' }]}>

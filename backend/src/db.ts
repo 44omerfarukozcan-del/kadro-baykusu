@@ -254,7 +254,9 @@ export class KadroDatabase {
       const isDemo = DEMO_ANNOUNCEMENT_IDS.has(ann.id);
       const isExpired = Boolean(ann.deadlineDate && ann.deadlineDate < todayIso);
       const isUnverifiedLegacyRg =
-        ann.id.startsWith('rg-') && !(ann.amendmentNote || '').includes('Resmî PDF şartları doğrulandı');
+        ann.id.startsWith('rg-') &&
+        !ann.pdfSchemaVersion &&
+        !(ann.amendmentNote || '').includes('Resmî PDF');
       // PDF analiz motoru yeni sürüme (v3) yükseltildiğinde, eski sürümle kaydedilmiş
       // ve artık akademik/süresi dolmuş/hatalı olduğu tespit edilen rg- kayıtlarını anında temizle!
       const isOutdatedRgSchema =

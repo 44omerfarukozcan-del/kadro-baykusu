@@ -1429,7 +1429,7 @@ export async function fetchLiveResmiGazeteAnnouncements(
         if (
           cached &&
           cached.pdfSchemaVersion === PDF_ANALYZER_VERSION &&
-          cached.amendmentNote?.includes('Resmî PDF şartları doğrulandı') &&
+          cached.amendmentNote?.includes('Resmî PDF') &&
           cached.officialApplyUrl &&
           cached.officialApplyUrl !== cached.officialPdfUrl &&
           !cached.officialApplyUrl.toLowerCase().endsWith('.pdf')
@@ -2011,8 +2011,28 @@ export async function fetchAllLiveOfficialAnnouncements(
   const rg = rgRes.status === 'fulfilled' ? rgRes.value : [];
   if (rgRes.status === 'rejected') errors.push(`Resmî Gazete: ${String(rgRes.reason)}`);
 
+  // Resmî Gazete PDF'inden zaten eksiksiz çekilmiş Adalet Mühendis/Bilişim/Zabıt/İKM ilanlarını HTML-özet adl- çiftinden temizle
+  const rgAdaletKeys = new Set<string>();
+  for (const r of rg) {
+    if (r.institutionCategory === 'adliye' || /adalet bakan/i.test(r.institution)) {
+      const tl = r.title.toLocaleLowerCase('tr-TR');
+      if (/mühendis/.test(tl)) rgAdaletKeys.add('adalet:mühendis');
+      if (/bilişim/.test(tl)) rgAdaletKeys.add('adalet:bilişim');
+      if (/zabıt/.test(tl)) rgAdaletKeys.add('adalet:zabıt');
+      if (/infaz/.test(tl)) rgAdaletKeys.add('adalet:infaz');
+    }
+  }
+  const dedupedAdalet = adalet.filter((a) => {
+    const tl = a.title.toLocaleLowerCase('tr-TR');
+    if (/mühendis/.test(tl) && rgAdaletKeys.has('adalet:mühendis')) return false;
+    if (/bilişim/.test(tl) && rgAdaletKeys.has('adalet:bilişim')) return false;
+    if (/zabıt/.test(tl) && rgAdaletKeys.has('adalet:zabıt')) return false;
+    if (/infaz/.test(tl) && rgAdaletKeys.has('adalet:infaz')) return false;
+    return true;
+  });
+
   let kariyerDirectLinkedCount = 0;
-  const combinedRaw = [...sbb, ...valilik, ...csb, ...adalet, ...rg];
+  const combinedRaw = [...sbb, ...valilik, ...csb, ...dedupedAdalet, ...rg];
   const combined = combinedRaw.map((ann) => {
     // Zaten doğrudan Kariyer Kapısı IlanDetay?i=... linki varsa koru
     if (ann.officialApplyUrl.includes('IlanDetay?i=')) {
@@ -2046,7 +2066,7 @@ export async function fetchAllLiveOfficialAnnouncements(
     sbbCount: sbb.length,
     valilikCount: valilik.length,
     csbCount: csb.length,
-    adaletCount: adalet.length,
+    adaletCount: dedupedAdalet.length,
     rgCount: rg.length,
     iskurCount,
     kariyerDirectLinkedCount,

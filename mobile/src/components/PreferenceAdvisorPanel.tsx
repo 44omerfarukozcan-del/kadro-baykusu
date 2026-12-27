@@ -182,8 +182,8 @@ export const PreferenceAdvisorPanel: React.FC<PreferenceAdvisorPanelProps> = ({
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
           {(
             [
-              ['central_osym', '🏛️ ÖSYM Merkezi (4/A & KİT)'],
-              ['all_eligible', '🌐 Tüm Uygun Alımlar (Karma)'],
+              ['central_osym', '🏛️ ÖSYM Merkezi (4/A, KİT, 4/B)'],
+              ['all_eligible', '🌐 Tüm Uygun İlanlar (Karma)'],
               ['ekpss', '♿ EKPSS Merkezi'],
             ] as Array<[PreferenceScope, string]>
           ).map(([k, lbl]) => {

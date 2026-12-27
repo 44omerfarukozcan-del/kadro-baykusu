@@ -244,6 +244,10 @@ export function evaluateAnnouncementMatch(
       : `Bu ilan ${allowedLevelsLabel} mezunları içindir; profilin ${EDU_LABEL[profile.educationLevel]}.`,
   });
 
+  const isImageTablePdf = /görsel tablo formatındadır|görsel tablo formatında/i.test(
+    `${announcement.amendmentNote || ''} ${(announcement.specialConditions || []).join(' ')}`
+  );
+
   const accepted = announcement.acceptedDeptCodes;
   const hasMtalMatch =
     profile.educationLevel === 'ortaogretim' &&
@@ -262,11 +266,16 @@ export function evaluateAnnouncementMatch(
 
   checks.push({
     id: 'department',
-    label: 'Bölüm / Nitelik Kodu',
-    status: deptOk ? 'pass' : 'fail',
-    detail: deptOk
-      ? `Bölümün (${profile.departmentCode} - ${profile.departmentName}) istenen şartlarla (${acceptedHumanLabel || announcement.qualCodes.join(', ')}) uyumlu.`
-      : `Bu ilan özel meslek/bölüm mezuniyeti istiyor (${acceptedHumanLabel}); profilin (${profile.departmentCode} - ${profile.departmentName}) ile uyuşmuyor.`,
+    label: isImageTablePdf ? 'Bölüm / Nitelik Kodu (PDF’ten Doğrula)' : 'Bölüm / Nitelik Kodu',
+    status: !deptOk ? 'fail' : isImageTablePdf ? 'warn' : 'pass',
+    detail: !deptOk
+      ? `Bu ilan özel meslek/bölüm mezuniyeti istiyor (${acceptedHumanLabel}); profilin (${profile.departmentCode} - ${profile.departmentName}) ile uyuşmuyor.`
+      : isImageTablePdf
+        ? 'Resmî PDF belgesi görsel tablo formatında olduğu için bölüm şartı otomatik doğrulanamadı — başvuru öncesi orijinal PDF’ten kontrol et.'
+        : `Bölümün (${profile.departmentCode} - ${profile.departmentName}) istenen şartlarla (${acceptedHumanLabel || announcement.qualCodes.join(', ')}) uyumlu.`,
+    actionTip: isImageTablePdf
+      ? 'Resmî İlan Metni (PDF) butonundan bölüm/unvan tablosunu incele.'
+      : undefined,
   });
 
   const userScore = getUserScoreForAnnouncement(profile, announcement);
@@ -292,12 +301,20 @@ export function evaluateAnnouncementMatch(
     const scoreOk = userScore >= announcement.minScore;
     checks.push({
       id: 'score',
-      label: `KPSS ${effectiveScoreType} Taban Puanı`,
-      status: scoreOk ? 'pass' : 'fail',
-      detail: scoreOk
-        ? `${effectiveScoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) üzerinde (+${(userScore - announcement.minScore).toFixed(2)}).`
-        : `${effectiveScoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) altında (${(announcement.minScore - userScore).toFixed(2)} puan eksik).`,
-      actionTip: scoreOk ? undefined : 'Araçlar > KPSS Puan Hesaplayıcı ile hedef netlerini planlayabilirsin.',
+      label: isImageTablePdf
+        ? `KPSS ${effectiveScoreType} Puanı (PDF’ten Doğrula)`
+        : `KPSS ${effectiveScoreType} Taban Puanı`,
+      status: !scoreOk ? 'fail' : isImageTablePdf ? 'warn' : 'pass',
+      detail: !scoreOk
+        ? `${effectiveScoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) altında (${(announcement.minScore - userScore).toFixed(2)} puan eksik).`
+        : isImageTablePdf
+          ? `${effectiveScoreType} puanın (${userScore.toFixed(2)}) kayıtlı; kesin taban puanı görsel tablo içeren resmî PDF’ten doğrula.`
+          : `${effectiveScoreType} puanın (${userScore.toFixed(2)}) taban puanın (${announcement.minScore.toFixed(2)}) üzerinde (+${(userScore - announcement.minScore).toFixed(2)}).`,
+      actionTip: !scoreOk
+        ? 'Araçlar > KPSS Puan Hesaplayıcı ile hedef netlerini planlayabilirsin.'
+        : isImageTablePdf
+          ? 'Resmî PDF tablosundaki unvan bazlı KPSS puan türünü ve barajını kontrol et.'
+          : undefined,
     });
   }
 
