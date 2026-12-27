@@ -271,84 +271,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (googleClientId) {
         const nonce = String(Date.now());
 
-        // WEB: Önce Google Identity Services (Chrome / Android'de kayıtlı hesapları tek tıkla açar),
-        // desteklenmezse standart accounts.google.com hesap seçiciye yönlendir
+        // WEB: Doğrudan resmi Google hesap seçici OAuth ekranına yönlendir
+        // (FedCM One Tap ile çakışmayı ve 1.8 sn içinde çift yönlendirmeyi engeller)
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
           const redirectUri = window.location.origin;
-          const fallbackToRedirect = () => {
-            const authUrl =
-              `https://accounts.google.com/o/oauth2/v2/auth` +
-              `?client_id=${encodeURIComponent(googleClientId)}` +
-              `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-              `&response_type=id_token` +
-              `&scope=${encodeURIComponent('openid email profile')}` +
-              `&prompt=select_account` +
-              `&state=google_oauth` +
-              `&nonce=${encodeURIComponent(nonce)}`;
-            window.location.href = authUrl;
-          };
-
-          const gsi = (window as unknown as WebAuthWindow).google?.accounts?.id;
-          if (gsi) {
-            const handledByPopup = await new Promise<boolean>((resolve) => {
-              let settled = false;
-              const finish = (ok: boolean) => {
-                if (!settled) {
-                  settled = true;
-                  resolve(ok);
-                }
-              };
-              const safetyTimer = setTimeout(() => finish(false), 1800);
-              try {
-                gsi.initialize({
-                  client_id: googleClientId,
-                  use_fedcm_for_prompt: true,
-                  auto_select: false,
-                  cancel_on_tap_outside: true,
-                  callback: async (resp: { credential?: string }) => {
-                    clearTimeout(safetyTimer);
-                    if (!resp?.credential) {
-                      finish(false);
-                      return;
-                    }
-                    try {
-                      const res = await loginWithOAuthProvider({
-                        provider: 'google',
-                        idToken: resp.credential,
-                      });
-                      onAuthSuccess({ token: res.token, user: res.user }, res.isNewUser);
-                      finish(true);
-                    } catch (e) {
-                      setErrorMsg((e as Error).message || 'Google ile giriş yapılamadı.');
-                      finish(true);
-                    }
-                  },
-                });
-                gsi.prompt((notification: GsiPromptNotification) => {
-                  if (notification.isDisplayed?.()) {
-                    clearTimeout(safetyTimer);
-                    return;
-                  }
-                  if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
-                    clearTimeout(safetyTimer);
-                    finish(false);
-                  } else if (notification.isDismissedMoment?.()) {
-                    clearTimeout(safetyTimer);
-                    if (notification.getDismissedReason?.() !== 'credential_returned') {
-                      finish(true);
-                    }
-                  }
-                });
-              } catch {
-                clearTimeout(safetyTimer);
-                finish(false);
-              }
-            });
-            if (handledByPopup) {
-              return;
-            }
-          }
-          fallbackToRedirect();
+          const authUrl =
+            `https://accounts.google.com/o/oauth2/v2/auth` +
+            `?client_id=${encodeURIComponent(googleClientId)}` +
+            `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+            `&response_type=id_token` +
+            `&scope=${encodeURIComponent('openid email profile')}` +
+            `&prompt=select_account` +
+            `&state=google_oauth` +
+            `&nonce=${encodeURIComponent(nonce)}`;
+          window.location.href = authUrl;
           return;
         }
 

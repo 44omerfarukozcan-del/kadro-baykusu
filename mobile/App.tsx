@@ -1140,11 +1140,15 @@ function KadroBaykusuApp() {
       try {
         const res = await startWebProCheckout(authSession.token, plan.id);
         if (res.mode === 'redirect' && res.checkoutUrl) {
+          const safeUrl =
+            /^https?:\/\//i.test(res.checkoutUrl) || res.checkoutUrl.startsWith('/')
+              ? res.checkoutUrl
+              : `https://${res.checkoutUrl.replace(/^\/+/, '')}`;
           setPaywallStatus(res.message);
           if (typeof window !== 'undefined') {
-            window.location.href = res.checkoutUrl;
+            window.location.href = safeUrl;
           } else {
-            Linking.openURL(res.checkoutUrl);
+            Linking.openURL(safeUrl);
           }
           return;
         }

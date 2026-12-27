@@ -648,6 +648,21 @@ export function handleRevenueCatWebhookEvent(
   return { ok: true, action: 'ignored', userId: user.id, reason: `Olay izlendi (${eventType}).` };
 }
 
+function normalizeExternalPayUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/^["']|["']$/g, '').trim();
+  if (!trimmed) return '';
+  if (/^\d{5,14}$/.test(trimmed)) {
+    return `https://www.shopier.com/${trimmed}`;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('//')) {
+    return `https:${trimmed}`;
+  }
+  return `https://${trimmed.replace(/^\/+/, '')}`;
+}
+
 export function createWebCheckoutOrActivate(
   db: KadroDatabase,
   user: { id: string; email: string; fullName: string },
@@ -692,7 +707,8 @@ export function createWebCheckoutOrActivate(
   }
 
   // 2) Alternatif: 4 paket için tanımlı doğrudan Shopier / iyzico Link adresi varsa yönlendir
-  const configuredUrl = process.env[plan.envUrlKey]?.trim();
+  const rawConfiguredUrl = process.env[plan.envUrlKey]?.trim() || '';
+  const configuredUrl = normalizeExternalPayUrl(rawConfiguredUrl);
   if (configuredUrl) {
     db.createBillingOrder({
       orderRef,
@@ -703,8 +719,11 @@ export function createWebCheckoutOrActivate(
       amountTry: plan.priceTry,
       provider: 'web-link',
     });
+    const isShopierHost = /(^https?:\/\/)?(www\.)?shopier\.com\//i.test(configuredUrl);
     const sep = configuredUrl.includes('?') ? '&' : '?';
-    const checkoutUrl = `${configuredUrl}${sep}email=${encodeURIComponent(user.email)}&ref=${encodeURIComponent(orderRef)}`;
+    const checkoutUrl = isShopierHost
+      ? configuredUrl
+      : `${configuredUrl}${sep}email=${encodeURIComponent(user.email)}&ref=${encodeURIComponent(orderRef)}`;
     return {
       ok: true,
       mode: 'redirect',

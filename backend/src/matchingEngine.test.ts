@@ -958,6 +958,17 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
       assert.equal(dupRes.ok, true);
       assert.equal(dupRes.alreadyProcessed, true);
       assert.equal(db.getUserSubscription(user!.id).expiresAt, sub.expiresAt);
+
+      // 5) Protokolsüz girilen Shopier ürün linki ("shopier.com/..." veya salt ürün ID) otomatik https:// olarak normalleştirilmeli
+      process.env.WEB_PAY_URL_YEARLY = 'shopier.com/98765432';
+      const checkout = createWebCheckoutOrActivate(
+        db,
+        { id: user!.id, email: user!.email, fullName: user!.fullName },
+        'yearly',
+        'https://kadrobaykusu.com'
+      );
+      assert.equal(checkout.mode, 'redirect');
+      assert.equal(checkout.checkoutUrl, 'https://shopier.com/98765432');
     } finally {
       if (prevUser === undefined) delete process.env.SHOPIER_OSB_USERNAME;
       else process.env.SHOPIER_OSB_USERNAME = prevUser;
