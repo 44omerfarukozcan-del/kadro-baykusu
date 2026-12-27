@@ -43,6 +43,7 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
   onAddToCalendar,
 }) => {
   const isPerfect = evaluation.tier === 'perfect';
+  const hasUnverifiedWarnings = isPerfect && evaluation.warnCount > 0;
   const isAlmost = evaluation.tier === 'almost';
   const isClosingSoon = evaluation.daysLeft >= 0 && evaluation.daysLeft <= 5;
   const catLabel = INSTITUTION_CATEGORY_LABELS[inferInstitutionCategory(announcement)];
@@ -80,30 +81,51 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
         ]}
       >
         <View style={styles.topBetween}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-            <View style={[styles.catDot, { backgroundColor: isPerfect ? theme.success : theme.gold }]} />
-            <Text style={[styles.instLabel, { color: theme.textMuted }]} numberOfLines={1}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, flex: 1, minWidth: 0 }}>
+            <View
+              style={[
+                styles.catDot,
+                { marginTop: 5, backgroundColor: isPerfect ? (hasUnverifiedWarnings ? theme.gold : theme.success) : theme.gold },
+              ]}
+            />
+            <Text style={[styles.instLabel, { color: theme.textMuted }]} numberOfLines={2}>
               {announcement.institution}
             </Text>
           </View>
           <View
             style={[
               styles.matchBadgePill,
-              { backgroundColor: isPerfect ? theme.success : theme.warningSoft },
+              {
+                backgroundColor: isPerfect
+                  ? hasUnverifiedWarnings
+                    ? theme.warningSoft
+                    : theme.success
+                  : theme.warningSoft,
+              },
             ]}
           >
             <Ionicons
-              name={isPerfect ? 'shield-checkmark' : 'alert-circle-outline'}
+              name={
+                isPerfect
+                  ? hasUnverifiedWarnings
+                    ? 'alert-circle-outline'
+                    : 'shield-checkmark'
+                  : 'alert-circle-outline'
+              }
               size={12}
-              color={isPerfect ? '#FFFFFF' : theme.warning}
+              color={isPerfect && !hasUnverifiedWarnings ? '#FFFFFF' : theme.warning}
             />
             <Text
               style={[
                 styles.matchBadgeText,
-                { color: isPerfect ? '#FFFFFF' : theme.warning },
+                { color: isPerfect && !hasUnverifiedWarnings ? '#FFFFFF' : theme.warning },
               ]}
             >
-              {isPerfect ? `%${pct} Uyumlu` : '1 Şart Eksik'}
+              {isPerfect
+                ? hasUnverifiedWarnings
+                  ? `%${pct} Ön Uyum`
+                  : `%${pct} Uyumlu`
+                : '1 Şart Eksik'}
             </Text>
           </View>
         </View>
@@ -120,7 +142,7 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
                 styles.barFill,
                 {
                   width: `${pct}%`,
-                  backgroundColor: isPerfect ? theme.success : theme.gold,
+                  backgroundColor: isPerfect && !hasUnverifiedWarnings ? theme.success : theme.gold,
                 },
               ]}
             />
@@ -128,12 +150,14 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
           <Text
             style={[
               styles.barCaption,
-              { color: isPerfect ? theme.success : theme.warning },
+              { color: isPerfect && !hasUnverifiedWarnings ? theme.success : theme.warning },
             ]}
-            numberOfLines={1}
+            numberOfLines={2}
           >
             {isPerfect
-              ? 'Tüm kriterlerin karşılanıyor'
+              ? hasUnverifiedWarnings
+                ? `Temel şartlar uyuyor · ${evaluation.warnCount} maddeyi PDF'ten doğrula`
+                : 'Doğrulanan tüm şartların karşılanıyor'
               : evaluation.missingSingleReason
                 ? `Kontrol et: ${evaluation.missingSingleReason}`
                 : `%${pct} kriter eşleşmesi`}
@@ -225,16 +249,23 @@ export const AnnouncementCard: React.FC<AnnouncementCardProps> = ({
       <View style={styles.cardBody}>
         {/* Üst Satır: Kurum + Kategori & Uyum Rozeti */}
         <View style={styles.topBetween}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-            <Text style={[styles.instLabel, { color: theme.textMuted }]} numberOfLines={1}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, flex: 1, minWidth: 0 }}>
+            <Text style={[styles.instLabel, { color: theme.textMuted }]} numberOfLines={2}>
               {announcement.institution}
             </Text>
           </View>
           {isPerfect ? (
-            <View style={[styles.matchBadgePill, { backgroundColor: theme.successSoft }]}>
-              <Ionicons name="checkmark-circle" size={12} color={theme.success} />
-              <Text style={[styles.matchBadgeText, { color: theme.success }]}>Uyumlu</Text>
-            </View>
+            hasUnverifiedWarnings ? (
+              <View style={[styles.matchBadgePill, { backgroundColor: theme.warningSoft }]}>
+                <Ionicons name="alert-circle-outline" size={12} color={theme.warning} />
+                <Text style={[styles.matchBadgeText, { color: theme.warning }]}>Ön Uyumlu</Text>
+              </View>
+            ) : (
+              <View style={[styles.matchBadgePill, { backgroundColor: theme.successSoft }]}>
+                <Ionicons name="checkmark-circle" size={12} color={theme.success} />
+                <Text style={[styles.matchBadgeText, { color: theme.success }]}>Uyumlu</Text>
+              </View>
+            )
           ) : isAlmost ? (
             <View style={[styles.matchBadgePill, { backgroundColor: theme.warningSoft }]}>
               <Text style={[styles.matchBadgeText, { color: theme.warning }]}>1 Şart</Text>
@@ -364,7 +395,7 @@ const styles = StyleSheet.create({
   },
   topBetween: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 8,
   },
@@ -376,6 +407,7 @@ const styles = StyleSheet.create({
   instLabel: {
     fontSize: 12,
     fontWeight: '700',
+    lineHeight: 16.5,
     flex: 1,
   },
   matchBadgePill: {
@@ -385,6 +417,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 3.5,
     borderRadius: 999,
+    flexShrink: 0,
   },
   matchBadgeText: {
     fontSize: 11,

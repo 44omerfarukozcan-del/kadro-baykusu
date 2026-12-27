@@ -387,46 +387,85 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
         </View>
 
         {/* Sade & Kompakt Kadro Baykuşu Eşleşme Kartı */}
-        <Pressable
-          onPress={onOpenMatched}
-          style={[
-            styles.spotlightHero,
-            isDesktop && styles.spotlightHeroDesktop,
-            { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.3)' },
-          ]}
-        >
-          <View style={styles.spotlightLeft}>
-            <View style={styles.spotlightNumberRow}>
-              <Text style={[styles.spotlightBigNum, { color: '#FFD966' }]}>{counts.matching}</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.spotlightHeading}>ilana hemen başvurabilirsin</Text>
-                <Text style={styles.spotlightDesc} numberOfLines={2}>
-                  {counts.matching > 0
-                    ? 'Eğitim, KPSS puanı ve yaş şartların eksiksiz uyuyor.'
-                    : counts.almost > 0
-                      ? `${counts.almost} ilanda sadece 1 şartı tamamlaman yeterli.`
-                      : 'Profilinden puan ve bölümünü girip anında eşleştir.'}
-                </Text>
+        {!profile.onboardingCompleted ? (
+          <Pressable
+            onPress={onOpenProfile}
+            style={[
+              styles.spotlightHero,
+              isDesktop && styles.spotlightHeroDesktop,
+              { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.45)' },
+            ]}
+          >
+            <View style={styles.spotlightLeft}>
+              <Text style={[styles.spotlightEyebrow, { color: '#FFD966' }]}>
+                ÖRNEK PROFİL ÖNİZLEMESİ
+              </Text>
+              <Text style={styles.spotlightHeading}>
+                Kendi profilini gir, sana uyan ilanları gör
+              </Text>
+              <Text style={styles.spotlightDesc} numberOfLines={3}>
+                Şu an örnek profille (Lisans · İşletme · P3 84,6 · {counts.matching} örnek eşleşme) geziniyorsun. Kendi bölüm, puan ve doğum tarihini girince gerçek sonuçların hesaplanır.
+              </Text>
+
+              <View style={styles.spotlightActions}>
+                <View style={[styles.spotlightWhiteBtn, { backgroundColor: '#FFD966' }]}>
+                  <Text style={[styles.spotlightWhiteBtnText, { color: '#0B2545' }]}>
+                    Kendi Bilgilerini Gir
+                  </Text>
+                  <Ionicons name="arrow-forward" size={14} color="#0B2545" />
+                </View>
               </View>
             </View>
 
-            <View style={styles.spotlightActions}>
-              <View style={[styles.spotlightWhiteBtn, { backgroundColor: '#FFD966' }]}>
-                <Text style={[styles.spotlightWhiteBtnText, { color: '#0B2545' }]}>
-                  Eşleşenleri gör
-                </Text>
-                <Ionicons name="arrow-forward" size={14} color="#0B2545" />
+            <View style={[styles.spotlightCircle, { borderColor: 'rgba(245, 183, 0, 0.55)' }]}>
+              <Image
+                source={require('../../assets/owl-mascot.png')}
+                style={styles.spotlightOwlImg}
+              />
+            </View>
+          </Pressable>
+        ) : (
+          <Pressable
+            onPress={onOpenMatched}
+            style={[
+              styles.spotlightHero,
+              isDesktop && styles.spotlightHeroDesktop,
+              { backgroundColor: theme.navy, borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.3)' },
+            ]}
+          >
+            <View style={styles.spotlightLeft}>
+              <View style={styles.spotlightNumberRow}>
+                <Text style={[styles.spotlightBigNum, { color: '#FFD966' }]}>{counts.matching}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.spotlightHeading}>ilan profilinle uyumlu</Text>
+                  <Text style={styles.spotlightDesc} numberOfLines={2}>
+                    {counts.matching > 0
+                      ? 'Temel şartlar uyuyor; başvuru öncesi PDF özel şartlarını kontrol et.'
+                      : counts.almost > 0
+                        ? `${counts.almost} ilanda sadece 1 şartı tamamlaman yeterli.`
+                        : 'Profilinden puan ve bölümünü güncelleyip anında eşleştir.'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.spotlightActions}>
+                <View style={[styles.spotlightWhiteBtn, { backgroundColor: '#FFD966' }]}>
+                  <Text style={[styles.spotlightWhiteBtnText, { color: '#0B2545' }]}>
+                    Eşleşenleri gör
+                  </Text>
+                  <Ionicons name="arrow-forward" size={14} color="#0B2545" />
+                </View>
               </View>
             </View>
-          </View>
 
-          <View style={[styles.spotlightCircle, { borderColor: 'rgba(245, 183, 0, 0.55)' }]}>
-            <Image
-              source={require('../../assets/owl-mascot.png')}
-              style={styles.spotlightOwlImg}
-            />
-          </View>
-        </Pressable>
+            <View style={[styles.spotlightCircle, { borderColor: 'rgba(245, 183, 0, 0.55)' }]}>
+              <Image
+                source={require('../../assets/owl-mascot.png')}
+                style={styles.spotlightOwlImg}
+              />
+            </View>
+          </Pressable>
+        )}
 
         {/* Tek Satır Arama + Filtrele Butonu */}
         <View style={styles.searchFilterRow}>
@@ -502,7 +541,7 @@ export const FeedScreen: React.FC<FeedScreenProps> = ({
             },
             {
               key: 'matching',
-              label: 'Bana Uygun',
+              label: profile.onboardingCompleted ? 'Bana Uygun' : 'Örnek Uygun',
               count: counts.matching,
               active: onlyMatching,
               onPress: () => setOnlyMatching((prev) => !prev),

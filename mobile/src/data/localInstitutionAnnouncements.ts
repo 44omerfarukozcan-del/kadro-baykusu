@@ -147,7 +147,7 @@ export const LOCAL_INSTITUTION_ANNOUNCEMENTS: Announcement[] = [
     eduReq: 'lisans',
     allowsHigherEdu: false,
     acceptedDeptCodes: ['4431', '4421', '4429', '4459', '4001'],
-    qualCodes: ['4431', '4429', '6519'],
+    qualCodes: ['4431', '4503', '6506'],
     scoreType: 'P3',
     minScore: 60,
     quota: 1,
@@ -189,7 +189,7 @@ export const LOCAL_INSTITUTION_ANNOUNCEMENTS: Announcement[] = [
     ],
     specialConditions: [
       'İİBF, SBF, Sosyoloji, Psikoloji veya Sosyal Hizmet 4 yıllık lisans mezunu olmak.',
-      '6519 — Aktif araç kullanabilen en az B sınıfı sürücü belgesine sahip olmak.',
+      '6506 — Aktif araç kullanabilen en az B sınıfı sürücü belgesine sahip olmak.',
     ],
     documents: [
       {
@@ -425,7 +425,7 @@ export const LOCAL_INSTITUTION_ANNOUNCEMENTS: Announcement[] = [
     eduReq: 'lisans',
     allowsHigherEdu: false,
     acceptedDeptCodes: ['4431', '4421', '4459', '4429', '4001'],
-    qualCodes: ['4431', '4459', '6225', '6519'],
+    qualCodes: ['4431', '4459', '6225', '6506'],
     scoreType: 'P3',
     minScore: 65,
     quota: 1,
@@ -519,7 +519,7 @@ export const LOCAL_INSTITUTION_ANNOUNCEMENTS: Announcement[] = [
     eduReq: 'lisans',
     allowsHigherEdu: false,
     acceptedDeptCodes: ['4001', '4431', '4421', '4429', '4459'],
-    qualCodes: ['4001', '6519', '7225'],
+    qualCodes: ['4001', '6506', '7225'],
     scoreType: 'P3',
     minScore: 65,
     quota: 45,

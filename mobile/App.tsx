@@ -218,7 +218,7 @@ function KadroBaykusuApp() {
 
   const [profile, setProfile] = useState<UserProfile>({
     ...DEFAULT_USER_PROFILE,
-    onboardingCompleted: true,
+    onboardingCompleted: false,
   });
   const [onboardingVisible, setOnboardingVisible] = useState(false);
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
@@ -321,7 +321,7 @@ function KadroBaykusuApp() {
       }
       const loadedProfile = saved.profile
         ? applyLegacyYdsCleanup(sanitizeStoredProfile(saved.profile))
-        : { ...DEFAULT_USER_PROFILE, onboardingCompleted: true };
+        : { ...DEFAULT_USER_PROFILE, onboardingCompleted: false };
       if (saved.profile) {
         setProfile(loadedProfile);
         if (
@@ -913,20 +913,21 @@ function KadroBaykusuApp() {
   const profileSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleUpdateProfile = (next: UserProfile) => {
-    setProfile(next);
-    profileRef.current = next;
-    saveProfile(next);
+    const confirmed: UserProfile = { ...next, onboardingCompleted: true };
+    setProfile(confirmed);
+    profileRef.current = confirmed;
+    saveProfile(confirmed);
     if (authSession) {
-      saveProfileForEmail(authSession.user.email, next);
+      saveProfileForEmail(authSession.user.email, confirmed);
       if (profileSyncTimerRef.current) {
         clearTimeout(profileSyncTimerRef.current);
       }
       const activeSession = authSession;
       profileSyncTimerRef.current = setTimeout(() => {
-        syncProfileToAccount(activeSession, next);
+        syncProfileToAccount(activeSession, confirmed);
       }, 350);
     }
-    syncDevicePushSubscription(next, notifPrefsRef.current).catch(() => {});
+    syncDevicePushSubscription(confirmed, notifPrefsRef.current).catch(() => {});
   };
 
   const handleAuthSuccess = async (session: AuthSession, isNewUser: boolean) => {
@@ -2042,6 +2043,7 @@ function KadroBaykusuApp() {
         visible={onboardingVisible}
         initialProfile={profile}
         theme={theme}
+        onDismiss={() => setOnboardingVisible(false)}
         onComplete={(p) => {
           handleUpdateProfile(p);
           setOnboardingVisible(false);

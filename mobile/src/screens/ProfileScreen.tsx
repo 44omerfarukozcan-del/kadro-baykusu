@@ -338,16 +338,30 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       >
         <View style={styles.careerHeroTop}>
           <View style={{ flex: 1, gap: 8 }}>
-            <Text style={[styles.careerEyebrow, { color: '#FFD966' }]}>ADAY KARTIN</Text>
+            <Text style={[styles.careerEyebrow, { color: '#FFD966' }]}>
+              {profile.onboardingCompleted ? 'ADAY KARTIN' : 'ÖRNEK PROFİL AKTİF'}
+            </Text>
             <Text style={styles.careerTitle}>
-              {completionPct >= 90 ? 'Profilin hazır' : 'Profilini tamamla'}
+              {!profile.onboardingCompleted
+                ? 'Kendi bilgilerini gir'
+                : completionPct >= 90
+                  ? 'Profilin hazır'
+                  : 'Profilini tamamla'}
             </Text>
             <View style={[styles.pctPill, { backgroundColor: 'rgba(245, 183, 0, 0.18)', borderWidth: 1, borderColor: 'rgba(245, 183, 0, 0.45)' }]}>
-              <Ionicons name="checkmark-circle" size={16} color="#FFD966" />
-              <Text style={[styles.pctPillText, { color: '#FFD966' }]}>%{completionPct} Hazır</Text>
+              <Ionicons
+                name={profile.onboardingCompleted ? 'checkmark-circle' : 'information-circle'}
+                size={16}
+                color="#FFD966"
+              />
+              <Text style={[styles.pctPillText, { color: '#FFD966' }]}>
+                {profile.onboardingCompleted ? `%${completionPct} Hazır` : 'Örnek Veri Yüklü'}
+              </Text>
             </View>
             <Text style={styles.careerDesc}>
-              Puanın veya bölümün değiştiğinde güncelle, eşleşen kadrolar anında yenilensin.
+              {profile.onboardingCompleted
+                ? 'Puanın veya bölümün değiştiğinde güncelle, eşleşen kadrolar anında yenilensin.'
+                : 'Şu an örnek profil (Lisans · İşletme · P3 84,6) yüklü. Aşağıdaki alanlardan kendi bilgilerini seçtiğinde eşleşmeler sana özel hesaplanır.'}
             </Text>
           </View>
           <View style={[styles.careerAvatarBadge, { borderWidth: 1.5, borderColor: 'rgba(245, 183, 0, 0.5)' }]}>

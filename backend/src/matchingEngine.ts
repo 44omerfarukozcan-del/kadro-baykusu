@@ -90,9 +90,10 @@ const DEPT_CODE_LABELS: Record<string, string> = {
   '4195': 'Bilgi ve Belge Yönetimi / Arşiv',
   '4419': 'Hukuk',
   '4421': 'İktisat',
-  '4429': 'Kamu Yönetimi / SBF',
+  '4429': 'Çalışma Ekonomisi ve Endüstri İlişkileri',
   '4431': 'İşletme',
   '4459': 'Maliye',
+  '4503': 'Kamu Yönetimi / Siyaset Bilimi',
   '4531': 'Bilgisayar / Yazılım Mühendisliği',
   '4587': 'Fizyoterapi ve Rehabilitasyon',
   '4603': 'Veterinerlik',
@@ -147,12 +148,33 @@ export function calculateDaysLeft(
   return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
 }
 
+function getExplicitKpssLevels(announcement: Announcement): EducationLevel[] {
+  const levels: EducationLevel[] = [];
+  if (
+    announcement.qualCodes.includes('2001') ||
+    announcement.acceptedDeptCodes.some((c) => c.startsWith('2'))
+  ) {
+    levels.push('ortaogretim');
+  }
+  if (
+    announcement.qualCodes.includes('3001') ||
+    announcement.acceptedDeptCodes.some((c) => c.startsWith('3'))
+  ) {
+    levels.push('onlisans');
+  }
+  if (
+    announcement.qualCodes.includes('4001') ||
+    announcement.acceptedDeptCodes.some((c) => c.startsWith('4') || c === 'GEMI')
+  ) {
+    levels.push('lisans');
+  }
+  return levels;
+}
+
 export function getUserScoreForAnnouncement(profile: UserProfile, announcement: Announcement): number {
-  const explicitKpssEduCodes: string[] = announcement.qualCodes.filter(
-    (c) => c === '2001' || c === '3001' || c === '4001'
-  );
-  // Çoklu eğitim düzeyli (örn. 2001+4001 veya 2001+3001+4001) resmi ilanlarda adayın kendi düzey puanını kullan
-  if (announcement.scoreType !== 'KPSS_SIZ' && explicitKpssEduCodes.length >= 2) {
+  const explicitLevels = getExplicitKpssLevels(announcement);
+  // Çoklu eğitim düzeyli (örn. Lise+Lisans veya Lise+Önlisans+Lisans) resmi ilanlarda adayın kendi düzey puanını kullan
+  if (announcement.scoreType !== 'KPSS_SIZ' && explicitLevels.length >= 2) {
     return profile.educationLevel === 'lisans'
       ? profile.scores.P3
       : profile.educationLevel === 'onlisans'
@@ -197,25 +219,25 @@ export function evaluateAnnouncementMatch(
 
   // 2. Eğitim Düzeyi Kontrolü (KPSS'de her aday yalnızca kendi düzeyinin ilanına başvurabilir!)
   const userGenericCode = GENERIC_EDU_CODES[profile.educationLevel];
-  const explicitKpssEduCodes: string[] = announcement.qualCodes.filter(
-    (c) => c === '2001' || c === '3001' || c === '4001'
-  );
+  const explicitLevels = getExplicitKpssLevels(announcement);
   const isAGroupAnnouncement = announcement.scoreType === 'P48' || announcement.scoreType === 'P1';
   const eduOk = isAGroupAnnouncement
     ? profile.educationLevel === 'lisans'
     : announcement.scoreType !== 'KPSS_SIZ' &&
         announcement.statusCode !== 'iskur' &&
-        explicitKpssEduCodes.length > 0
-      ? explicitKpssEduCodes.includes(userGenericCode)
+        explicitLevels.length > 0
+      ? explicitLevels.includes(profile.educationLevel)
       : announcement.allowsHigherEdu
         ? EDU_RANK[profile.educationLevel] >= EDU_RANK[announcement.eduReq]
         : profile.educationLevel === announcement.eduReq;
 
   const allowedLevelsLabel = isAGroupAnnouncement
     ? 'Lisans (KPSS A Grubu)'
-    : explicitKpssEduCodes.length > 0 && announcement.scoreType !== 'KPSS_SIZ'
-      ? explicitKpssEduCodes
-          .map((c) => (c === '2001' ? 'Lise (P94)' : c === '3001' ? 'Önlisans (P93)' : 'Lisans (P3)'))
+    : explicitLevels.length > 0 && announcement.scoreType !== 'KPSS_SIZ'
+      ? explicitLevels
+          .map((lvl) =>
+            lvl === 'ortaogretim' ? 'Lise (P94)' : lvl === 'onlisans' ? 'Önlisans (P93)' : 'Lisans (P3)'
+          )
           .join(' / ')
       : EDU_LABEL[announcement.eduReq];
 
@@ -234,10 +256,14 @@ export function evaluateAnnouncementMatch(
     profile.educationLevel === 'ortaogretim' &&
     profile.departmentCode !== '2001' &&
     accepted.includes('2000-MTAL');
+  const hasPublicAdminAlias =
+    (profile.departmentCode === '4503' && accepted.includes('4429')) ||
+    (profile.departmentCode === '4429' && accepted.includes('4503'));
   const deptOk =
     accepted.includes('ANY') ||
     accepted.includes(profile.departmentCode) ||
     hasMtalMatch ||
+    hasPublicAdminAlias ||
     (eduOk && accepted.includes(userGenericCode));
   const acceptedHumanLabel = formatAcceptedDeptsForUser(accepted, profile.educationLevel);
 
@@ -253,7 +279,7 @@ export function evaluateAnnouncementMatch(
   // 4. KPSS Puan Kontrolü
   const userScore = getUserScoreForAnnouncement(profile, announcement);
   const effectiveScoreType =
-    announcement.scoreType !== 'KPSS_SIZ' && explicitKpssEduCodes.length >= 2
+    announcement.scoreType !== 'KPSS_SIZ' && explicitLevels.length >= 2
       ? profile.educationLevel === 'lisans'
         ? 'P3'
         : profile.educationLevel === 'onlisans'
@@ -283,7 +309,16 @@ export function evaluateAnnouncementMatch(
     });
   }
 
-  // 5. Gün Bazlı Yaş Kesim Kontrolü
+  // 5. Gün Bazlı Yaş Kesim Kontrolü (Doğrulanmamış yaş şartlarına ASLA yeşil onay verme!)
+  const ageLabelText = announcement.ageCutoffLabel || '';
+  const isAgeUnverifiedLabel =
+    /kontrol ediniz|kontrol et|doğrula|tespit edilmedi|ilan metnindeki.*(?:yaş|şart)|duyuru metnindeki.*(?:yaş|şart)|pdf.*şartlar geçerlidir/i.test(
+      ageLabelText
+    );
+  const isExplicitNoAgeLimit =
+    !isAgeUnverifiedLabel &&
+    /yaş sınırı\s*(?:yok|aranmamaktadır|aranmaz|bulunmamaktadır)/i.test(ageLabelText);
+
   if (announcement.maxAge !== null && announcement.ageCutoffMode !== 'none') {
     const refDate =
       announcement.ageCutoffMode === 'jan1_exam_year'
@@ -293,18 +328,35 @@ export function evaluateAnnouncementMatch(
     const ageOk = exactAge < announcement.maxAge;
     checks.push({
       id: 'age',
-      label: `Yaş Sınırı (${announcement.maxAge} Yaş)`,
-      status: ageOk ? 'pass' : 'fail',
-      detail: ageOk
-        ? `${refDate} itibarıyla yaşın ${exactAge} — şartı sağlıyorsun (${announcement.ageCutoffLabel}).`
-        : `${refDate} itibarıyla yaşın ${exactAge} — ${announcement.maxAge} yaş sınırını aşıyor (${announcement.ageCutoffLabel}).`,
+      label: isAgeUnverifiedLabel
+        ? `Yaş Şartı (Ön Kontrol • ${announcement.maxAge} Yaş)`
+        : `Yaş Sınırı (${announcement.maxAge} Yaş)`,
+      status: !ageOk ? 'fail' : isAgeUnverifiedLabel ? 'warn' : 'pass',
+      detail: !ageOk
+        ? `${refDate} itibarıyla yaşın ${exactAge} — ${announcement.maxAge} yaş sınırını aşıyor (${ageLabelText}).`
+        : isAgeUnverifiedLabel
+          ? `${refDate} itibarıyla yaşın ${exactAge}; kesin yaş kesim tarihini resmî ilandan doğrula (${ageLabelText}).`
+          : `${refDate} itibarıyla yaşın ${exactAge} — şartı sağlıyorsun (${ageLabelText}).`,
+      actionTip: isAgeUnverifiedLabel
+        ? 'Resmî İlan Metni (PDF) üzerinden yaş şartını ve doğum tarihi kesim gününü doğrula.'
+        : undefined,
     });
-  } else {
+  } else if (isExplicitNoAgeLimit) {
     checks.push({
       id: 'age',
       label: 'Üst Yaş Sınırı',
       status: 'pass',
-      detail: announcement.ageCutoffLabel || 'Üst yaş sınırı aranmamaktadır.',
+      detail: ageLabelText,
+    });
+  } else {
+    checks.push({
+      id: 'age',
+      label: 'Yaş Şartı (PDF’ten Doğrula)',
+      status: 'warn',
+      detail:
+        ageLabelText ||
+        'Bu ilanda üst yaş sınırı otomatik doğrulanamadı — resmî PDF ilan metninden kontrol et.',
+      actionTip: 'Başvuru öncesi "Resmî İlan Metni (PDF)" butonundan yaş şartını kontrol et.',
     });
   }
 
@@ -582,9 +634,12 @@ export function evaluateAnnouncementMatch(
   const failCount = failChecks.length;
   const warnCount = warnChecks.length;
   const passCount = passChecks.length;
-  const matchPercentage = Math.round(
-    ((passCount + warnCount * 0.85) / Math.max(1, checks.length)) * 100
+  const rawMatchPct = Math.round(
+    ((passCount + warnCount * 0.65) / Math.max(1, checks.length)) * 100
   );
+  // Doğrulanmamış/uyarılı (warn) bir şart varken ASLA %100 kesinlik gösterme!
+  const matchPercentage =
+    failCount === 0 && warnCount > 0 ? Math.min(94, rawMatchPct) : rawMatchPct;
 
   const hasHardDisqualifier = failChecks.some(
     (c) => c.id === 'education' || c.id === 'department' || c.id === 'gender'
@@ -635,10 +690,19 @@ export function evaluateAnnouncementMatch(
       explanation: `KPSS şartsız alım: ${announcement.quota} kadro için noter kurasıyla ${callLimit} aday belirlenir.`,
     };
   } else {
+    const MIN_POOL_FOR_RANK = 3;
+    const poolCount = announcement.poolScores.length;
+    const hasReliablePool = poolCount >= MIN_POOL_FOR_RANK;
     const higherInPool = announcement.poolScores.filter((s) => s > userScore).length;
-    const rankEstimate = higherInPool + 1;
+    const rankEstimate = hasReliablePool ? higherInPool + 1 : null;
     const scoreDiff =
       lastNormalCutoff !== null ? Number((userScore - lastNormalCutoff).toFixed(2)) : null;
+
+    const poolNote = hasReliablePool
+      ? `Anonim aday havuzunda (${poolCount} aday) tahmini ${rankEstimate}. sıradasın (Çağrı/Kadro sınırı: ${callLimit}).`
+      : poolCount === 0
+        ? 'Bu ilan için henüz anonim aday puan verisi girilmedi — sıralama tahmini için yeterli veri yok.'
+        : `Anonim aday havuzunda henüz yalnızca ${poolCount} veri var — güvenilir sıralama için en az ${MIN_POOL_FOR_RANK} aday puanı gerekir.`;
 
     if (scoreDiff !== null && scoreDiff >= 1.2) {
       chance = {
@@ -648,7 +712,7 @@ export function evaluateAnnouncementMatch(
         callLimit,
         lastNormalCutoff,
         scoreDiffFromLastCutoff: scoreDiff,
-        explanation: `Geçmiş kapanışın (${lastNormalCutoff}) +${scoreDiff} puan üzerindesin. Anonim aday havuzunda tahmini ${rankEstimate}. sıradasın (Çağrı/Kadro sınırı: ${callLimit}).`,
+        explanation: `Geçmiş kapanışın (${lastNormalCutoff}) +${scoreDiff} puan üzerindesin. ${poolNote}`,
       };
     } else if (scoreDiff !== null && scoreDiff >= -1.5) {
       chance = {
@@ -658,9 +722,9 @@ export function evaluateAnnouncementMatch(
         callLimit,
         lastNormalCutoff,
         scoreDiffFromLastCutoff: scoreDiff,
-        explanation: `Geçmiş kapanışa (${lastNormalCutoff}) çok yakınsın (${scoreDiff >= 0 ? '+' : ''}${scoreDiff}). Havuzda tahmini ${rankEstimate}. sıra — asil veya yedek şansı güçlü!`,
+        explanation: `Geçmiş kapanışa (${lastNormalCutoff}) çok yakınsın (${scoreDiff >= 0 ? '+' : ''}${scoreDiff}). ${poolNote}`,
       };
-    } else {
+    } else if (lastNormalCutoff !== null) {
       chance = {
         level: 'low',
         label: 'Rekabet Yüksek',
@@ -668,10 +732,28 @@ export function evaluateAnnouncementMatch(
         callLimit,
         lastNormalCutoff,
         scoreDiffFromLastCutoff: scoreDiff,
+        explanation: `Geçmiş dönem ${lastNormalCutoff} ile kapattı (${scoreDiff} puan fark). Başvuru ücretsiz olduğu için şansını deneyebilirsin; ${poolNote}`,
+      };
+    } else if (!hasReliablePool) {
+      chance = {
+        level: 'medium',
+        label: 'Yeterli Veri Yok',
+        rankEstimate: null,
+        callLimit,
+        lastNormalCutoff: null,
+        scoreDiffFromLastCutoff: null,
         explanation:
-          lastNormalCutoff !== null
-            ? `Geçmiş dönem ${lastNormalCutoff} ile kapattı (${scoreDiff} puan fark). Başvuru ücretsiz olduğu için şansını deneyebilirsin; yedek akışını takibe al.`
-            : `Anonim havuzda tahmini ${rankEstimate}. sıradasın.`,
+          'Bu ilan için geçmiş kapanış puanı ve yeterli anonim aday havuzu verisi henüz oluşmadı. Aşağıdan puanını anonim ekleyerek havuzun oluşmasına katkı sağlayabilirsin.',
+      };
+    } else {
+      chance = {
+        level: 'medium',
+        label: 'Havuz Tahmini',
+        rankEstimate,
+        callLimit,
+        lastNormalCutoff: null,
+        scoreDiffFromLastCutoff: null,
+        explanation: poolNote,
       };
     }
   }

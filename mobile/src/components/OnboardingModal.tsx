@@ -12,6 +12,7 @@ interface OnboardingModalProps {
   initialProfile: UserProfile;
   theme: ThemePalette;
   onComplete: (profile: UserProfile) => void;
+  onDismiss?: () => void;
 }
 
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({
@@ -19,6 +20,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   initialProfile,
   theme,
   onComplete,
+  onDismiss,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [citySearch, setCitySearch] = useState('');
@@ -59,9 +61,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               <Ionicons name="compass" size={22} color={theme.primary} />
               <Text style={[styles.brand, { color: theme.text }]}>Kadro Baykuşu Kurulumu</Text>
             </View>
-            <Pressable onPress={finish}>
+            <Pressable onPress={() => (onDismiss ? onDismiss() : finish())}>
               <Text style={{ fontSize: 12, fontWeight: '700', color: theme.textMuted }}>
-                Hızlı Geç →
+                Sonra Gir →
               </Text>
             </Pressable>
           </View>

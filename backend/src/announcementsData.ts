@@ -18,7 +18,7 @@ export const QUALIFICATION_CODES: QualificationCodeInfo[] = [
     code: '2001',
     title: 'Herhangi Bir Ortaöğretim (Lise) Mezunu',
     level: 'Ortaöğretim',
-    description: 'Herhangi bir lise veya dengi okul programından mezun olmak.',
+    description: 'Herhangi bir ortaöğretim kurumundan (lise veya dengi okul) mezun olmak.',
   },
   {
     code: '3001',
@@ -28,96 +28,155 @@ export const QUALIFICATION_CODES: QualificationCodeInfo[] = [
     tip: 'Genelde puanlar bölüm kodlu kadrolara göre daha yüksek kapatır.',
   },
   {
+    code: '3003',
+    title: 'Adalet (Önlisans)',
+    level: 'Önlisans',
+    description: 'Adalet önlisans programından veya Adalet Meslek Yüksekokulundan mezun olmak.',
+  },
+  {
+    code: '3047',
+    title: 'Tıbbi Dokümantasyon ve Sekreterlik (Önlisans)',
+    level: 'Önlisans',
+    description: 'Tıbbi Dokümantasyon ve Sekreterlik önlisans programından mezun olmak.',
+  },
+  {
     code: '3179',
     title: 'Büro Yönetimi ve Yönetici Asistanlığı (Önlisans)',
     level: 'Önlisans',
-    description: 'Büro Yönetimi, Büro Yönetimi ve Sekreterlik veya Yönetici Asistanlığı önlisans mezunu olmak.',
+    description:
+      'Büro Yönetimi, Büro Yönetimi ve Sekreterlik, Büro Yönetimi ve Yönetici Asistanlığı, Sekreterlik, Ofis Teknolojileri ve Yönetimi veya Büro Hizmetleri ve Yönetici Asistanlığı önlisans programlarından mezun olmak.',
   },
   {
     code: '3249',
-    title: 'Bilgisayar Programcılığı / Bilişim (Önlisans)',
+    title: 'Bilgisayar Programcılığı (Önlisans)',
     level: 'Önlisans',
-    description: 'Bilgisayar Programcılığı, Bilgisayar Teknolojisi veya İnternet ve Ağ Teknolojileri önlisans mezunu olmak.',
+    description:
+      'Bilgisayar Programcılığı, Bilgisayar Programcılığı (İnternet), Bilgisayar Teknolojisi ve Programcılığı veya Web Teknolojileri ve Programcılığı önlisans programlarının birinden mezun olmak.',
   },
   {
     code: '4001',
     title: 'Herhangi Bir Lisans Mezunu',
     level: 'Lisans',
     description: 'Bölüm ayrımı olmaksızın herhangi bir 4 yıllık lisans programından mezun olmak.',
-    tip: 'AÖF lisans bölümleri de 4001 kapsamındadır.',
-  },
-  {
-    code: '4421',
-    title: 'Ekonomi / İktisat (Lisans)',
-    level: 'Lisans',
-    description: 'İktisat, Ekonomi, Ekonomi ve Finans lisans programlarından mezun olmak.',
-  },
-  {
-    code: '4429',
-    title: 'Kamu Yönetimi / Siyaset Bilimi (Lisans)',
-    level: 'Lisans',
-    description: 'Kamu Yönetimi, Siyaset Bilimi ve Kamu Yönetimi lisans programlarından mezun olmak.',
-  },
-  {
-    code: '4431',
-    title: 'İşletme / Yönetim Bilimleri (Lisans)',
-    level: 'Lisans',
-    description: 'İşletme, İşletmecilik, İş İdaresi veya Yönetim Bilimleri lisans programlarından mezun olmak.',
-  },
-  {
-    code: '4459',
-    title: 'Maliye (Lisans)',
-    level: 'Lisans',
-    description: 'Maliye veya Maliye-Muhasebe lisans programlarından mezun olmak.',
-  },
-  {
-    code: '4531',
-    title: 'Bilgisayar / Yazılım Mühendisliği (Lisans)',
-    level: 'Lisans',
-    description: 'Bilgisayar Mühendisliği, Yazılım Mühendisliği veya Bilişim Sistemleri Mühendisliği mezunu olmak.',
-  },
-  {
-    code: '4605',
-    title: 'Hemşirelik (Lisans)',
-    level: 'Lisans',
-    description: 'Hemşirelik veya Sağlık Memurluğu lisans programından mezun olmak.',
-  },
-  {
-    code: '4611',
-    title: 'Elektrik-Elektronik Mühendisliği (Lisans)',
-    level: 'Lisans',
-    description: 'Elektrik, Elektronik veya Elektrik-Elektronik Mühendisliği lisans mezunu olmak.',
+    tip: 'AÖF 4 yıllık lisans bölümleri de 4001 kapsamındadır.',
   },
   {
     code: '4419',
     title: 'Hukuk (Lisans)',
     level: 'Lisans',
-    description: 'Hukuk Fakültesi lisans programından mezun olmak.',
+    description: 'Hukuk lisans programından mezun olmak.',
+  },
+  {
+    code: '4421',
+    title: 'Ekonomi / İktisat (Lisans)',
+    level: 'Lisans',
+    description: 'Ekonomi, İktisat veya İş İdaresi ve İktisat lisans programlarının birinden mezun olmak.',
+  },
+  {
+    code: '4429',
+    title: 'Çalışma Ekonomisi ve Endüstri İlişkileri (Lisans)',
+    level: 'Lisans',
+    description: 'Çalışma Ekonomisi ve Endüstri İlişkileri veya Çalışma Ekonomisi lisans programından mezun olmak.',
+  },
+  {
+    code: '4431',
+    title: 'İşletme / Muhasebe ve Finans (Lisans)',
+    level: 'Lisans',
+    description:
+      'İşletme, İşletmecilik, İş İdaresi, İş İdaresi ve İktisat, Muhasebe-Finansman, Muhasebe ve Finansal Yönetim, Pazarlama veya Yönetim ve Organizasyon lisans programlarının birinden mezun olmak.',
+  },
+  {
+    code: '4459',
+    title: 'Maliye (Lisans)',
+    level: 'Lisans',
+    description: 'Maliye, Muhasebe ve Maliye veya Maliye-Muhasebe lisans programlarının birinden mezun olmak.',
+  },
+  {
+    code: '4503',
+    title: 'Kamu Yönetimi / Siyaset Bilimi (Lisans)',
+    level: 'Lisans',
+    description: 'Kamu Yönetimi, Siyaset Bilimi ve Kamu Yönetimi veya Siyaset Bilimi lisans programlarının birinden mezun olmak.',
+  },
+  {
+    code: '4531',
+    title: 'Bilgisayar / Yazılım Mühendisliği (Lisans)',
+    level: 'Lisans',
+    description:
+      'Bilgisayar Mühendisliği, Bilgisayar Bilimleri Mühendisliği, Bilgisayar ve Enformatik Mühendisliği, Bilişim Sistemleri Mühendisliği veya Kontrol ve Bilgisayar Mühendisliği lisans programlarından mezun olmak.',
+  },
+  {
+    code: '4605',
+    title: 'Hemşirelik (Lisans)',
+    level: 'Lisans',
+    description: 'Hemşirelik, Hemşirelik ve Sağlık Hizmetleri veya Sağlık Memurluğu lisans programlarının birinden mezun olmak.',
+  },
+  {
+    code: '4611',
+    title: 'Elektrik-Elektronik Mühendisliği (Lisans)',
+    level: 'Lisans',
+    description: 'Elektrik Mühendisliği, Elektrik ve Elektronik Mühendisliği veya Elektrik-Elektronik Mühendisliği lisans programlarından mezun olmak.',
   },
   {
     code: '6225',
     title: 'MEB Onaylı Bilgisayar İşletmeni Sertifikası',
     level: 'Özel Şart',
     description: 'M.E.B. onaylı Bilgisayar İşletmeni Sertifikası sahibi olmak.',
-    tip: 'ÖNEMLİ EŞDEĞERLİK: Lise, önlisans veya lisans transkriptinde zorunlu/seçmeli bilgisayar dersi aldıysan 6225 sertifikası olmadan da bu şartı SAĞLARSIN!',
+    tip: 'ÖNEMLİ EŞDEĞERLİK: Örgün veya açıköğretim öğreniminde zorunlu/seçmeli bilgisayar dersi aldığını resmi transkript ile belgelersen 6225 sertifikası olmadan da bu şartı SAĞLARSIN!',
+  },
+  {
+    code: '6506',
+    title: 'B Sınıfı Sürücü Belgesi Sahibi Olmak',
+    level: 'Özel Şart',
+    description: 'Son başvuru tarihi itibarıyla geçerli B sınıfı sürücü belgesine sahip olmak.',
+  },
+  {
+    code: '6510',
+    title: 'C Sınıfı Sürücü Belgesi Sahibi Olmak',
+    level: 'Özel Şart',
+    description: 'İtfaiye eri veya ağır vasıta şoför kadrolarında geçerli C sınıfı sürücü belgesine sahip olmak.',
+  },
+  {
+    code: '6514',
+    title: 'D Sınıfı Sürücü Belgesi Sahibi Olmak',
+    level: 'Özel Şart',
+    description: 'Otobüs / yolcu taşımacılığı şoförlüğü kadrolarında geçerli D sınıfı sürücü belgesine sahip olmak.',
   },
   {
     code: '6519',
-    title: 'B Sınıfı Sürücü Belgesi',
+    title: 'İstenilen Sürücü Belgesine En Az 5 Yıldır Sahip Olmak',
     level: 'Özel Şart',
-    description: 'Son başvuru tarihi itibarıyla geçerli en az B sınıfı sürücü belgesine sahip olmak.',
+    description: 'Kadro için aranan sınıftaki sürücü belgesine en az 5 yıldır sahip olmak.',
+    tip: 'Genellikle 6506 (B), 6510 (C) veya 6514 (D) ehliyet kodlarıyla birlikte verilir; ehliyetin ilk veriliş tarihinden itibaren en az 5 yıl geçmiş olmalıdır.',
+  },
+  {
+    code: '6551',
+    title: 'Özel Güvenlik Görevlisi Kimlik Kartı Sahibi Olmak',
+    level: 'Özel Şart',
+    description: '5188 sayılı Kanun kapsamında geçerli Özel Güvenlik Görevlisi Kimlik Kartına sahip olmak.',
   },
   {
     code: '7225',
-    title: 'Güvenlik Tahkikatı / Özel Fiziki-Cinsiyet Şartı',
+    title: 'Güvenlik Tahkikatının Olumlu Sonuçlanması',
     level: 'Özel Şart',
-    description: 'Kılavuzda belirtilen güvenlik soruşturması, arşiv araştırması veya özel fiziki/cinsiyet şartını sağlamak.',
+    description: 'İlgili mevzuat uyarınca yapılacak güvenlik soruşturması ve/veya arşiv araştırmasının olumlu sonuçlanması.',
+  },
+  {
+    code: '7257',
+    title: 'Seyahate ve/veya Arazide Çalışmaya Uygun Olmak',
+    level: 'Özel Şart',
+    description: 'Görevin gerektirdiği seyahat ve arazi çalışmasına engel sağlık veya kişisel durumu bulunmamak.',
   },
   {
     code: '7300',
-    title: 'Vardiyalı / Arazi Çalışmasına Uygunluk',
+    title: 'Vardiya Sistemi Uygulanmaktadır',
     level: 'Özel Şart',
-    description: 'Kurumun ihtiyaçları doğrultusunda vardiyalı çalışma ve arazi görevine engel sağlık sorunu olmamak.',
+    description: 'İlgili kadro veya pozisyonda vardiyalı (gece/gündüz nöbetli) çalışma sistemi uygulanmaktadır.',
+  },
+  {
+    code: '7361',
+    title: 'Avukatlık Ruhsatnamesine Sahip Olmak (Avukat Özel Şartı)',
+    level: 'Özel Şart',
+    description: 'Tercih/başvuru işlemlerinin son günü itibarıyla geçerli Avukatlık Ruhsatnamesine sahip olmak.',
   },
 ];
 
@@ -464,7 +523,7 @@ export const ANNOUNCEMENTS_DATA: Announcement[] = [
     eduReq: 'lisans',
     allowsHigherEdu: false,
     acceptedDeptCodes: ['4431', '4421', '4459', '4531'],
-    qualCodes: ['4431', '4421', '4531', '6519'],
+    qualCodes: ['4431', '4421', '4531', '6506'],
     scoreType: 'P3',
     minScore: 75,
     quota: 25,
@@ -506,7 +565,7 @@ export const ANNOUNCEMENTS_DATA: Announcement[] = [
     ],
     specialConditions: [
       'İşletme (4431), İktisat (4421), Maliye (4459) veya Bilgisayar/Yazılım Mühendisliği (4531) mezunu olmak.',
-      '6519 — Başvuru son günü itibarıyla geçerli en az B sınıfı sürücü belgesine sahip olmak.',
+      '6506 — Başvuru son günü itibarıyla geçerli en az B sınıfı sürücü belgesine sahip olmak.',
       'Sözlü mülakat Ankara merkez binada yüz yüze gerçekleştirilecektir.',
     ],
     documents: [
@@ -549,7 +608,7 @@ export const ANNOUNCEMENTS_DATA: Announcement[] = [
       },
       {
         clauseRef: 'Madde 2.4 (Sayfa 3)',
-        keywords: ['ehliyet', 'sürücü', 'stajyer', 'b sınıfı', '6519'],
+        keywords: ['ehliyet', 'sürücü', 'stajyer', 'b sınıfı', '6506'],
         text: 'Başvuru son günü itibarıyla geçerli B sınıfı sürücü belgesine sahip olmak yeterlidir; aday sürücülük (stajyer ehliyet) kabul edilmektedir.',
       },
       {
@@ -1189,7 +1248,7 @@ export const ANNOUNCEMENTS_DATA: Announcement[] = [
     eduReq: 'lisans',
     allowsHigherEdu: false,
     acceptedDeptCodes: ['4001', '4431', '4421', '4611', '4531'],
-    qualCodes: ['4001', '6519'],
+    qualCodes: ['4001', '6506'],
     scoreType: 'P3',
     minScore: 72,
     quota: 35,
@@ -1230,7 +1289,7 @@ export const ANNOUNCEMENTS_DATA: Announcement[] = [
     ],
     specialConditions: [
       '4001 — Herhangi bir 4 yıllık lisans mezunu olmak.',
-      '6519 — En az B sınıfı sürücü belgesine sahip olmak.',
+      '6506 — En az B sınıfı sürücü belgesine sahip olmak.',
     ],
     documents: [
       {

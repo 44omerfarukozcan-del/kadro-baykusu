@@ -1,7 +1,7 @@
 import { extractText } from 'unpdf';
 import type { EducationLevel, ScoreType } from './types.ts';
 
-export const PDF_ANALYZER_VERSION = 'v3';
+export const PDF_ANALYZER_VERSION = 'v4';
 
 export interface ParsedPdfRequirements {
   isNonPersonnelJunk: boolean;
@@ -473,7 +473,9 @@ export async function analyzeOfficialPdfBuffer(
 
     // --- C) LİSANS (P3 / P48) BÖLÜM ANALİZİ ---
     if (allowedEduLevels.includes('lisans')) {
-      const onlyBilisimOrEng = /(?:bilişim personeli|mühendis|mimar)/.test(titleLow);
+      const onlyMimar = /\bmimar\b/.test(titleLow) && !/mühendis|bilişim/.test(titleLow);
+      const onlyBilisim = /bilişim personeli/.test(titleLow);
+      const onlyEng = /mühendis/.test(titleLow) && !onlyBilisim;
       const onlyLaw = /\bavukat\b|hukuk fakültesi/.test(titleLow);
       const onlyTheology = /(?:din işleri|diyanet işleri uzman|imam|kur'an kursu)/.test(titleLow);
       const onlyGemi = /gemi adamı|gemici/.test(`${titleLow} ${low.slice(0, 600)}`);
@@ -481,17 +483,33 @@ export async function analyzeOfficialPdfBuffer(
       const hasOpenAnyLisans =
         /herhangi bir lisans|lisans programlarının herhangi birinden|en az dört yıl(?:lık)?\s*(?:süreli)?\s*(?:fakülte|yüksekokul)(?!\s*(?:iktisat|hukuk|mühendislik|psikoloji|ilahiyat))/.test(
           low
-        ) && !onlyBilisimOrEng && !onlyLaw && !onlyTheology && !onlyGemi && !onlyRestorator;
+        ) && !onlyMimar && !onlyBilisim && !onlyEng && !onlyLaw && !onlyTheology && !onlyGemi && !onlyRestorator;
 
       const hasSpecificLisansPhrase =
         /fakültelerin(?:in)?\s+[^.]{3,180}?(?:bölümü|lisans\s+program|fakültesi)[^.]{0,40}?mezun|lisans\s+(?:düzeyinde\s+eğitim\s+veren\s+)?[^.]{3,160}?(?:bölümünden|programından)\s+mezun/.test(
           low
         );
 
-      if (onlyBilisimOrEng) {
+      if (onlyMimar) {
+        acceptedDeptSet.add('4669');
+      } else if (onlyBilisim) {
         acceptedDeptSet.add('4531');
         acceptedDeptSet.add('4611');
-        if (/mimar|inşaat/.test(`${titleLow} ${low}`)) acceptedDeptSet.add('4669');
+      } else if (onlyEng) {
+        const engText = `${titleLow} ${low}`;
+        if (/bilgisayar mühendis|yazılım mühendis|bilişim sistemleri/.test(engText)) acceptedDeptSet.add('4531');
+        if (/elektrik[\s-]*elektronik|elektrik mühendis|elektronik mühendis/.test(engText)) acceptedDeptSet.add('4611');
+        if (/makine mühendis|endüstri mühendis/.test(engText)) acceptedDeptSet.add('4639');
+        if (/inşaat mühendis|mimar|harita mühendis|jeoloji|çevre mühendis/.test(engText)) acceptedDeptSet.add('4669');
+        if (/orman mühendis|ziraat mühendis|gıda mühendis/.test(engText)) acceptedDeptSet.add('4825');
+        if (
+          !['4531', '4611', '4639', '4669', '4825'].some((code) => acceptedDeptSet.has(code))
+        ) {
+          acceptedDeptSet.add('4531');
+          acceptedDeptSet.add('4611');
+          acceptedDeptSet.add('4639');
+          acceptedDeptSet.add('4669');
+        }
       } else if (onlyLaw) {
         acceptedDeptSet.add('4419');
       } else if (onlyTheology) {
@@ -508,7 +526,8 @@ export async function analyzeOfficialPdfBuffer(
           { code: '4421', label: 'İktisat', re: /\biktisat\b/ },
           { code: '4431', label: 'İşletme', re: /\bişletme\b/ },
           { code: '4459', label: 'Maliye', re: /\bmaliye\b/ },
-          { code: '4429', label: 'Kamu Yönetimi / Siyasal Bilgiler', re: /kamu yönetimi|siyaset bilimi|siyasal bilgiler/ },
+          { code: '4503', label: 'Kamu Yönetimi / Siyaset Bilimi', re: /kamu yönetimi|siyaset bilimi|siyasal bilgiler/ },
+          { code: '4429', label: 'Çalışma Ekonomisi ve Endüstri İlişkileri', re: /çalışma ekonomisi|kamu yönetimi|siyaset bilimi/ },
           { code: '4605', label: 'Hemşirelik', re: /hemşirelik\s*(?:bölümü|lisans|fakültesi)/ },
           { code: '4531', label: 'Bilgisayar / Yazılım Mühendisliği', re: /bilgisayar mühendisliği|yazılım mühendisliği/ },
           { code: '4611', label: 'Elektrik-Elektronik Mühendisliği', re: /elektrik[\s-]*elektronik mühendisliği/ },
@@ -553,6 +572,32 @@ export async function analyzeOfficialPdfBuffer(
   }
 
   const acceptedDeptCodes = Array.from(acceptedDeptSet);
+  // Özel bölüm şartı olan (düz 4001/3001/2001 açmayan) ilanlarda yanıltıcı genel kodu qualCodes'tan çıkarıp gerçek kodları yaz
+  const finalQualCodes: string[] = [];
+  if (isKpssSiz) {
+    finalQualCodes.push(...qualCodes);
+  } else {
+    if (allowedEduLevels.includes('ortaogretim')) {
+      const liseCodes = acceptedDeptCodes.filter((c) => c.startsWith('2'));
+      if (liseCodes.includes('2001')) finalQualCodes.push('2001');
+      else if (liseCodes.length > 0) finalQualCodes.push(...liseCodes.slice(0, 3));
+      else finalQualCodes.push('2001');
+    }
+    if (allowedEduLevels.includes('onlisans')) {
+      const onlCodes = acceptedDeptCodes.filter((c) => c.startsWith('3'));
+      if (onlCodes.includes('3001')) finalQualCodes.push('3001');
+      else if (onlCodes.length > 0) finalQualCodes.push(...onlCodes.slice(0, 3));
+      else finalQualCodes.push('3001');
+    }
+    if (allowedEduLevels.includes('lisans')) {
+      const lisCodes = acceptedDeptCodes.filter((c) => c.startsWith('4') || c === 'GEMI');
+      if (lisCodes.includes('4001')) finalQualCodes.push('4001');
+      else if (lisCodes.length > 0) finalQualCodes.push(...lisCodes.slice(0, 4));
+      else finalQualCodes.push('4001');
+    }
+    if (hasP48) finalQualCodes.push('A-Grubu');
+  }
+  qualCodes.splice(0, qualCodes.length, ...Array.from(new Set(finalQualCodes)));
   for (const n of branchNotes) extractedSpecialConditions.push(n);
 
   // PDF'deki belirgin tecrübe / özel mezuniyet cümlelerini de özel şartlara ekle

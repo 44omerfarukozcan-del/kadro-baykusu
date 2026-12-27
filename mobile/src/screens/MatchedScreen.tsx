@@ -139,10 +139,40 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
           <Text style={[styles.bigTitle, { color: theme.text }]}>Eşleşen İlanların</Text>
         </View>
         <Text style={[styles.subCaption, { color: theme.textMuted }]}>
-          {announcements.length} resmi ilandaki {totalQuotas.toLocaleString('tr-TR')} kadro{' '}
-          {profile.departmentName} profilinle tarandı
+          {announcements.length} resmî ilandaki {totalQuotas.toLocaleString('tr-TR')} kadro{' '}
+          {profile.onboardingCompleted
+            ? `${profile.departmentName} profilinle tarandı`
+            : `örnek profil (${profile.departmentName} · P3 ${profile.scores.P3}) ile önizlendi`}
         </Text>
       </View>
+
+      {/* Misafir Örnek Profil Uyarısı */}
+      {!profile.onboardingCompleted && (
+        <View
+          style={[
+            styles.radarCard,
+            { backgroundColor: theme.warningSoft, borderColor: theme.warning },
+          ]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="information-circle" size={18} color={theme.warning} />
+            <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.warning, flex: 1 }}>
+              Örnek profille önizliyorsun
+            </Text>
+          </View>
+          <Text style={{ fontSize: 12.5, color: theme.text, lineHeight: 18 }}>
+            Aşağıdaki sonuçlar varsayılan örnek profile (Lisans · İşletme · P3 84,6 · 28 yaş) göre gösteriliyor. Kendi bilgilerini girdiğinde sana özel gerçek eşleşmeler hesaplanır.
+          </Text>
+          <Pressable
+            onPress={onOpenProfile}
+            style={[styles.pillBtnPrimary, { backgroundColor: theme.navy, alignSelf: 'flex-start', marginTop: 4 }]}
+          >
+            <Text style={{ color: '#FFD966', fontSize: 12.5, fontWeight: '800' }}>
+              Kendi Profilimi Gir →
+            </Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Kadro Baykuşu Gece Laciverti + Altın 2'li Özet Kartı */}
       <View
@@ -154,12 +184,14 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
         <View style={[styles.summaryTile, { backgroundColor: 'rgba(20, 184, 166, 0.16)' }]}>
           <View style={styles.tileTopRow}>
             <Text style={styles.tileNumWhite}>{perfectList.length}</Text>
-            <View style={{ backgroundColor: '#14B8A6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}>
-              <Text style={{ color: '#062624', fontSize: 10.5, fontWeight: '900' }}>%100 UYUM</Text>
+            <View style={{ backgroundColor: profile.onboardingCompleted ? '#14B8A6' : '#F5B700', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}>
+              <Text style={{ color: '#062624', fontSize: 10.5, fontWeight: '900' }}>
+                {profile.onboardingCompleted ? 'UYUMLU' : 'ÖRNEK'}
+              </Text>
             </View>
           </View>
-          <Text style={styles.tileLabel}>Tam Uyumlu</Text>
-          <Text style={styles.tileSub}>Tüm şartların hazır</Text>
+          <Text style={styles.tileLabel}>Başvurulabilir</Text>
+          <Text style={styles.tileSub}>Temel şartlar uyuyor (PDF doğrulamalı)</Text>
         </View>
 
         <View style={[styles.summaryTile, { backgroundColor: 'rgba(245, 183, 0, 0.14)' }]}>
@@ -174,7 +206,9 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
       {/* Başvurabilirsin Bölümü */}
       <View style={{ gap: 10 }}>
         <View style={styles.sectionHeaderRow}>
-          <Text style={[styles.sectionTitle, { color: theme.text }]}>Başvurabilirsin</Text>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>
+            {profile.onboardingCompleted ? 'Başvurabilirsin' : 'Örnek Profille Uyumlu'}
+          </Text>
           <View style={[styles.countPill, { backgroundColor: theme.surfaceAlt }]}>
             <Text style={[styles.countPillText, { color: theme.textMuted }]}>
               {perfectList.length}
@@ -182,7 +216,7 @@ export const MatchedScreen: React.FC<MatchedScreenProps> = ({
           </View>
         </View>
         <Text style={[styles.sectionSub, { color: theme.textMuted }]}>
-          Bütün şartlarını tutuyor.
+          Temel eğitim, bölüm ve puan şartlarını karşılıyor — başvuru öncesi resmî PDF şartlarını doğrula.
         </Text>
 
         {perfectList.length === 0 ? (

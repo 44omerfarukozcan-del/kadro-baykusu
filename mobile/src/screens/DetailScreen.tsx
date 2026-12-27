@@ -27,6 +27,22 @@ import { ApplySheetModal } from '../components/ApplySheetModal';
 
 type DetailTab = 'uygunluk' | 'sartlar' | 'belgeler' | 'ai' | 'topluluk';
 
+const TR_MONTHS_SHORT = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+
+function formatVerifiedAtTr(iso?: string): string {
+  if (!iso) return 'Bilinmiyor';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  // Türkiye saati (UTC+3)
+  const tr = new Date(dt.getTime() + 3 * 60 * 60 * 1000);
+  const day = tr.getUTCDate();
+  const mon = TR_MONTHS_SHORT[tr.getUTCMonth()] || '';
+  const year = tr.getUTCFullYear();
+  const hh = String(tr.getUTCHours()).padStart(2, '0');
+  const mm = String(tr.getUTCMinutes()).padStart(2, '0');
+  return `${day} ${mon} ${year}, ${hh}:${mm}`;
+}
+
 interface DetailScreenProps {
   announcement: Announcement;
   evaluation: MatchEvaluation;
@@ -168,9 +184,34 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
             {announcement.institution} • {announcement.positionCode}
           </Text>
           <Text style={[styles.jobTitle, { color: theme.text }]}>{announcement.title}</Text>
-          <Text style={[styles.sourceMeta, { color: theme.textMuted }]}>
-            {announcement.amendmentNote} • Kaynak: {announcement.sourceDomain}
-          </Text>
+
+          {/* Resmî Kaynak & Son Doğrulama Şeridi */}
+          <View
+            style={[
+              styles.sourceVerifyBox,
+              { backgroundColor: theme.surfaceAlt, borderColor: theme.border },
+            ]}
+          >
+            <View style={styles.sourceVerifyRow}>
+              <Ionicons name="shield-checkmark" size={14} color={theme.success} />
+              <Text style={[styles.sourceVerifyText, { color: theme.text }]}>
+                <Text style={{ fontWeight: '800' }}>Resmî Kaynak: </Text>
+                {announcement.sourceLabel} ({announcement.sourceDomain})
+              </Text>
+            </View>
+            <View style={styles.sourceVerifyRow}>
+              <Ionicons name="time-outline" size={14} color={theme.primary} />
+              <Text style={[styles.sourceVerifyText, { color: theme.textMuted }]}>
+                <Text style={{ fontWeight: '700', color: theme.text }}>Son Doğrulama: </Text>
+                {formatVerifiedAtTr(announcement.verifiedAtIso)}
+              </Text>
+            </View>
+            {Boolean(announcement.amendmentNote) && (
+              <Text style={[styles.sourceMeta, { color: theme.textMuted }]}>
+                {announcement.amendmentNote}
+              </Text>
+            )}
+          </View>
 
           {/* 30 Saniyelik Özet Kutuları */}
           <View style={styles.summaryGrid}>
@@ -364,13 +405,41 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
         {/* --- ALT SEKME 1: UYGUNLUK MATRİSİ & ATANMA ŞANSI --- */}
         {subTab === 'uygunluk' && (
           <View style={{ gap: 12 }}>
+            {!profile.onboardingCompleted && (
+              <View
+                style={[
+                  styles.shieldBox,
+                  { backgroundColor: theme.warningSoft, borderColor: theme.warning },
+                ]}
+              >
+                <Ionicons name="information-circle" size={18} color={theme.warning} />
+                <Text style={[styles.shieldText, { color: theme.warning }]}>
+                  Bu uygunluk analizi varsayılan örnek profile (Lisans · İşletme · P3 84,6 · 28 yaş) göre hesaplandı. Kendi bilgilerini Profil sekmesinden girince sana özel güncellenir.
+                </Text>
+              </View>
+            )}
+
             <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
               <View style={styles.sectionHead}>
-                <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                <Text style={[styles.sectionTitle, { color: theme.text, flex: 1 }]}>
                   3 Renkli Şart Uygunluk Matrisi
                 </Text>
-                <Text style={[styles.matchScoreText, { color: theme.primary }]}>
-                  Uyum: %{evaluation.matchPercentage}
+                <Text
+                  style={[
+                    styles.matchScoreText,
+                    {
+                      color:
+                        evaluation.failCount > 0
+                          ? theme.danger
+                          : evaluation.warnCount > 0
+                            ? theme.warning
+                            : theme.success,
+                    },
+                  ]}
+                >
+                  {evaluation.failCount === 0 && evaluation.warnCount > 0
+                    ? `Ön Uyum: %${evaluation.matchPercentage} (${evaluation.warnCount} kontrol)`
+                    : `Uyum: %${evaluation.matchPercentage}`}
                 </Text>
               </View>
 
@@ -453,10 +522,12 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
                 <View style={[styles.poolBox, { backgroundColor: theme.surfaceAlt }]}>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.poolTitle, { color: theme.text }]}>
-                      Anonim Aday Havuzu ({announcement.poolScores.length} aday)
+                      {announcement.poolScores.length < 3
+                        ? `Anonim Aday Havuzu (Yeterli veri yok: ${announcement.poolScores.length}/3)`
+                        : `Anonim Aday Havuzu (${announcement.poolScores.length} aday)`}
                     </Text>
                     <Text style={[styles.poolSub, { color: theme.textMuted }]}>
-                      Puanını ({announcement.scoreType}: {userScore.toFixed(2)}) anonim ekleyerek rekabet sıralamasını daha net gör.
+                      Puanını ({announcement.scoreType}: {userScore.toFixed(2)}) anonim ekleyerek rekabet sıralamasının oluşmasına katkı sağla.
                     </Text>
                   </View>
                   <Pressable
@@ -823,8 +894,10 @@ export const DetailScreen: React.FC<DetailScreenProps> = ({
           </Text>
           <Text style={[styles.stickySub, { color: theme.textMuted }]} numberOfLines={1}>
             {evaluation.failCount === 0
-              ? 'Profilinle uyumlu • Doğrudan resmi başvuru'
-              : `${evaluation.failCount} şart eksik • Resmi metni kontrol et`}
+              ? evaluation.warnCount > 0
+                ? `Temel şartlar uyuyor • ${evaluation.warnCount} maddeyi PDF’ten doğrula`
+                : 'Profilinle uyumlu • Doğrudan resmî başvuru'
+              : `${evaluation.failCount} şart eksik • Resmî metni kontrol et`}
           </Text>
         </View>
         <Pressable
@@ -919,8 +992,25 @@ const styles = StyleSheet.create({
     lineHeight: 24,
   },
   sourceMeta: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  sourceVerifyBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    gap: 5,
+  },
+  sourceVerifyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sourceVerifyText: {
     fontSize: 12,
     lineHeight: 17,
+    flex: 1,
   },
   summaryGrid: {
     flexDirection: 'row',

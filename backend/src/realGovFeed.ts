@@ -360,23 +360,44 @@ function classifyAnnouncementDetails(inst: string, rawTitle: string): {
     };
   }
 
-  // 3) Sözleşmeli Bilişim / Mühendis / Mimar / Subay / Komiser
-  if (/bilişim personeli|mühendis|mimar|subay|komiser|avukat|doktor|restoratör/.test(hay)) {
-    const isBilisim = /bilişim|mühendis/.test(hay);
+  // 3) Sözleşmeli Bilişim / Mühendis / Mimar / Avukat / Restoratör / Sağlık / Subay / Komiser
+  if (/bilişim personeli|mühendis|mimar|subay|komiser|avukat|doktor|tabip|hemşire|restoratör/.test(hay)) {
+    const isBilisim = /bilişim personeli/.test(hay);
+    const isEng = /mühendis/.test(hay);
+    const isMimar = /\bmimar\b/.test(hay) && !isEng && !isBilisim;
+    const isLaw = /\bavukat\b/.test(hay);
+    const isRestorator = /restoratör/.test(hay);
+    const isNurse = /hemşire/.test(hay);
+    const isDoctor = /doktor|tabip/.test(hay);
+    const deptCodes = isBilisim
+      ? ['4531', '4611']
+      : isEng
+        ? ['4531', '4611', '4639', '4669', '4825']
+        : isMimar
+          ? ['4669']
+          : isLaw
+            ? ['4419']
+            : isRestorator
+              ? ['4163', '4669']
+              : isNurse
+                ? ['4605']
+                : isDoctor
+                  ? ['4000-OZEL']
+                  : ['4001']; // Subay / Komiser tüm lisanslara açıktır
     return {
       statusType: /sözleşmeli/.test(hay) ? '4/B Sözleşmeli (Lisans)' : '4/A Kadrolu (Lisans)',
       statusCode: /sözleşmeli/.test(hay) ? '4b' : '4a',
       eduReq: 'lisans',
       allowsHigherEdu: false,
-      acceptedDeptCodes: isBilisim ? ['4531', '4611', '4001'] : ['4001'],
-      qualCodes: isBilisim ? ['4531', '4001'] : ['4001'],
+      acceptedDeptCodes: deptCodes,
+      qualCodes: deptCodes.slice(0, 4),
       scoreType: 'P3',
       minScore: 70,
       interview: true,
       maxAge: 35,
       officialApplyUrl: 'https://kariyerkapisi.gov.tr',
-      salaryMinNet: isBilisim ? 68000 : 54000,
-      salaryMaxNet: isBilisim ? 95000 : 66000,
+      salaryMinNet: isBilisim ? 68000 : isEng || isMimar ? 64000 : 54000,
+      salaryMaxNet: isBilisim ? 95000 : isEng || isMimar ? 76000 : 66000,
     };
   }
 
@@ -827,21 +848,26 @@ export async function fetchLiveSbbAnnouncements(
         const allowsHigherEdu = pdfInfo ? pdfInfo.allowsHigherEdu : details.allowsHigherEdu;
         const scoreType = pdfInfo ? pdfInfo.scoreType : details.scoreType;
         const minScore = pdfInfo ? pdfInfo.minScore : details.minScore;
-        const maxAge = pdfInfo && pdfInfo.maxAge !== null ? pdfInfo.maxAge : details.maxAge;
+        // PDF okunduysa yalnızca PDF'te gerçekten tespit edilen yaş sınırını kullan; uydurma yaş sınırı ekleme!
+        const maxAge = pdfInfo ? pdfInfo.maxAge : null;
         const interview = pdfInfo ? pdfInfo.interview : details.interview;
         const genderReq = pdfInfo ? pdfInfo.genderReq : 'any';
         const needs6225 = pdfInfo ? pdfInfo.needs6225 : false;
         const requiredLicenses = pdfInfo ? pdfInfo.requiredLicenses : [];
         const acceptedDeptCodes = pdfInfo ? pdfInfo.acceptedDeptCodes : details.acceptedDeptCodes;
         const qualCodes = pdfInfo ? pdfInfo.qualCodes : details.qualCodes;
-        const isMultiLevel = qualCodes.filter((q) => q === '2001' || q === '3001' || q === '4001').length >= 2;
+        const hasLiseLevel = acceptedDeptCodes.some((d) => d.startsWith('2')) || qualCodes.includes('2001');
+        const hasOnlisansLevel = acceptedDeptCodes.some((d) => d.startsWith('3')) || qualCodes.includes('3001');
+        const hasLisansLevel = acceptedDeptCodes.some((d) => d.startsWith('4') || d === 'GEMI') || qualCodes.includes('4001');
+        const levelList: string[] = [];
+        if (hasLiseLevel) levelList.push('Lise P94');
+        if (hasOnlisansLevel) levelList.push('Önlisans P93');
+        if (hasLisansLevel) levelList.push('Lisans P3');
+        const isMultiLevel = levelList.length >= 2;
         const statusCode: StatusCode =
           pdfInfo?.isKpssSiz && /işçi|işkur/.test(c.lowTitleCheck) ? 'iskur' : details.statusCode;
 
-        const levelBadges = qualCodes
-          .filter((q) => q === '2001' || q === '3001' || q === '4001')
-          .map((q) => (q === '2001' ? 'Lise P94' : q === '3001' ? 'Önlisans P93' : 'Lisans P3'))
-          .join(' / ');
+        const levelBadges = levelList.join(' / ');
 
         return {
           id: c.id,
@@ -864,10 +890,13 @@ export async function fetchLiveSbbAnnouncements(
           interview,
           interviewMultiplier: interview ? 4 : 0,
           maxAge,
-          ageCutoffMode: 'deadline_date',
-          ageCutoffLabel: maxAge
-            ? `Resmî PDF şartı: ${maxAge} yaşını doldurmamış olmak`
-            : 'Resmî ilan metnindeki yaş şartını kontrol ediniz',
+          ageCutoffMode: maxAge !== null ? 'deadline_date' : 'none',
+          ageCutoffLabel:
+            maxAge !== null
+              ? `Resmî PDF şartı: ${maxAge} yaşını doldurmamış olmak`
+              : pdfInfo
+                ? 'Resmî PDF’de açık üst yaş sınırı tespit edilmedi — ilan metninden kontrol ediniz'
+                : 'Resmî ilan metnindeki yaş şartını kontrol ediniz',
           needs6225,
           allowsTranscriptFor6225: true,
           requiredLicenses,
@@ -1052,9 +1081,9 @@ export async function fetchLiveCsbYerelYonetimlerAnnouncements(
       quota: 1,
       interview: details.interview,
       interviewMultiplier: details.interview ? 5 : 0,
-      maxAge: details.maxAge,
-      ageCutoffMode: 'deadline_date',
-      ageCutoffLabel: 'Bakanlık Yerel Yönetimler ilan metnindeki yaş şartı geçerlidir',
+      maxAge: null,
+      ageCutoffMode: 'none',
+      ageCutoffLabel: 'Bakanlık Yerel Yönetimler ilan metnindeki yaş şartını kontrol ediniz',
       needs6225: false,
       allowsTranscriptFor6225: true,
       requiredLicenses: [],
@@ -1219,9 +1248,9 @@ export async function fetchLiveAdaletPgmCteAnnouncements(
         quota: extractQuota(rawTitle),
         interview: true,
         interviewMultiplier: 3,
-        maxAge: details.maxAge,
-        ageCutoffMode: 'deadline_date',
-        ageCutoffLabel: 'Adalet Bakanlığı ilan metnindeki yaş şartı geçerlidir',
+        maxAge: null,
+        ageCutoffMode: 'none',
+        ageCutoffLabel: 'Adalet Bakanlığı resmî ilan metnindeki yaş şartını kontrol ediniz',
         needs6225: /zabıt k[aâ]tib/.test(low),
         allowsTranscriptFor6225: true,
         requiredLicenses: [],
@@ -1483,10 +1512,11 @@ export async function fetchLiveResmiGazeteAnnouncements(
           interview: pdfInfo.interview,
           interviewMultiplier: pdfInfo.interview ? 4 : 0,
           maxAge: pdfInfo.maxAge,
-          ageCutoffMode: 'deadline_date',
-          ageCutoffLabel: pdfInfo.maxAge
-            ? `Resmî Gazete PDF şartı: ${pdfInfo.maxAge} yaşını doldurmamış olmak`
-            : 'Resmî Gazete PDF ilan metnindeki şartlar geçerlidir',
+          ageCutoffMode: pdfInfo.maxAge !== null ? 'deadline_date' : 'none',
+          ageCutoffLabel:
+            pdfInfo.maxAge !== null
+              ? `Resmî Gazete PDF şartı: ${pdfInfo.maxAge} yaşını doldurmamış olmak`
+              : 'Resmî Gazete PDF ilan metnindeki yaş şartını kontrol ediniz',
           needs6225: pdfInfo.needs6225,
           allowsTranscriptFor6225: true,
           requiredLicenses: pdfInfo.requiredLicenses,
@@ -1690,9 +1720,9 @@ export async function fetchLive81ValilikAnnouncements(limit = 35): Promise<Annou
             quota,
             interview: !isIskurProgram,
             interviewMultiplier: isIskurProgram ? 0 : 5,
-            maxAge: isIskurProgram ? 65 : 35,
-            ageCutoffMode: 'deadline_date',
-            ageCutoffLabel: `${city} Valiliği resmî duyuru metnindeki yaş şartı geçerlidir`,
+            maxAge: null,
+            ageCutoffMode: 'none',
+            ageCutoffLabel: `${city} Valiliği resmî duyuru metnindeki yaş şartını kontrol ediniz`,
             needs6225: false,
             allowsTranscriptFor6225: true,
             requiredLicenses: [],

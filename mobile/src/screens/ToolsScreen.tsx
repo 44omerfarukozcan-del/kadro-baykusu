@@ -147,19 +147,30 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
     );
   }, [codeQuery]);
 
-  const centralAnnouncements = announcements.filter((a) => a.isCentralAtama);
-  const quickAddCandidates =
-    centralAnnouncements.length > 0
-      ? centralAnnouncements
-      : [...announcements]
-          .filter((a) => evaluations[a.id]?.tier !== 'ineligible')
-          .sort((a, b) => {
-            const mA = evaluations[a.id]?.matchPercentage ?? 0;
-            const mB = evaluations[b.id]?.matchPercentage ?? 0;
-            if (mB !== mA) return mB - mA;
-            return b.quota - a.quota;
-          })
-          .slice(0, 20);
+  const centralAnnouncements = useMemo(
+    () => announcements.filter((a) => a.isCentralAtama),
+    [announcements]
+  );
+  // Açıktan KPSS ilanları (4/B & Kurum 4/A) — İŞKUR / KPSS'siz kamu işçisi ilanları ÖSYM 30'lu tercihine ASLA karıştırılmaz!
+  const openKpssAnnouncements = useMemo(
+    () =>
+      [...announcements]
+        .filter(
+          (a) =>
+            !a.isCentralAtama &&
+            a.statusCode !== 'iskur' &&
+            a.scoreType !== 'KPSS_SIZ' &&
+            evaluations[a.id]?.tier !== 'ineligible'
+        )
+        .sort((a, b) => {
+          const mA = evaluations[a.id]?.matchPercentage ?? 0;
+          const mB = evaluations[b.id]?.matchPercentage ?? 0;
+          if (mB !== mA) return mB - mA;
+          return b.quota - a.quota;
+        })
+        .slice(0, 20),
+    [announcements, evaluations]
+  );
 
   const toolCatalog: Array<{
     section: string;
@@ -533,10 +544,10 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
         <View style={{ gap: 12 }}>
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <Text style={[styles.title, { color: theme.text }]}>
-              ÖSYM 30'lu Merkezi Tercih Listesi ({preferences.length}/30)
+              ÖSYM 30'lu Tercih & Başvuru Öncelik Listesi ({preferences.length}/30)
             </Text>
             <Text style={[styles.sub, { color: theme.textMuted }]}>
-              Merkezi atama kadrolarını ekle, öncelik sırasını düzenle veya Baykuş AI Danışmana taslak listeni hazırlatıp ölü tercih kontrolü yaptır!
+              ÖSYM merkezi atama (4/A & 399 KİT) ile açıktan kurum ilanları (4/B) ayrı kurallara tabidir. Aşağıda iki grubu net biçimde ayırarak sıralayabilirsin.
             </Text>
 
             {/* Baykuş AI Tercih Aksiyon Butonları */}
@@ -660,9 +671,22 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
                       <Text style={{ fontSize: 13, fontWeight: '700', color: theme.text }}>
                         {ann.institutionShort} ({pref.city}) — {ann.title}
                       </Text>
-                      <View style={{ flexDirection: 'row', gap: 6, marginTop: 3 }}>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 3 }}>
+                        <Text
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: '800',
+                            color: ann.isCentralAtama ? theme.primary : theme.warning,
+                          }}
+                        >
+                          {ann.isCentralAtama
+                            ? 'ÖSYM Merkezi'
+                            : ann.statusCode === 'iskur'
+                              ? 'İŞKUR (Tercih Dışı)'
+                              : 'Açıktan Başvuru (4/B–Kurum)'}
+                        </Text>
                         <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
-                          Kapanış: {ev?.chance.lastNormalCutoff || '-'}
+                          • Kapanış: {ev?.chance.lastNormalCutoff || 'Veri yok'}
                         </Text>
                         <Text style={{ fontSize: 11.5, fontWeight: '800', color: risk.fg }}>
                           {risk.lbl}
@@ -691,40 +715,117 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
             )}
           </View>
 
+          {/* Bölüm 1: Yalnızca ÖSYM Merkezi Atama (4/A & 399 KİT) */}
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.title, { color: theme.text }]}>
-              {centralAnnouncements.length > 0
-                ? 'Hızlı Ekle (Aktif ÖSYM Merkezi Kadrolar)'
-                : `Hızlı Ekle (Sana Uygun Açık Canlı Kadrolar — ${quickAddCandidates.length})`}
-            </Text>
-            {quickAddCandidates.map((ca) => {
-              const added = preferences.some((p) => p.announcementId === ca.id);
-              return (
-                <View key={ca.id} style={[styles.prefRow, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.text }}>
-                      {ca.institutionShort} • {ca.title}
-                    </Text>
-                    <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
-                      {ca.statusType} • {ca.quota} Kadro
-                    </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text style={[styles.title, { color: theme.text, flex: 1 }]}>
+                1. ÖSYM Merkezi Atama Kadroları (4/A & 399 KİT)
+              </Text>
+              <View style={{ backgroundColor: theme.primarySoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
+                  {centralAnnouncements.length} Kadro
+                </Text>
+              </View>
+            </View>
+            {centralAnnouncements.length === 0 ? (
+              <View
+                style={{
+                  backgroundColor: theme.surfaceAlt,
+                  borderRadius: 12,
+                  padding: 12,
+                  gap: 4,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.text }}>
+                  Şu an aktif ÖSYM merkezi yerleştirme dönemi açık değil
+                </Text>
+                <Text style={{ fontSize: 12, color: theme.textMuted, lineHeight: 17 }}>
+                  ÖSYM AİS 30’lu merkezi atama kılavuzu (2027/1 vb.) yayımlandığında 4/A kadrolu ve 399 KİT pozisyonları otomatik burada listelenir. Açıktan 4/B ve İŞKUR ilanları ÖSYM merkezi tercih hakkına dahil değildir.
+                </Text>
+              </View>
+            ) : (
+              centralAnnouncements.map((ca) => {
+                const added = preferences.some((p) => p.announcementId === ca.id);
+                return (
+                  <View key={ca.id} style={[styles.prefRow, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: theme.text }}>
+                        {ca.institutionShort} • {ca.title}
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
+                        ÖSYM Merkezi • {ca.statusType} • {ca.quota} Kadro
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        added ? onRemovePreference(ca.id) : onAddPreference(ca.id)
+                      }
+                      style={[
+                        styles.addPrefBtn,
+                        { backgroundColor: added ? theme.dangerSoft : theme.primary },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: added ? theme.danger : '#FFFFFF' }}>
+                        {added ? 'Çıkar' : '+ Ekle'}
+                      </Text>
+                    </Pressable>
                   </View>
-                  <Pressable
-                    onPress={() =>
-                      added ? onRemovePreference(ca.id) : onAddPreference(ca.id)
-                    }
-                    style={[
-                      styles.addPrefBtn,
-                      { backgroundColor: added ? theme.dangerSoft : theme.primary },
-                    ]}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: '800', color: added ? theme.danger : '#FFFFFF' }}>
-                      {added ? 'Çıkar' : '+ Ekle'}
-                    </Text>
-                  </Pressable>
-                </View>
-              );
-            })}
+                );
+              })
+            )}
+          </View>
+
+          {/* Bölüm 2: Açıktan Kurum İlanları (4/B Sözleşmeli & Kurum 4/A — İŞKUR Kamu İşçisi Hariç!) */}
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text style={[styles.title, { color: theme.text, flex: 1 }]}>
+                2. Açıktan KPSS Başvuru Takibi (4/B & Kurum)
+              </Text>
+              <View style={{ backgroundColor: theme.warningSoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 }}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: theme.warning }}>
+                  {openKpssAnnouncements.length} İlan
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.sub, { color: theme.textMuted }]}>
+              Bu ilanlar ÖSYM 30’lu merkezi tercihine dahil değildir; her kuruma Kariyer Kapısı veya kurum portalından ayrı başvurulur. İŞKUR kamu işçisi kuraları bu listeye karıştırılmaz.
+            </Text>
+            {openKpssAnnouncements.length === 0 ? (
+              <Text style={[styles.sub, { color: theme.textMuted, fontStyle: 'italic' }]}>
+                Profiline uygun açıktan KPSS ilanı bulunamadı.
+              </Text>
+            ) : (
+              openKpssAnnouncements.map((ca) => {
+                const added = preferences.some((p) => p.announcementId === ca.id);
+                return (
+                  <View key={ca.id} style={[styles.prefRow, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: theme.text }}>
+                        {ca.institutionShort} • {ca.title}
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: theme.textMuted }}>
+                        Açıktan Başvuru • {ca.statusType} • {ca.quota} Kadro
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        added ? onRemovePreference(ca.id) : onAddPreference(ca.id)
+                      }
+                      style={[
+                        styles.addPrefBtn,
+                        { backgroundColor: added ? theme.dangerSoft : theme.primary },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: added ? theme.danger : '#FFFFFF' }}>
+                        {added ? 'Çıkar' : '+ Listele'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                );
+              })
+            )}
           </View>
         </View>
       )}
@@ -734,6 +835,9 @@ export const ToolsScreen: React.FC<ToolsScreenProps> = ({
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.title, { color: theme.text }]}>
             ÖSYM Nitelik Kodu Sözlüğü & Eşdeğerlik Rehberi
+          </Text>
+          <Text style={[styles.sub, { color: theme.textMuted }]}>
+            ÖSYM KPSS Tercih Kılavuzu mezuniyet ve özel koşul tablolarına göre hazırlanmıştır. Tercih öncesi ilgili dönemin güncel ÖSYM kılavuzunu da kontrol ediniz.
           </Text>
           <TextInput
             value={codeQuery}

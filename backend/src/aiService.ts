@@ -528,9 +528,16 @@ export async function parseRawAnnouncementText(
   const maxAge = ageMatch ? parseInt(ageMatch[1], 10) : null;
 
   // Nitelik kodları
-  const codeMatches = Array.from(new Set(text.match(/\b(?:2001|3001|3179|3249|4001|4419|4421|4429|4431|4459|4531|4605|4611|6225|6519|7225|7300)\b/g) || []));
+  const codeMatches = Array.from(
+    new Set(
+      text.match(
+        /\b(?:2001|3001|3003|3047|3179|3249|4001|4419|4421|4429|4431|4459|4503|4531|4605|4611|6225|6506|6510|6514|6519|6551|7225|7257|7300|7361)\b/g
+      ) || []
+    )
+  );
   const needs6225 = codeMatches.includes('6225') || lower.includes('bilgisayar işletmen');
-  const needsLicenseB = codeMatches.includes('6519') || lower.includes('b sınıfı sürücü') || lower.includes('ehliyet');
+  const needsLicenseB =
+    codeMatches.includes('6506') || lower.includes('b sınıfı sürücü') || lower.includes('ehliyet');
   const hasNoInterviewPhrase =
     /(?:mülakatsız|(?:mülakat|sözlü\s*(?:sınav|mülakat)?)\s*(?:yapılmaksızın|yapılmadan|yoktur|uygulanmaz))/i.test(
       lower

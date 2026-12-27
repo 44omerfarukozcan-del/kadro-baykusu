@@ -5,7 +5,7 @@ import {
   calculateExactAgeAtDate,
   evaluateAnnouncementMatch,
 } from './matchingEngine.ts';
-import { ANNOUNCEMENTS_DATA, inferInstitutionCategory } from './announcementsData.ts';
+import { ANNOUNCEMENTS_DATA, QUALIFICATION_CODES, inferInstitutionCategory } from './announcementsData.ts';
 import {
   buildLiveAnnouncementFromOfficialText,
   isTrustedTurkishPublicDomain,
@@ -800,5 +800,48 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.equal(ev.checks.find((c) => c.id === 'cert_ustalik')?.status, 'fail');
     assert.equal(ev.checks.find((c) => c.id === 'cert_hijyen')?.status, 'fail');
     assert.equal(ev.checks.find((c) => c.id === 'cert_sgk_tecrube')?.status, 'fail');
+  });
+
+  it('Doğrulanmamış yaş şartında yeşil onay ve %100 uyum vermez; boş aday havuzunda tahmini 1. sıra yazmaz', () => {
+    const unverifiedJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'unverified-age-empty-pool',
+      needs6225: false,
+      maxAge: null,
+      ageCutoffMode: 'none' as const,
+      ageCutoffLabel: 'Resmî ilan metnindeki yaş şartını kontrol ediniz',
+      historicalCutoffs: [],
+      poolScores: [],
+    };
+    const ev = evaluateAnnouncementMatch(unverifiedJob, baseProfile);
+    const ageCheck = ev.checks.find((c) => c.id === 'age');
+    assert.equal(ageCheck?.status, 'warn');
+    assert.ok(ev.matchPercentage < 100, `Expected <100% when age is unverified, got ${ev.matchPercentage}`);
+    assert.equal(ev.chance.rankEstimate, null);
+    assert.ok(!ev.chance.explanation.includes('1. sıra'));
+    assert.ok(ev.chance.label.includes('Veri Yok'));
+
+    // Mühendis ilanı İşletme (4431) adayına asla uygun gösterilmez
+    const engineerJob = {
+      ...ANNOUNCEMENTS_DATA[0],
+      id: 'adalet-muhendis-test',
+      title: '18 Sözleşmeli Mühendis Alımı',
+      needs6225: false,
+      acceptedDeptCodes: ['4531', '4611', '4639', '4669'],
+      qualCodes: ['4531', '4611', '4639', '4669'],
+    };
+    const evEng = evaluateAnnouncementMatch(engineerJob, baseProfile);
+    assert.equal(evEng.tier, 'ineligible');
+    assert.equal(evEng.checks.find((c) => c.id === 'department')?.status, 'fail');
+
+    // ÖSYM nitelik kodları resmi kılavuzla uyumlu olmalı
+    const code6519 = QUALIFICATION_CODES.find((c) => c.code === '6519');
+    const code6506 = QUALIFICATION_CODES.find((c) => c.code === '6506');
+    const code7361 = QUALIFICATION_CODES.find((c) => c.code === '7361');
+    const code4503 = QUALIFICATION_CODES.find((c) => c.code === '4503');
+    assert.ok(code6519?.title.includes('5 Yıldır'));
+    assert.ok(code6506?.title.includes('B Sınıfı'));
+    assert.ok(code7361?.title.includes('Avukat'));
+    assert.ok(code4503?.title.includes('Kamu Yönetimi'));
   });
 });
