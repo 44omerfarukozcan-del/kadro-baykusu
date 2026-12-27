@@ -44,8 +44,10 @@ import {
   getBillingGatewayStatus,
   getPlanById,
   handleRevenueCatWebhookEvent,
+  handleShopierOsbNotification,
   isRevenueCatServerConfigured,
   isShopierConfigured,
+  isShopierOsbConfigured,
   isWebGatewayConfigured,
   SERVER_PLANS,
   verifyRevenueCatSubscriber,
@@ -628,6 +630,27 @@ app.post('/api/billing/shopier/callback', async (req, res) => {
   db.markBillingOrderFailed(order.orderRef);
   await db.flushCloudWrites();
   res.redirect(`${siteUrl}/?payment=failed&ref=${encodeURIComponent(order.orderRef)}`);
+});
+
+// Shopier Otomatik Sipariş Bildirimi (OSB — Ek Özellikler > Sipariş Bildirimi)
+// Bildirim URL: https://kadrobaykusu.com/api/billing/shopier/osb
+app.get('/api/billing/shopier/osb', (_req, res) => {
+  res.json({
+    ok: true,
+    endpoint: 'shopier-osb',
+    configured: isShopierOsbConfigured(),
+  });
+});
+
+app.post('/api/billing/shopier/osb', async (req, res) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const resPayload = String(body.res || '').trim();
+  const hashHex = String(body.hash || '').trim();
+  const result = handleShopierOsbNotification(db, resPayload, hashHex);
+  if (result.ok && !result.isTest) {
+    await db.flushCloudWrites();
+  }
+  res.status(result.status).type('text/plain; charset=utf-8').send(result.body);
 });
 
 // Mobil IAP (Apple App Store / Google Play) satın alma sonrası sunucu doğrulamalı senkronizasyon

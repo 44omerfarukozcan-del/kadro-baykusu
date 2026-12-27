@@ -72,6 +72,12 @@ export function isShopierConfigured(): boolean {
   return Boolean(process.env.SHOPIER_API_KEY?.trim() && process.env.SHOPIER_API_SECRET?.trim());
 }
 
+export function isShopierOsbConfigured(): boolean {
+  return Boolean(
+    process.env.SHOPIER_OSB_USERNAME?.trim() && process.env.SHOPIER_OSB_PASSWORD?.trim()
+  );
+}
+
 export function isStaticWebLinkConfigured(): boolean {
   return SERVER_PLANS.some((p) => Boolean(process.env[p.envUrlKey]?.trim()));
 }
@@ -87,6 +93,7 @@ export function isWebGatewayConfigured(): boolean {
 export function getBillingGatewayStatus() {
   return {
     shopierApiReady: isShopierConfigured(),
+    shopierOsbReady: isShopierOsbConfigured(),
     webLinksReady: isStaticWebLinkConfigured(),
     webReady: isWebGatewayConfigured(),
     revenueCatServerReady: isRevenueCatServerConfigured(),
@@ -228,6 +235,246 @@ export function verifyShopierCallbackSignature(params: {
   const b = Buffer.from(params.signature.trim(), 'utf8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Shopier Otomatik Sipariş Bildirimi (OSB) HMAC-SHA256 imzasını doğrular.
+ * Formül: hash_hmac('sha256', res + OSB_KULLANICI_ADI, OSB_SIFRESI) -> hex
+ */
+export function verifyShopierOsbSignature(resBase64: string, hashHex: string): boolean {
+  const username = process.env.SHOPIER_OSB_USERNAME?.trim();
+  const password = process.env.SHOPIER_OSB_PASSWORD?.trim();
+  if (!username || !password || !resBase64 || !hashHex) {
+    return false;
+  }
+  const expected = crypto
+    .createHmac('sha256', password)
+    .update(`${resBase64}${username}`)
+    .digest('hex')
+    .toLowerCase();
+
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(hashHex.trim().toLowerCase(), 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function extractNumericIdsFromText(raw: string): string[] {
+  const matches = raw.match(/\d{6,14}/g);
+  return matches ? Array.from(new Set(matches)) : [];
+}
+
+function resolvePlanFromShopierOsb(payload: Record<string, unknown>): ServerPlanOption {
+  // 1) Ürün kimliği eşleşmesi (SHOPIER_PRODUCT_* veya WEB_PAY_URL_* içindeki ürün ID'si)
+  const productEnvKeys: Record<PlanId, string> = {
+    monthly: 'SHOPIER_PRODUCT_MONTHLY',
+    quarterly: 'SHOPIER_PRODUCT_QUARTERLY',
+    semiannual: 'SHOPIER_PRODUCT_SEMIANNUAL',
+    yearly: 'SHOPIER_PRODUCT_YEARLY',
+  };
+
+  const incomingIds = new Set<string>();
+  const rawProductId = String(payload.productid ?? '').trim();
+  if (rawProductId) incomingIds.add(rawProductId);
+  const rawProductList =
+    typeof payload.productlist === 'string'
+      ? payload.productlist
+      : JSON.stringify(payload.productlist ?? '');
+  for (const id of extractNumericIdsFromText(rawProductList)) {
+    incomingIds.add(id);
+  }
+  const rawChart = JSON.stringify(payload.chartdetails ?? '');
+  for (const id of extractNumericIdsFromText(rawChart)) {
+    incomingIds.add(id);
+  }
+
+  for (const plan of SERVER_PLANS) {
+    const explicitId = process.env[productEnvKeys[plan.id]]?.trim();
+    if (explicitId && incomingIds.has(explicitId)) {
+      return plan;
+    }
+    const payUrl = process.env[plan.envUrlKey]?.trim() || '';
+    if (payUrl) {
+      const urlIds = extractNumericIdsFromText(payUrl);
+      if (urlIds.some((id) => incomingIds.has(id))) {
+        return plan;
+      }
+    }
+  }
+
+  // 2) Ürün başlığı / liste metni eşleşmesi
+  const combinedText = `${rawProductList} ${rawChart} ${String(payload.productname ?? '')}`
+    .toLocaleLowerCase('tr-TR');
+  if (combinedText.includes('yıllık') || combinedText.includes('yillik') || combinedText.includes('12 ay')) {
+    return getPlanById('yearly')!;
+  }
+  if (combinedText.includes('6 ay')) {
+    return getPlanById('semiannual')!;
+  }
+  if (combinedText.includes('3 ay')) {
+    return getPlanById('quarterly')!;
+  }
+  if (combinedText.includes('aylık') || combinedText.includes('aylik') || combinedText.includes('1 ay')) {
+    return getPlanById('monthly')!;
+  }
+
+  // 3) Tutar (TRY) eşleşmesi (₺99,99 / ₺249,99 / ₺449,99 / ₺749,99)
+  const priceStr = String(payload.price ?? '0').replace(',', '.').replace(/[^0-9.]/g, '');
+  const price = Number.parseFloat(priceStr) || 0;
+  if (price >= 600) return getPlanById('yearly')!;
+  if (price >= 380) return getPlanById('semiannual')!;
+  if (price >= 190) return getPlanById('quarterly')!;
+  return getPlanById('monthly')!;
+}
+
+/**
+ * Shopier Otomatik Sipariş Bildirimi (OSB) POST isteğini doğrular ve
+ * gerçek ödemede kullanıcının Baykuş Pro üyeliğini (Web + iOS + Android) otomatik açar.
+ */
+export function handleShopierOsbNotification(
+  db: KadroDatabase,
+  resBase64: string,
+  hashHex: string
+): {
+  ok: boolean;
+  status: number;
+  body: string;
+  isTest?: boolean;
+  alreadyProcessed?: boolean;
+  userId?: string;
+  email?: string;
+  planId?: PlanId;
+  orderRef?: string;
+} {
+  if (!isShopierOsbConfigured()) {
+    return {
+      ok: false,
+      status: 503,
+      body: 'OSB not configured',
+    };
+  }
+  if (!resBase64 || !hashHex) {
+    return {
+      ok: false,
+      status: 400,
+      body: 'missing parameter',
+    };
+  }
+  if (!verifyShopierOsbSignature(resBase64, hashHex)) {
+    return {
+      ok: false,
+      status: 401,
+      body: 'Unauthorized',
+    };
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    const decoded = Buffer.from(resBase64, 'base64').toString('utf8');
+    payload = JSON.parse(decoded) as Record<string, unknown>;
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      body: 'invalid payload',
+    };
+  }
+
+  const isTest =
+    payload.istest === 1 ||
+    payload.istest === '1' ||
+    payload.istest === true ||
+    String(payload.istest || '').toLowerCase() === 'true';
+
+  if (isTest) {
+    return {
+      ok: true,
+      status: 200,
+      body: 'success',
+      isTest: true,
+    };
+  }
+
+  const shopierOrderId = String(payload.orderid ?? '').trim();
+  const rawEmail = String(payload.email ?? '').trim().toLowerCase();
+  const buyerName = [String(payload.buyername ?? '').trim(), String(payload.buyersurname ?? '').trim()]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  const customerNote = String(payload.customernote ?? '').trim();
+  const kbRefMatch = customerNote.match(/KB-[A-Z]+-[A-F0-9]{8}/i);
+  const orderRef = kbRefMatch
+    ? kbRefMatch[0].toUpperCase()
+    : shopierOrderId
+      ? `SHOPIER-OSB-${shopierOrderId}`
+      : `SHOPIER-OSB-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+
+  // Tekrar gelen Shopier bildirimlerinde aynı siparişi iki kez ekleme (idempotent)
+  const existingOrder = db.getBillingOrder(orderRef);
+  if (existingOrder && existingOrder.status === 'paid') {
+    return {
+      ok: true,
+      status: 200,
+      body: 'success',
+      alreadyProcessed: true,
+      userId: existingOrder.userId,
+      email: existingOrder.email,
+      planId: existingOrder.planId,
+      orderRef,
+    };
+  }
+
+  let user = existingOrder ? db.findUserById(existingOrder.userId) : null;
+  if (!user && rawEmail && rawEmail.includes('@')) {
+    user = db.findUserByEmail(rawEmail);
+  }
+  if (!user && rawEmail && rawEmail.includes('@')) {
+    user = db.upsertUser({
+      id: `usr-${crypto.randomBytes(6).toString('hex')}`,
+      email: rawEmail,
+      fullName: buyerName || 'Baykuş Pro Üyesi',
+      provider: 'email',
+      providerSub: null,
+      profile: null,
+    });
+  }
+  if (!user) {
+    // E-posta eksik olsa bile Shopier'ın sonsuz yeniden denemeye girmemesi için 200 success dön
+    return {
+      ok: true,
+      status: 200,
+      body: 'success',
+      orderRef,
+    };
+  }
+
+  const plan =
+    (existingOrder ? getPlanById(existingOrder.planId) : null) ||
+    resolvePlanFromShopierOsb(payload);
+
+  if (!existingOrder) {
+    db.createBillingOrder({
+      orderRef,
+      userId: user.id,
+      email: user.email,
+      fullName: user.fullName || buyerName || 'Baykuş Pro Üyesi',
+      planId: plan.id,
+      amountTry: plan.priceTry,
+      provider: 'shopier-osb',
+    });
+  }
+  db.markBillingOrderPaid(orderRef, shopierOrderId || undefined);
+  db.upsertUserSubscription(user.id, plan.id, 'shopier-osb', plan.days, orderRef);
+
+  return {
+    ok: true,
+    status: 200,
+    body: 'success',
+    userId: user.id,
+    email: user.email,
+    planId: plan.id,
+    orderRef,
+  };
 }
 
 /**
@@ -464,7 +711,7 @@ export function createWebCheckoutOrActivate(
       provider: 'web-link',
       checkoutUrl,
       orderRef,
-      message: `${plan.title} (${plan.priceLabel}) için güvenli 3D Secure kart ödeme sayfasına yönlendiriliyorsunuz.`,
+      message: `${plan.title} (${plan.priceLabel}) için Shopier güvenli ödeme sayfasına yönlendiriliyorsunuz. Ödemeyi ${user.email} adresinizle tamamladığınızda Baykuş Pro otomatik açılır.`,
     };
   }
 

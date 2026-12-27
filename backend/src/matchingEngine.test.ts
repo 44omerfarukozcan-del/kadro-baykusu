@@ -24,6 +24,7 @@ import {
   buildShopierPaymentHtml,
   createWebCheckoutOrActivate,
   handleRevenueCatWebhookEvent,
+  handleShopierOsbNotification,
   verifyShopierCallbackSignature,
 } from './billingService.ts';
 import {
@@ -891,5 +892,79 @@ describe('Kimlik Doğrulama: Apple, Google & E-posta 6 Haneli OTP', () => {
     assert.equal(evBlank.matchPercentage, 0);
     assert.equal(evBlank.chance.label, 'Profil Gerekli');
     assert.equal(evBlank.chance.rankEstimate, null);
+  });
+
+  it('Shopier Otomatik Sipariş Bildirimi (OSB) imzasını doğrular, test bildirimini onaylar ve gerçek satışta Baykuş Pro açar', () => {
+    const db = new KadroDatabase(':memory:');
+    const prevUser = process.env.SHOPIER_OSB_USERNAME;
+    const prevPass = process.env.SHOPIER_OSB_PASSWORD;
+    const prevYearlyUrl = process.env.WEB_PAY_URL_YEARLY;
+    process.env.SHOPIER_OSB_USERNAME = 'test_osb_user_123';
+    process.env.SHOPIER_OSB_PASSWORD = 'test_osb_pass_456';
+    process.env.WEB_PAY_URL_YEARLY = 'https://www.shopier.com/98765432';
+
+    try {
+      const signOsb = (payload: Record<string, unknown>) => {
+        const resB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
+        const hash = crypto
+          .createHmac('sha256', process.env.SHOPIER_OSB_PASSWORD!)
+          .update(`${resB64}${process.env.SHOPIER_OSB_USERNAME!}`)
+          .digest('hex');
+        return { resB64, hash };
+      };
+
+      // 1) Hatalı imza reddedilmeli
+      const bad = handleShopierOsbNotification(db, 'e30=', '0000deadbeef');
+      assert.equal(bad.ok, false);
+      assert.equal(bad.status, 401);
+
+      // 2) Shopier "Bildirim Testi" (istest=1) success dönmeli, sahte üyelik açmamalı
+      const testSig = signOsb({
+        email: 'shopier-test@example.com',
+        orderid: '999999',
+        price: '99.99',
+        istest: 1,
+      });
+      const testRes = handleShopierOsbNotification(db, testSig.resB64, testSig.hash);
+      assert.equal(testRes.ok, true);
+      assert.equal(testRes.body, 'success');
+      assert.equal(testRes.isTest, true);
+      assert.equal(db.findUserByEmail('shopier-test@example.com'), null);
+
+      // 3) Gerçek satış (istest=0) kullanıcıyı bulup/oluşturup Baykuş Pro (Yıllık) açmalı
+      const realSig = signOsb({
+        email: 'pro.aday@example.com',
+        orderid: '55112233',
+        price: '749.99',
+        currency: 0,
+        buyername: 'Zeynep',
+        buyersurname: 'Kaya',
+        productid: '98765432',
+        istest: 0,
+      });
+      const realRes = handleShopierOsbNotification(db, realSig.resB64, realSig.hash);
+      assert.equal(realRes.ok, true);
+      assert.equal(realRes.body, 'success');
+      assert.equal(realRes.planId, 'yearly');
+      const user = db.findUserByEmail('pro.aday@example.com');
+      assert.ok(user);
+      const sub = db.getUserSubscription(user!.id);
+      assert.equal(sub.active, true);
+      assert.equal(sub.planId, 'yearly');
+      assert.equal(sub.provider, 'shopier-osb');
+
+      // 4) Aynı sipariş tekrar gelirse (retry) çift uzatma yapmadan idempotent success dönmeli
+      const dupRes = handleShopierOsbNotification(db, realSig.resB64, realSig.hash);
+      assert.equal(dupRes.ok, true);
+      assert.equal(dupRes.alreadyProcessed, true);
+      assert.equal(db.getUserSubscription(user!.id).expiresAt, sub.expiresAt);
+    } finally {
+      if (prevUser === undefined) delete process.env.SHOPIER_OSB_USERNAME;
+      else process.env.SHOPIER_OSB_USERNAME = prevUser;
+      if (prevPass === undefined) delete process.env.SHOPIER_OSB_PASSWORD;
+      else process.env.SHOPIER_OSB_PASSWORD = prevPass;
+      if (prevYearlyUrl === undefined) delete process.env.WEB_PAY_URL_YEARLY;
+      else process.env.WEB_PAY_URL_YEARLY = prevYearlyUrl;
+    }
   });
 });
