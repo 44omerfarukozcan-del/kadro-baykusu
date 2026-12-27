@@ -55,6 +55,7 @@ interface ProfileScreenProps {
   onSignOut: () => void;
   onDeleteAccount: () => Promise<void>;
   onOpenNotifications?: () => void;
+  onStartFeatureTour?: () => void;
 }
 
 function calcAgeFromBirthDate(birthDate: string): number | null {
@@ -84,6 +85,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onSignOut,
   onDeleteAccount,
   onOpenNotifications,
+  onStartFeatureTour,
 }) => {
   const [openSection, setOpenSection] = useState<EditableSection>(null);
   const [cityQuery, setCityQuery] = useState('');
@@ -1370,6 +1372,25 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </View>
         <Ionicons name="chevron-forward" size={20} color="#FFD966" />
       </Pressable>
+
+      {/* Uygulama Tanıtım Turu */}
+      {onStartFeatureTour && (
+        <Pressable
+          onPress={onStartFeatureTour}
+          style={[styles.rowCard, { backgroundColor: theme.surface, borderColor: theme.border }]}
+        >
+          <View style={[styles.rowIconBox, { backgroundColor: theme.goldSoft }]}>
+            <Ionicons name="compass-outline" size={20} color={theme.goldText} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.rowTitle, { color: theme.text }]}>Uygulama tanıtım turunu izle</Text>
+            <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+              Tüm özellikleri adım adım tanıtım bulutlarıyla gez
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={17} color={theme.textMuted} />
+        </Pressable>
+      )}
 
       {/* Bildirimler & Gece Teması */}
       {onOpenNotifications && (

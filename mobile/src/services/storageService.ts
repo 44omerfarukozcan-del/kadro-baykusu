@@ -21,6 +21,7 @@ const KEYS = {
   GUEST_ACK: '@kadrobaykusu/guest_ack_v1',
   SUBSCRIPTION: '@kadrobaykusu/subscription_v1',
   YDS_DEFAULT_ZERO_MIGRATED: '@kadrobaykusu/yds_zero_v1',
+  FEATURE_TOUR_SEEN: '@kadrobaykusu/feature_tour_seen_v1',
 };
 
 export interface PersistedAppData {
@@ -35,6 +36,7 @@ export interface PersistedAppData {
   guestAcknowledged?: boolean;
   subscription?: SubscriptionState;
   ydsZeroMigrated?: boolean;
+  featureTourSeen?: boolean;
 }
 
 export async function loadPersistedData(): Promise<PersistedAppData> {
@@ -62,6 +64,7 @@ export async function loadPersistedData(): Promise<PersistedAppData> {
       guestAcknowledged: parse<boolean>(KEYS.GUEST_ACK),
       subscription: parse<SubscriptionState>(KEYS.SUBSCRIPTION),
       ydsZeroMigrated: parse<boolean>(KEYS.YDS_DEFAULT_ZERO_MIGRATED),
+      featureTourSeen: parse<boolean>(KEYS.FEATURE_TOUR_SEEN),
     };
   } catch {
     return {};
@@ -157,5 +160,11 @@ export async function saveGuestAcknowledged(ack: boolean): Promise<void> {
 export async function saveSubscription(sub: SubscriptionState): Promise<void> {
   try {
     await AsyncStorage.setItem(KEYS.SUBSCRIPTION, JSON.stringify(sub));
+  } catch {}
+}
+
+export async function saveFeatureTourSeen(seen: boolean): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.FEATURE_TOUR_SEEN, JSON.stringify(seen));
   } catch {}
 }

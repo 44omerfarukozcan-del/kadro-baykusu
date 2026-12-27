@@ -39,6 +39,7 @@ import {
   loadProfileForEmail,
   markYdsZeroMigrated,
   saveAuthSession,
+  saveFeatureTourSeen,
   saveGuestAcknowledged,
   saveNotifications,
   saveNotifPrefs,
@@ -104,6 +105,7 @@ import { NotificationsModal, PushStatusInfo } from './src/screens/NotificationsS
 import { CompareModal } from './src/components/CompareModal';
 import { OnboardingModal } from './src/components/OnboardingModal';
 import { AuthModal } from './src/components/AuthModal';
+import { FEATURE_TOUR_STEPS, FeatureTourOverlay } from './src/components/FeatureTourOverlay';
 import { PaywallModal, PlanOption, SubscriptionState } from './src/components/PaywallModal';
 
 type MainTab = 'feed' | 'matched' | 'track' | 'tools' | 'profile' | 'ai';
@@ -226,6 +228,10 @@ function KadroBaykusuApp() {
     onboardingCompleted: false,
   });
   const [onboardingVisible, setOnboardingVisible] = useState(false);
+  const [tourVisible, setTourVisible] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+  const tourSeenRef = useRef(false);
+  const pendingProfileAfterTourRef = useRef(false);
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [authModalVisible, setAuthModalVisible] = useState(false);
   const [authReasonMessage, setAuthReasonMessage] = useState<string | null>(null);
@@ -286,6 +292,7 @@ function KadroBaykusuApp() {
     paywallVisible,
     authModalVisible,
     onboardingVisible,
+    tourVisible,
   });
   navStateRef.current = {
     activeTab,
@@ -296,6 +303,29 @@ function KadroBaykusuApp() {
     paywallVisible,
     authModalVisible,
     onboardingVisible,
+    tourVisible,
+  };
+
+  const startFeatureTour = (openProfileAfter = false) => {
+    pendingProfileAfterTourRef.current = openProfileAfter;
+    setSelectedJobId(null);
+    setToolsInitialTab(null);
+    setTourStep(0);
+    setActiveTab(FEATURE_TOUR_STEPS[0].tab);
+    setTourVisible(true);
+  };
+
+  const handleTourStepChange = (nextIdx: number) => {
+    const clamped = Math.max(0, Math.min(FEATURE_TOUR_STEPS.length - 1, nextIdx));
+    const step = FEATURE_TOUR_STEPS[clamped];
+    setTourStep(clamped);
+    setSelectedJobId(null);
+    if (step.tab === 'tools') {
+      setToolsInitialTab(null);
+    } else if (step.tab === 'ai') {
+      setAiInitialMode('coach');
+    }
+    setActiveTab(step.tab);
   };
 
   // Uygulama içi canlı push bildirim bandı (Toast)
@@ -343,6 +373,8 @@ function KadroBaykusuApp() {
       if (saved.preferences) setPreferences(saved.preferences);
       if (saved.themeMode) setThemeMode(saved.themeMode);
       if (saved.subscription) setSubscription(saved.subscription);
+      const alreadySawTour = Boolean(saved.featureTourSeen);
+      tourSeenRef.current = alreadySawTour;
       // Web OAuth dönüş yakalayıcı: Google (#id_token) veya Apple form_post (#session_token)
       let oauthHandled = false;
       if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location.hash) {
@@ -385,7 +417,9 @@ function KadroBaykusuApp() {
                 setSubscription(liveUser.subscription);
                 saveSubscription(liveUser.subscription);
               }
-              if (needsProfileSetup) {
+              if (isNewOauthUser || !alreadySawTour) {
+                startFeatureTour(needsProfileSetup);
+              } else if (needsProfileSetup) {
                 setActiveTab('profile');
                 setOnboardingVisible(true);
               }
@@ -394,7 +428,7 @@ function KadroBaykusuApp() {
                   ? 'Kadro Baykuşu’na hoş geldin'
                   : 'Tekrar hoş geldin',
                 needsProfileSetup
-                  ? 'Üyeliğin tamamlandı — sana uyan ilanları görmek için profil bilgilerini doldur.'
+                  ? 'Üyeliğin tamamlandı — tanıtım bulutlarıyla özellikleri gezebilir veya Geç tuşuna basıp profilini hemen doldurabilirsin.'
                   : `${syncedProfile.fullName || liveUser.email} ile giriş yapıldı.`,
                 'success'
               );
@@ -446,14 +480,16 @@ function KadroBaykusuApp() {
               setSubscription(res.user.subscription);
               saveSubscription(res.user.subscription);
             }
-            if (needsProfileSetup) {
+            if (res.isNewUser || !alreadySawTour) {
+              startFeatureTour(needsProfileSetup);
+            } else if (needsProfileSetup) {
               setActiveTab('profile');
               setOnboardingVisible(true);
             }
             showInAppBanner(
               res.isNewUser ? 'Kadro Baykuşu’na hoş geldin' : 'Tekrar hoş geldin',
               needsProfileSetup
-                ? 'Üyeliğin tamamlandı — sana uyan ilanları görmek için profil bilgilerini doldur.'
+                ? 'Üyeliğin tamamlandı — tanıtım bulutlarıyla özellikleri gezebilir veya Geç tuşuna basıp profilini hemen doldurabilirsin.'
                 : `${syncedProfile.fullName || res.user.email} ile giriş yapıldı.`,
               'success'
             );
@@ -496,8 +532,13 @@ function KadroBaykusuApp() {
             saveSubscription(liveUser.subscription);
           }
         }
+        if (!alreadySawTour && !initialWebRoute.jobId) {
+          startFeatureTour(false);
+        }
       } else if (!oauthHandled && !saved.guestAcknowledged) {
         setAuthModalVisible(true);
+      } else if (!oauthHandled && !alreadySawTour && !initialWebRoute.jobId) {
+        startFeatureTour(false);
       }
 
       if (webPaymentParam === 'success') {
@@ -612,6 +653,16 @@ function KadroBaykusuApp() {
     if (Platform.OS === 'android') {
       const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
         const s = navStateRef.current;
+        if (s.tourVisible) {
+          setTourVisible(false);
+          tourSeenRef.current = true;
+          saveFeatureTourSeen(true);
+          if (pendingProfileAfterTourRef.current) {
+            pendingProfileAfterTourRef.current = false;
+            setActiveTab('profile');
+          }
+          return true;
+        }
         if (s.authModalVisible) {
           setAuthModalVisible(false);
           return true;
@@ -689,8 +740,8 @@ function KadroBaykusuApp() {
         ? `/ilan/${encodeURIComponent(selectedJobId)}`
         : TAB_TO_PATH[activeTab];
       const stateObj = { kbNav: true, tab: activeTab, jobId: selectedJobId, modal: activeModal };
-      // Sadece bir modal X tuşuyla kapandıysa yeni ileri kayıt ekleme (replaceState ile temiz tut)
-      if (prevTabJob === currTabJob && activeModal === null) {
+      // Sadece bir modal X tuşuyla kapandıysa veya tanıtım turu aktifse yeni ileri kayıt ekleme (replaceState ile temiz tut)
+      if (tourVisible || (prevTabJob === currTabJob && activeModal === null)) {
         window.history.replaceState(stateObj, '', targetPath);
       } else {
         window.history.pushState(stateObj, '', targetPath);
@@ -964,6 +1015,33 @@ function KadroBaykusuApp() {
     syncDevicePushSubscription(confirmed, notifPrefsRef.current).catch(() => {});
   };
 
+  const handleSkipTour = () => {
+    setTourVisible(false);
+    tourSeenRef.current = true;
+    saveFeatureTourSeen(true);
+    if (pendingProfileAfterTourRef.current) {
+      pendingProfileAfterTourRef.current = false;
+      setActiveTab('profile');
+      showInAppBanner(
+        'Tanıtım turu geçildi',
+        'Sana uyan ilanları görmek için profil bilgilerini buradan istediğin zaman doldurabilirsin.',
+        'primary'
+      );
+    }
+  };
+
+  const handleCompleteTour = (openProfileSetup: boolean) => {
+    setTourVisible(false);
+    tourSeenRef.current = true;
+    saveFeatureTourSeen(true);
+    const shouldPromptProfile = openProfileSetup || pendingProfileAfterTourRef.current;
+    pendingProfileAfterTourRef.current = false;
+    if (shouldPromptProfile) {
+      setActiveTab('profile');
+      setOnboardingVisible(true);
+    }
+  };
+
   const handleAuthSuccess = async (session: AuthSession, isNewUser: boolean) => {
     setAuthSession(session);
     saveAuthSession(session);
@@ -997,7 +1075,9 @@ function KadroBaykusuApp() {
       syncProfileToAccount(session, syncedProfile);
     }
 
-    if (needsProfileSetup) {
+    if (isNewUser || !tourSeenRef.current) {
+      startFeatureTour(needsProfileSetup);
+    } else if (needsProfileSetup) {
       setActiveTab('profile');
       setOnboardingVisible(true);
     }
@@ -1005,7 +1085,7 @@ function KadroBaykusuApp() {
     showInAppBanner(
       isNewUser ? 'Kadro Baykuşu’na hoş geldin' : 'Tekrar hoş geldin',
       needsProfileSetup
-        ? 'Hesabın oluşturuldu — sana uyan ilanları hesaplayabilmemiz için profil bilgilerini doldur.'
+        ? 'Hesabın oluşturuldu — tanıtım bulutlarıyla özellikleri gezebilir veya Geç tuşuna basıp profilini doldurabilirsin.'
         : `${syncedProfile.fullName || session.user.email} ile giriş yapıldı. Bilgilerin yüklendi.`,
       'success'
     );
@@ -1986,6 +2066,7 @@ function KadroBaykusuApp() {
               onSignOut={handleSignOut}
               onDeleteAccount={handleDeleteAccount}
               onOpenNotifications={() => setNotifModalVisible(true)}
+              onStartFeatureTour={() => startFeatureTour(false)}
             />
           )}
         </View>
@@ -2047,6 +2128,18 @@ function KadroBaykusuApp() {
             })}
           </View>
         )}
+
+        {/* İlk Giriş & Kayıt Tanıtım Bulutları (Geç Tuşlu Adım Adım Rehber) */}
+        <FeatureTourOverlay
+          visible={tourVisible && !authModalVisible && !onboardingVisible}
+          stepIndex={tourStep}
+          isDesktop={isDesktopWeb}
+          isProfileBlank={isProfileBlank(profile)}
+          theme={theme}
+          onStepChange={handleTourStepChange}
+          onSkip={handleSkipTour}
+          onComplete={handleCompleteTour}
+        />
       </View>
 
       {/* Modallar */}
@@ -2131,6 +2224,9 @@ function KadroBaykusuApp() {
           saveGuestAcknowledged(true);
           setAuthModalVisible(false);
           setAuthReasonMessage(null);
+          if (!tourSeenRef.current) {
+            startFeatureTour(false);
+          }
         }}
       />
 
