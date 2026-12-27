@@ -1112,6 +1112,61 @@ function KadroBaykusuApp() {
     }
   }, [authSession?.user?.id, authSession?.user?.email]);
 
+  // Web'de Shopier yeni sekmede açıldıktan sonra kullanıcı Kadro Baykuşu sekmesine dönünce Pro durumunu otomatik tazele
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !paywallVisible || !authSession) {
+      return;
+    }
+    let checking = false;
+    const checkReturnedSubscription = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const liveUser = await fetchCurrentAuthUser(authSession.token);
+        const liveSub = liveUser?.subscription;
+        if (
+          liveSub?.active &&
+          (!subscription.active ||
+            liveSub.planId !== subscription.planId ||
+            liveSub.expiresAt !== subscription.expiresAt)
+        ) {
+          setSubscription(liveSub);
+          saveSubscription(liveSub);
+          setPaywallVisible(false);
+          setPaywallFeature(null);
+          setPaywallStatus(null);
+          showInAppBanner(
+            '👑 Baykuş Pro Aktif Edildi!',
+            'Ödemen onaylandı — tüm deneme sınavları, klavye metinleri ve Baykuş AI özellikleri açıldı.',
+            'success'
+          );
+        }
+      } catch {
+        // Ağ geçici erişilemezse sessizce geç
+      } finally {
+        checking = false;
+      }
+    };
+    const onFocus = () => {
+      checkReturnedSubscription();
+    };
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        checkReturnedSubscription();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [paywallVisible, authSession, subscription.active, subscription.planId, subscription.expiresAt]);
+
   const handleOpenPaywall = (featureLabel?: string) => {
     setPaywallFeature(featureLabel || null);
     setPaywallStatus(null);
@@ -1137,6 +1192,9 @@ function KadroBaykusuApp() {
         return;
       }
       setPaywallLoading(true);
+      // Tarayıcı popup engelleyicisine takılmadan yeni sekme açabilmek için tıklama anında sekmeyi hazırla
+      const checkoutTab =
+        typeof window !== 'undefined' ? window.open('about:blank', '_blank') : null;
       try {
         const res = await startWebProCheckout(authSession.token, plan.id);
         if (res.mode === 'redirect' && res.checkoutUrl) {
@@ -1144,13 +1202,23 @@ function KadroBaykusuApp() {
             /^https?:\/\//i.test(res.checkoutUrl) || res.checkoutUrl.startsWith('/')
               ? res.checkoutUrl
               : `https://${res.checkoutUrl.replace(/^\/+/, '')}`;
-          setPaywallStatus(res.message);
-          if (typeof window !== 'undefined') {
-            window.location.href = safeUrl;
+          setPaywallStatus(
+            `Shopier ödeme sayfası yeni sekmede açıldı. Ödemeyi ${authSession.user.email} adresinle tamamladıktan sonra bu sekmeye döndüğünde Baykuş Pro otomatik aktif olur.`
+          );
+          if (checkoutTab && !checkoutTab.closed) {
+            checkoutTab.location.href = safeUrl;
+          } else if (typeof window !== 'undefined') {
+            const opened = window.open(safeUrl, '_blank', 'noopener,noreferrer');
+            if (!opened) {
+              window.location.href = safeUrl;
+            }
           } else {
             Linking.openURL(safeUrl);
           }
           return;
+        }
+        if (checkoutTab && !checkoutTab.closed) {
+          checkoutTab.close();
         }
         if (res.mode === 'sandbox-activated' && res.subscription) {
           setSubscription(res.subscription);
@@ -1166,6 +1234,9 @@ function KadroBaykusuApp() {
         }
         setPaywallStatus(res.message);
       } catch (err) {
+        if (checkoutTab && !checkoutTab.closed) {
+          checkoutTab.close();
+        }
         setPaywallStatus((err as Error).message || 'Ödeme başlatılamadı.');
       } finally {
         setPaywallLoading(false);
